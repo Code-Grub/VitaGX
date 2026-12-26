@@ -1,8 +1,8 @@
 # vitaGL build of the bench (VGXB00002). See ../CMakeLists.txt.
 set(B ${CMAKE_CURRENT_SOURCE_DIR}/..)
 add_executable(vgl_bench ${B}/bench.c ${B}/backend_vgl.c
-  ${B}/../../src/vgx_test.c ${BENCH_EMBEDDED})
-target_include_directories(vgl_bench PRIVATE ${B} ${B}/../../include ${B}/../../src)
+  ${B}/../common/vgx_test.c ${BENCH_EMBEDDED})
+target_include_directories(vgl_bench PRIVATE ${B} ${B}/../common ${B}/../../include ${B}/../../src)
 target_compile_options(vgl_bench PRIVATE -O2 -Wall -std=gnu11)
 target_link_libraries(vgl_bench
   vitaGL vitashark SceShaccCgExt mathneon taihen_stub

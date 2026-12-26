@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+Changes that may need an edit in your code:
+
+- `vgxInit` no longer shows the start-up splash, and
+  `vgxInitParams.noSplash` is gone: delete the line that sets it. To show
+  the splash, call `vgxSplashRun(NULL)` after `vgxInit`. Games that don't
+  no longer have its 21 KiB in their file. `vgxGetFrameCount` counts the
+  splash's frames.
+- `vgx_test.h` is no longer part of the library or installed. It only
+  served vgx's own test apps and lives in `examples/common` now.
+- `VGX_VERSION_MAJOR` and `VGX_VERSION_MINOR` give the release's number.
+  0.1.0 said 0.4 there.
+
+New:
 
 - Stencil: `vgxSetStencilTest`, `vgxSetStencilFunc` and `vgxSetStencilOp`,
   for both faces or one, on the screen and on targets made with
@@ -125,7 +139,7 @@ examples and tests use shaders from vita2d (MIT), ClassiCube (BSD
 
 ### Known gaps
 
-- vcg: half-precision maths, `sin`/`cos`/`tan` (see Unreleased), run-time loop counts,
+- vcg: half-precision maths, `sin`/`cos`/`tan` (in 0.2.0), run-time loop counts,
   arrays, textures in vertex shaders, `dual` instruction forms (LCD3x),
   and `discard` with a computed texture read in the same shader.
-- Library: stencil (see Unreleased), mipmaps (see Unreleased), compressed textures (see Unreleased), MSAA (see Unreleased), a sub-allocator (see Unreleased).
+- Library: stencil (in 0.2.0), mipmaps (in 0.2.0), compressed textures (in 0.2.0), MSAA (in 0.2.0), a sub-allocator (in 0.2.0).

@@ -23,6 +23,7 @@ endforeach()
 add_executable(vgx_vcgtest main.c ${VCGTEST_EMBEDDED})
 target_compile_options(vgx_vcgtest PRIVATE -O2 -Wall -std=gnu11)
 target_link_libraries(vgx_vcgtest
+  vgx_testing
   vgx
   SceGxm_stub
   SceDisplay_stub

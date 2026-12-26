@@ -151,7 +151,6 @@ int main(void)
 	int relay = vgxTestBegin("VGXL00001") > 0;
 	vgxInitParams initParams;
 	vgxInitParamsDefault(&initParams);
-	initParams.noSplash = 1; /* plays its own splash */
 	int err = vgxInit(&initParams);
 	vgxTestLog("vgxInit: 0x%08X", (unsigned int)err);
 	if (err < 0) {

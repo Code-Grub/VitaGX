@@ -469,7 +469,6 @@ static int setup(void)
 	vgxInitParamsDefault(&p);
 	p.vsync = 0;
 	p.frameMemSize = 2 * 1024 * 1024;
-	p.noSplash = 1; /* test pack: no start-up splash */
 	int err = vgxInit(&p);
 	vgxTestLog("vgxInit: %d", err);
 	if (err < 0)

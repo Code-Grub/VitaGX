@@ -21,6 +21,7 @@ endforeach()
 add_executable(vgx_msaa main.c ${MSAA_EMBEDDED})
 target_compile_options(vgx_msaa PRIVATE -O2 -Wall -std=gnu11)
 target_link_libraries(vgx_msaa
+  vgx_testing
   vgx
   SceGxm_stub
   SceDisplay_stub

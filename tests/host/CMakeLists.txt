@@ -16,7 +16,7 @@ set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 function(host_test name)
   add_executable(${name} ${ARGN} standins.c)
   target_include_directories(${name} PRIVATE
-    ${ROOT}/include ${ROOT}/src ${VITASDK}/arm-vita-eabi/include)
+    ${ROOT}/include ${ROOT}/src ${ROOT}/examples/common ${VITASDK}/arm-vita-eabi/include)
   target_compile_options(${name} PRIVATE -std=gnu11 -Wall -Wextra -fsanitize=address,undefined)
   target_link_options(${name} PRIVATE -fsanitize=address,undefined)
   target_link_libraries(${name} m)
@@ -52,7 +52,7 @@ add_test(NAME texture COMMAND texture_test)
 
 # GPU memory: sharing kernel blocks, on stand-in ones.
 add_executable(mem_test mem_test.c memblocks.c ${ROOT}/src/vgx_mem.c)
-target_include_directories(mem_test PRIVATE ${ROOT}/include ${ROOT}/src ${VITASDK}/arm-vita-eabi/include)
+target_include_directories(mem_test PRIVATE ${ROOT}/include ${ROOT}/src ${ROOT}/examples/common ${VITASDK}/arm-vita-eabi/include)
 target_compile_options(mem_test PRIVATE -std=gnu11 -Wall -Wextra -fsanitize=address,undefined)
 target_link_options(mem_test PRIVATE -fsanitize=address,undefined)
 add_test(NAME mem COMMAND mem_test)
@@ -75,7 +75,7 @@ add_executable(sim2d_sprite2d ${ROOT}/examples/sprite2d/main.c sim2d.c
   ${ROOT}/src/vgx_2d.c ${ROOT}/src/vgx_font8x16.c
   ${ROOT}/src/vgx_draw.c ${ROOT}/src/vgx_program.c ${ROOT}/src/vgx_texture.c)
 target_include_directories(sim2d_sprite2d PRIVATE
-  ${ROOT}/include ${ROOT}/src ${VITASDK}/arm-vita-eabi/include)
+  ${ROOT}/include ${ROOT}/src ${ROOT}/examples/common ${VITASDK}/arm-vita-eabi/include)
 target_compile_options(sim2d_sprite2d PRIVATE -std=gnu11 -Wall -Wno-unused-parameter -fsanitize=address,undefined)
 target_link_options(sim2d_sprite2d PRIVATE -fsanitize=address,undefined)
 target_link_libraries(sim2d_sprite2d m)
@@ -86,7 +86,7 @@ add_executable(sim2d_stencil ${ROOT}/examples/stencil/main.c sim2d.c
   ${ROOT}/src/vgx_2d.c ${ROOT}/src/vgx_font8x16.c
   ${ROOT}/src/vgx_draw.c ${ROOT}/src/vgx_program.c ${ROOT}/src/vgx_texture.c)
 target_include_directories(sim2d_stencil PRIVATE
-  ${ROOT}/include ${ROOT}/src ${VITASDK}/arm-vita-eabi/include)
+  ${ROOT}/include ${ROOT}/src ${ROOT}/examples/common ${VITASDK}/arm-vita-eabi/include)
 target_compile_options(sim2d_stencil PRIVATE -std=gnu11 -Wall -Wno-unused-parameter -fsanitize=address,undefined)
 target_link_options(sim2d_stencil PRIVATE -fsanitize=address,undefined)
 target_link_libraries(sim2d_stencil m)
@@ -97,7 +97,7 @@ add_executable(sim2d_dxt ${ROOT}/examples/dxt/main.c sim2d.c
   ${ROOT}/src/vgx_2d.c ${ROOT}/src/vgx_font8x16.c
   ${ROOT}/src/vgx_draw.c ${ROOT}/src/vgx_program.c ${ROOT}/src/vgx_texture.c)
 target_include_directories(sim2d_dxt PRIVATE
-  ${ROOT}/include ${ROOT}/src ${VITASDK}/arm-vita-eabi/include)
+  ${ROOT}/include ${ROOT}/src ${ROOT}/examples/common ${VITASDK}/arm-vita-eabi/include)
 target_compile_options(sim2d_dxt PRIVATE -std=gnu11 -Wall -Wno-unused-parameter -fsanitize=address,undefined)
 target_link_options(sim2d_dxt PRIVATE -fsanitize=address,undefined)
 target_link_libraries(sim2d_dxt m)
@@ -108,7 +108,7 @@ add_executable(sim2d_mipmap ${ROOT}/examples/mipmap/main.c sim2d.c
   ${ROOT}/src/vgx_2d.c ${ROOT}/src/vgx_font8x16.c
   ${ROOT}/src/vgx_draw.c ${ROOT}/src/vgx_program.c ${ROOT}/src/vgx_texture.c)
 target_include_directories(sim2d_mipmap PRIVATE
-  ${ROOT}/include ${ROOT}/src ${VITASDK}/arm-vita-eabi/include)
+  ${ROOT}/include ${ROOT}/src ${ROOT}/examples/common ${VITASDK}/arm-vita-eabi/include)
 target_compile_options(sim2d_mipmap PRIVATE -std=gnu11 -Wall -Wno-unused-parameter -fsanitize=address,undefined)
 target_link_options(sim2d_mipmap PRIVATE -fsanitize=address,undefined)
 target_link_libraries(sim2d_mipmap m)
@@ -119,7 +119,7 @@ add_executable(sim2d_msaa ${ROOT}/examples/msaa/main.c sim2d.c
   ${ROOT}/src/vgx_2d.c ${ROOT}/src/vgx_font8x16.c
   ${ROOT}/src/vgx_draw.c ${ROOT}/src/vgx_program.c ${ROOT}/src/vgx_texture.c)
 target_include_directories(sim2d_msaa PRIVATE
-  ${ROOT}/include ${ROOT}/src ${VITASDK}/arm-vita-eabi/include)
+  ${ROOT}/include ${ROOT}/src ${ROOT}/examples/common ${VITASDK}/arm-vita-eabi/include)
 target_compile_options(sim2d_msaa PRIVATE -O2 -std=gnu11 -Wall -Wno-unused-parameter -fsanitize=address,undefined)
 target_link_options(sim2d_msaa PRIVATE -fsanitize=address,undefined)
 target_link_libraries(sim2d_msaa m)
@@ -131,7 +131,7 @@ add_executable(sim2d_memtest ${ROOT}/examples/memtest/main.c sim2d.c memblocks.c
   ${ROOT}/src/vgx_2d.c ${ROOT}/src/vgx_font8x16.c ${ROOT}/src/vgx_mem.c
   ${ROOT}/src/vgx_draw.c ${ROOT}/src/vgx_program.c ${ROOT}/src/vgx_texture.c)
 target_include_directories(sim2d_memtest PRIVATE
-  ${ROOT}/include ${ROOT}/src ${VITASDK}/arm-vita-eabi/include)
+  ${ROOT}/include ${ROOT}/src ${ROOT}/examples/common ${VITASDK}/arm-vita-eabi/include)
 target_compile_definitions(sim2d_memtest PRIVATE SIM_REAL_MEM=1)
 target_compile_options(sim2d_memtest PRIVATE -std=gnu11 -Wall -Wno-unused-parameter -fsanitize=address,undefined)
 target_link_options(sim2d_memtest PRIVATE -fsanitize=address,undefined)
@@ -159,7 +159,7 @@ add_library(flow_gxptool STATIC ${GXPTOOL}/gxp.c ${GXPTOOL}/usse.c ${GXPTOOL}/gx
 target_compile_options(flow_gxptool PRIVATE -std=c99 -O2)
 add_executable(simflow_vcgflow ${ROOT}/examples/vcgflow/main.c simflow.c ${FLOW_GXP})
 target_include_directories(simflow_vcgflow PRIVATE
-  ${ROOT}/include ${GXPTOOL} ${VITASDK}/arm-vita-eabi/include)
+  ${ROOT}/include ${ROOT}/examples/common ${GXPTOOL} ${VITASDK}/arm-vita-eabi/include)
 target_compile_definitions(simflow_vcgflow PRIVATE REPEATS=2 REPEATS_FULL=1)
 target_compile_options(simflow_vcgflow PRIVATE -std=gnu11 -O2 -Wall -Wno-unused-parameter)
 target_link_libraries(simflow_vcgflow flow_gxptool m)

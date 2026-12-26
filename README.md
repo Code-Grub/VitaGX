@@ -53,10 +53,10 @@ vgx sits on. License: zlib.
 - **vgx2d:** batched sprites, sprite sheets, rectangles, lines, colored
   quads and bitmap text with a built-in 8x16 font. Up to 10,000 quads go
   to the GPU in one draw, and 2D and 3D draws mix in order.
-- **Start-up splash:** `vgxInit` shows the Vita GX logo in 3D, lit and
-  spinning, for about 3 seconds (X, O or START skip it). Set `noSplash`
-  in `vgxInitParams` to leave it out, or to play it yourself in the
-  settle style or another length. Passed on a Vita.
+- **Optional splash:** call `vgxSplashRun(NULL)` after `vgxInit` to show
+  the Vita GX logo in 3D, lit and spinning, for about 3 seconds (X, O or
+  START skip it). Never shown otherwise, and a game that doesn't call it
+  has none of it in its file. Passed on a Vita.
 - **vgx_math:** vectors, 4x4 matrices and quaternions, with NEON versions
   of everything that works on whole matrices or arrays and a plain C
   fallback.
@@ -145,7 +145,7 @@ A frame with 2D on it:
 
 int main(void)
 {
-	vgxInit(NULL);   /* shows the Vita GX splash first, about 3 s */
+	vgxInit(NULL);
 	vgx2dInit();
 	vgxRenderTargetSetClear(vgxGetScreen(), VGX_CLEAR_ALL, 0x102040FF, 1.0f);
 
@@ -188,19 +188,16 @@ vgxSetBlendMode(VGX_BLEND_ALPHA);
 vgxDrawArrays(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, 0, 4);
 ```
 
-`vgxInit` starts with the Vita GX logo in 3D for about 3 seconds, so
-every game links `SceCtrl_stub` (for the skip buttons). To leave the
-splash out, or to show it your own way:
+If you'd like to show the Vita GX logo when your game starts, call the
+splash after `vgxInit` (it needs `SceCtrl_stub` for the skip buttons):
 
 ```c
 #include <vgx_splash.h>
 
-vgxInitParams ip;
-vgxInitParamsDefault(&ip);
-ip.noSplash = 1;                /* no splash from vgxInit */
-vgxInit(&ip);
+vgxInit(NULL);
+vgxSplashRun(NULL);             /* about 3 seconds */
 
-vgxSplashParams sp;             /* optional: play it yourself */
+vgxSplashParams sp;             /* or with your own settings */
 vgxSplashParamsDefault(&sp);
 sp.style = VGX_SPLASH_SETTLE;
 vgxSplashRun(&sp);

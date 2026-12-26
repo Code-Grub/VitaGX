@@ -640,7 +640,6 @@ int main(void)
 
 	vgxInitParams p;
 	vgxInitParamsDefault(&p);
-	p.noSplash = 1; /* test pack: no start-up splash */
 	int err = vgxInit(&p);
 	results_line("vgxInit: 0x%08X", (unsigned int)err);
 	if (err < 0)

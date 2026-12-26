@@ -34,7 +34,7 @@ extern "C" {
 #endif
 
 #define VGX_VERSION_MAJOR 0
-#define VGX_VERSION_MINOR 4
+#define VGX_VERSION_MINOR 2
 
 /* Screen geometry. */
 #define VGX_SCREEN_WIDTH   960
@@ -112,11 +112,6 @@ typedef struct {
 	/* Where per-frame memory (vgxFrameAlloc, vgx2d's vertices) lives.
 	 * Default VGX_MEM_RAM; VRAM timed the same on hardware. */
 	vgxMemType frameMemory;
-	/* 0 (default): vgxInit ends by showing the Vita GX start-up splash
-	 * (vgx_splash.h, default settings: about 3 seconds, X / O / START skip
-	 * it). 1: no splash; a game can still call vgxSplashRun itself, for
-	 * example with its own style or length. */
-	int noSplash;
 	/* Smooth the edges of what is drawn on the screen (MSAA):
 	 * SCE_GXM_MULTISAMPLE_2X or _4X. Default SCE_GXM_MULTISAMPLE_NONE.
 	 * The screen's depth and stencil buffers take 2 or 4 times the memory
@@ -213,8 +208,8 @@ int vgxFrameDrawOn(vgxRenderTarget *target);
  * queued for display when that scene ended. */
 void vgxFrameEnd(void);
 
-/* Frames handed to the display queue since vgxInit returned (the
- * start-up splash's own frames are not counted). */
+/* Frames handed to the display queue since vgxInit, those of the optional
+ * splash (vgx_splash.h) included. */
 uint32_t vgxGetFrameCount(void);
 
 /* Per-frame GPU memory for data used only by this frame's draws, such as

@@ -23,6 +23,7 @@ endforeach()
 add_executable(vgx_stage2 main.c ${STAGE2_EMBEDDED})
 target_compile_options(vgx_stage2 PRIVATE -O2 -Wall -std=gnu11)
 target_link_libraries(vgx_stage2
+  vgx_testing
   vgx
   SceGxm_stub
   SceDisplay_stub

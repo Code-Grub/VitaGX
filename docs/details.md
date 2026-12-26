@@ -360,7 +360,7 @@ Sony's (5 equal except the GUIDs). See its README.
 
 Every test pack writes its results to `ux0:data/vgx/<TITLEID>/` on the
 Vita (`results.txt`, a screenshot, and `log.txt` for scripted runs
-through `include/vgx_test.h`). How to run each pack and what it should
+through `examples/common/vgx_test.h`). How to run each pack and what it should
 show: `docs/testing.md`.
 
 ## Build

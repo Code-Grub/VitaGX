@@ -18,6 +18,7 @@ endforeach()
 add_executable(vgx_perftest main.c ${PERFTEST_EMBEDDED})
 target_compile_options(vgx_perftest PRIVATE -O2 -Wall -std=gnu11)
 target_link_libraries(vgx_perftest
+  vgx_testing
   vgx
   SceGxm_stub
   SceDisplay_stub
@@ -28,6 +29,7 @@ target_link_libraries(vgx_perftest
 add_executable(vgx_perftest_prof main.c ${PERFTEST_EMBEDDED})
 target_compile_options(vgx_perftest_prof PRIVATE -O2 -Wall -std=gnu11)
 target_link_libraries(vgx_perftest_prof
+  vgx_testing
   vgx_prof
   SceGxm_stub
   SceDisplay_stub

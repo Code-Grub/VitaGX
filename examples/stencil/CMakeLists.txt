@@ -21,6 +21,7 @@ endforeach()
 add_executable(vgx_stencil main.c ${STENCIL_EMBEDDED})
 target_compile_options(vgx_stencil PRIVATE -O2 -Wall -std=gnu11)
 target_link_libraries(vgx_stencil
+  vgx_testing
   vgx
   SceGxm_stub
   SceDisplay_stub

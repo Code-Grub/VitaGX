@@ -23,6 +23,7 @@ add_executable(vgx_cube
 target_compile_options(vgx_cube PRIVATE -O2 -Wall -std=gnu11)
 target_compile_definitions(vgx_cube PRIVATE "CUBE_TITLEID=\"${CUBE_TITLEID}\"")
 target_link_libraries(vgx_cube
+  vgx_testing
   vgx
   SceGxm_stub
   SceDisplay_stub
