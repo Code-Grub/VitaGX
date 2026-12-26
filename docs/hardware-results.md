@@ -15,21 +15,22 @@ test means is in `docs/testing.md`.
 | Cube demo (with the default splash) | VGXC00001 | runs at 60 fps | 1, 31, 33 |
 | Cube demo, red/blue swap shader | VGXC00002 | pass | 1 |
 | Shader test pack (gxptool) | VGXT00001 | 18 of 18 | 9, 31, 33 |
-| Stage 2: buffers, textures, programs, state | VGXS00001 | 15 of 15 | 4, 16, 17, 31, 33, 36, 37, 39 |
-| Render to texture | VGXR00001 | 11 of 11 | 5, 16, 17, 31, 33, 36 to 39 |
+| Stage 2: buffers, textures, programs, state | VGXS00001 | 15 of 15 | 4, 16, 17, 31, 33, 36, 37, 39, 40 |
+| Render to texture | VGXR00001 | 11 of 11 | 5, 16, 17, 31, 33, 36 to 40 |
 | vcg fragment shaders | VGXV00001 | 18 of 18 | 8, 16, 17, 31, 33 |
 | vcg vertex shaders | VGXW00001 | 23 of 23 | 12, 16, 17, 31, 33 |
 | Bench, vgx | VGXB00001 | all 14 scenes | 14 to 17, 31, 33 |
 | Bench, vitaGL (comparison only) | VGXB00002 | all 7 scenes | 15 to 17, 31 |
-| 2D API (vgx2d) | VGXD00001 | 20 of 20 | 17, 31, 33, 36, 37, 39 |
+| 2D API (vgx2d) | VGXD00001 | 20 of 20 | 17, 31, 33, 36, 37, 39, 40 |
 | vcg control flow and maths | VGXF00001 | 18 of 18 | 22, 31, 33 |
 | Maths (vgx_math, NEON) | VGXM00001 | 18 of 18 | 23, 31, 33 |
 | Speed features (batching, uniform skip) | VGXP00001 | 7 of 7 scenes | 25, 26, 31, 33 |
 | Speed features with the profiler | VGXP00001 | 8 of 8 scenes | 25, 26, 31, 33 |
 | Start-up splash | VGXL00001 | 5 of 5 | 27, 31, 33 |
-| Stencil | VGXN00001 | 13 of 13 | 35, 36 |
-| DXT textures | VGXU00001 | 15 of 15 | 37 to 39 |
-| Mipmaps | VGXI00001 | 17 of 17 | 39 |
+| Stencil | VGXN00001 | 13 of 13 | 35, 36, 40 |
+| DXT textures | VGXU00001 | 15 of 15 | 37 to 40 |
+| Mipmaps | VGXI00001 | 17 of 17 | 39, 40 |
+| GPU memory | VGXA00001 | 6 of 6 | 40 |
 
 ## Numbers worth knowing
 
@@ -82,6 +83,11 @@ up, each now handled in the code:
 - DXT3 and DXT5 blocks with color0 <= color1 are decoded in DXT1's
   three-color mode, though both formats always mean four colors. vgx turns
   such blocks round as it uploads them.
+- Allocating and freeing a 1 MiB kernel block with its GPU mapping takes
+  about 18 ms; a 256-byte part of a shared one about 8 us (run 40).
+- Textures and render targets work at any 64-byte step in a block, and the
+  GPU writes nothing outside a linear target or its depth and stencil
+  buffers, at odd sizes too (run 40).
 - Mip levels (two probes before run 39, 150 levels, 0 texels wrong) follow
   one another. Each takes half the sides of the one before, starting from
   the texture's sizes rounded up to powers of two (at least 8 texels per
@@ -148,3 +154,4 @@ up, each now handled in the code:
 | 37 | DXT pack, render to texture, stage 2, 2D | DXT 14 of 15 (filter precision at 30x18); the others pass in full |
 | 38 | DXT pack with an RGBA8 control, render to texture | 15 of 15, 11 of 11 |
 | 39 | mipmap pack, DXT, render to texture, stage 2, 2D | all pass: 17 of 17, 15 of 15, 11 of 11, 15 of 15, 20 of 20 |
+| 40 | memory pack, mipmaps, DXT, stencil, render to texture, stage 2, 2D | all pass: 6 of 6, 17 of 17, 15 of 15, 13 of 13, 11 of 11, 15 of 15, 20 of 20 |

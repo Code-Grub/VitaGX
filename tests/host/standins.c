@@ -20,6 +20,7 @@ void vgxFinish(void) {}
 #endif
 void *vgxAlloc(vgxMemType type, size_t size) { (void)type; g.allocSize = size; return calloc(1, size); }
 void vgxFree(void *p) { free(p); }
+void vgxi_MemFini(void) {}
 void *vgxi_AllocMapped(vgxMemType type, size_t size, int attribs) { (void)type; (void)attribs; return calloc(1, size); }
 #ifndef STANDIN_REAL_CORE
 static unsigned int g_nextId = 1;

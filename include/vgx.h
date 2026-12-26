@@ -53,21 +53,33 @@ typedef enum {
 	 * uniform data and anything the CPU writes often. */
 	VGX_MEM_RAM = 0,
 	/* CDRAM (video RAM). Fastest for the GPU. Good for render surfaces
-	 * and textures. Allocated in 256 KiB steps. */
+	 * and textures. */
 	VGX_MEM_VRAM = 1,
 } vgxMemType;
 
-/* Allocate a block of GPU-mapped memory (readable and writable by the GPU).
- * Returns NULL on failure. Each call takes its own kernel memory block in
- * stage 1, so prefer a few large allocations over many small ones. */
+/* Allocate GPU-mapped memory (readable and writable by the GPU), aligned to
+ * 64 bytes and filled with zeros. Returns NULL on failure. Small
+ * allocations share kernel memory blocks, so many of them are fine. Like
+ * the rest of vgx, call it from one thread. */
 void *vgxAlloc(vgxMemType type, size_t size);
 
 /* Free memory returned by vgxAlloc. NULL is ignored. The GPU must be done
  * with it, so call vgxFinish() first if it may still be in use. */
 void vgxFree(void *ptr);
 
-/* Size in bytes of the block behind a vgxAlloc pointer, after rounding. */
+/* Size in bytes of a vgxAlloc allocation, after rounding. */
 size_t vgxGetAllocSize(const void *ptr);
+
+/* Memory behind vgxAlloc, with that of textures, buffers and targets. The
+ * screen's buffers and the memory for frames are not counted. */
+typedef struct {
+	size_t used;                  /* bytes in allocations, after rounding */
+	size_t reserved;              /* bytes in the kernel blocks they are in */
+	unsigned int allocations;
+	unsigned int blocks;
+} vgxMemStats;
+
+void vgxGetMemStats(vgxMemType type, vgxMemStats *stats);
 
 /* ------------------------------------------------------------------ */
 /* Init and shutdown                                                   */

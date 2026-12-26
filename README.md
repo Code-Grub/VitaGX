@@ -30,6 +30,8 @@ vgx sits on. License: zlib.
   in between.
 - **Compressed textures:** DXT1, DXT3 and DXT5 at any size, uploaded as a
   DDS file stores them. Passed on a Vita (run 38).
+- **GPU memory:** small allocations share memory blocks, so a game can
+  have thousands of small textures and buffers. Passed on a Vita (run 40).
 - **Mipmaps:** full or partial chains for every texture format, DXT
   included, uploaded level by level or averaged from level 0; trilinear
   filtering and a level bias. Passed on a Vita (run 39).
@@ -123,7 +125,7 @@ No Vita needed. Each runs with `ctest`:
 |---|---|---|
 | `tools/gxptool` | 70 | assembling, disassembling and evaluating shaders |
 | `tools/vcg` | 288 | compiling, comparing with Sony output, running shaders |
-| `tests/host` | 13 | the draw path, batching, vgx2d and test packs against a stand-in GXM |
+| `tests/host` | 15 | the draw path, batching, vgx2d and test packs against a stand-in GXM |
 
 ```sh
 cmake -S tests/host -B build-host -DVITASDK=$VITASDK
@@ -261,8 +263,7 @@ hand in gxptool's short form: `tools/gxptool/README.md`.
   (the LCD3x shader, for one) don't compile yet.
 - **Library:** no PVRTC or palette textures,
   float or tiled render targets, MSAA, or more than one scene per render
-  target per frame. Each `vgxAlloc` is its own kernel block (no
-  sub-allocator yet). Scissor snaps to a 32 px grid, as GXM's region clip
+  target per frame. Scissor snaps to a 32 px grid, as GXM's region clip
   does.
 - **Porting:** no existing vitaGL homebrew has been ported yet. The bench
   in `examples/bench` is written the way a typical vitaGL app is, and

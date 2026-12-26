@@ -50,6 +50,13 @@ host_test(texture_test texture_test.c
   ${ROOT}/src/vgx_draw.c ${ROOT}/src/vgx_program.c ${ROOT}/src/vgx_texture.c)
 add_test(NAME texture COMMAND texture_test)
 
+# GPU memory: sharing kernel blocks, on stand-in ones.
+add_executable(mem_test mem_test.c memblocks.c ${ROOT}/src/vgx_mem.c)
+target_include_directories(mem_test PRIVATE ${ROOT}/include ${ROOT}/src ${VITASDK}/arm-vita-eabi/include)
+target_compile_options(mem_test PRIVATE -std=gnu11 -Wall -Wextra -fsanitize=address,undefined)
+target_link_options(mem_test PRIVATE -fsanitize=address,undefined)
+add_test(NAME mem COMMAND mem_test)
+
 # Draw batching and the uniform skip: batched and plain runs give the
 # same triangles; which draws upload uniforms.
 host_test(batch_test batch_test.c
@@ -106,6 +113,19 @@ target_compile_options(sim2d_mipmap PRIVATE -std=gnu11 -Wall -Wno-unused-paramet
 target_link_options(sim2d_mipmap PRIVATE -fsanitize=address,undefined)
 target_link_libraries(sim2d_mipmap m)
 add_test(NAME sim2d_mipmap COMMAND sim2d_mipmap)
+
+# The memory test pack (examples/memtest/main.c) on the same stand-in, with
+# the real vgx_mem.c.
+add_executable(sim2d_memtest ${ROOT}/examples/memtest/main.c sim2d.c memblocks.c
+  ${ROOT}/src/vgx_2d.c ${ROOT}/src/vgx_font8x16.c ${ROOT}/src/vgx_mem.c
+  ${ROOT}/src/vgx_draw.c ${ROOT}/src/vgx_program.c ${ROOT}/src/vgx_texture.c)
+target_include_directories(sim2d_memtest PRIVATE
+  ${ROOT}/include ${ROOT}/src ${VITASDK}/arm-vita-eabi/include)
+target_compile_definitions(sim2d_memtest PRIVATE SIM_REAL_MEM=1)
+target_compile_options(sim2d_memtest PRIVATE -std=gnu11 -Wall -Wno-unused-parameter -fsanitize=address,undefined)
+target_link_options(sim2d_memtest PRIVATE -fsanitize=address,undefined)
+target_link_libraries(sim2d_memtest m)
+add_test(NAME sim2d_memtest COMMAND sim2d_memtest)
 
 # The vcg M4 test pack (examples/vcgflow/main.c) with its real shaders run
 # per pixel on gxptool's host evaluator (simflow.c): checks the pack's own

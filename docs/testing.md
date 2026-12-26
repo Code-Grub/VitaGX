@@ -25,6 +25,7 @@ unsafe homebrew turned on, and nothing else.
 | `vgx_stencil.vpk` | VGXN00001 | Stencil: 13 self-checking tests in one app |
 | `vgx_dxt.vpk` | VGXU00001 | DXT1, DXT3 and DXT5 textures: 15 self-checking tests in one app |
 | `vgx_mipmap.vpk` | VGXI00001 | Mipmaps: 17 self-checking tests in one app |
+| `vgx_memtest.vpk` | VGXA00001 | GPU memory: 6 self-checking tests in one app |
 | `vgx_bench.vpk` | VGXB00001 | Stage 3 bench, vgx build: frame times for 14 scenes |
 | `vgl_bench.vpk` | VGXB00002 | Stage 3 bench, vitaGL build: the same scenes through vitaGL, for comparison |
 
@@ -44,6 +45,33 @@ too: it should still pass 15 of 15.
 On Dec 22 (vcg milestone 3) every `.vpk` here had its icon rewritten
 without an embedded metadata block; the programs inside are unchanged, so
 nothing needs reinstalling.
+
+## Memory test pack (VGXA00001): passed 6 of 6 in hardware run 40
+
+Install `vgx_memtest.vpk` and launch "vgx memory tests". The result screen
+stays up until you press START. Results file:
+`ux0:data/vgx/VGXA00001/results.txt`. `tests/host` runs the same pack on a
+software GPU with the real `src/vgx_mem.c` (`sim2d_memtest`), and tests
+that file by itself (`mem`).
+
+| # | Name | What it checks |
+|---|---|---|
+| 1 | MANY TEXTURES | 1000 textures of 4 KiB in video memory, in at most 6 MiB, all drawn right |
+| 2 | ANY PLACE | Linear and swizzled textures at 64-byte steps, in RAM and VRAM |
+| 3 | TARGETS AND NEIGHBORS | Targets of six sizes are filled, and the memory on both sides of them and their depth buffers is untouched |
+| 4 | RANDOM | 4000 random allocations and frees: zeroed when new, never overlapping |
+| 5 | FULL | Video memory taken until there is none, then freed and taken again |
+| 6 | SPEED | Times for small and large allocations, in the results file |
+
+Every test must also give back all it took.
+
+### Hardware run 40 (Dec 26)
+
+All 6 passed at the first run, and so did the mipmap, DXT, stencil, render
+to texture, stage 2 and 2D packs. 2000 allocations of 256 bytes took 12 ms
+and freeing them 5 ms; 100 of 1 MiB, each a kernel block of its own, took
+1.8 s to allocate and free. The memory, mipmap, DXT and stencil apps ran
+from the installed title VGXR00001; their files are under their own titles.
 
 ## Mipmap test pack (VGXI00001): passed 17 of 17 in hardware run 39
 

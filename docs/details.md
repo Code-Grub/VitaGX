@@ -186,6 +186,19 @@ Stage 1 (core), passed on hardware:
   viewport (+y up, NDC z -1..1 mapped to depth 0..1).
 - `vgxShaderRegister` for precompiled `.gxp` programs.
 
+Shared memory blocks, passed on hardware (run 40):
+
+- The system hands out GPU memory in steps of 4 KiB (RAM) or 256 KiB
+  (CDRAM). `vgxAlloc` puts small allocations together in blocks of 512 KiB
+  or 2 MiB, and textures, buffers and targets all go through it. Anything
+  over a quarter of that gets a block just big enough, whose unused end is
+  handed out too once the shared ones are full.
+- Allocations are aligned to 64 bytes and filled with zeros. A block goes
+  back to the system when the last allocation in it is freed.
+- `vgxGetMemStats` tells how much is in use and how much is reserved.
+- As before, free memory only when the GPU is done with it (`vgxFinish`).
+  A mistake there can now show up as wrong pixels in something else.
+
 Compressed textures, passed on hardware (run 38):
 
 - `vgxTextureInit` takes `SCE_GXM_TEXTURE_FORMAT_UBC1_ABGR` (DXT1),
@@ -281,8 +294,6 @@ Not yet (stage 3 and later):
 
 - PVRTC and palette textures, uniform buffers other
   than the default, swizzled or tiled render targets, float render targets.
-- A sub-allocator. Each `vgxAlloc` is its own kernel block for now, rounded
-  to 4 KiB (RAM) or 256 KiB (CDRAM).
 - More than one scene on the same target per frame, MSAA, system-app mode.
 
 ## Shaders
