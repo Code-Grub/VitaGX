@@ -122,7 +122,7 @@ No Vita needed. Each runs with `ctest`:
 | Suite | Tests | What it checks |
 |---|---|---|
 | `tools/gxptool` | 70 | assembling, disassembling and evaluating shaders |
-| `tools/vcg` | 285 | compiling, comparing with Sony output, running shaders |
+| `tools/vcg` | 288 | compiling, comparing with Sony output, running shaders |
 | `tests/host` | 13 | the draw path, batching, vgx2d and test packs against a stand-in GXM |
 
 ```sh

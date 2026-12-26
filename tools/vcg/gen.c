@@ -388,12 +388,12 @@ static int c_or(int a, int b, vcg_loc loc)
 /* not h, pushed down to the leaves (De Morgan; NaN aside, !(d < 0) is d >= 0) */
 static int c_not(int h, vcg_loc loc)
 {
-	switch (G.cn[h].kind) {
-	case C_CONST: return h == C_TRUE ? C_FALSE : C_TRUE;
-	case C_LEAF: return c_leaf(G.cn[h].d, G.cn[h].cmp ^ 1, G.cn[h].half, loc);
-	case C_AND: return c_or(c_not(G.cn[h].a, loc), c_not(G.cn[h].b, loc), loc);
-	default: return c_and(c_not(G.cn[h].a, loc), c_not(G.cn[h].b, loc), loc);
-	}
+	if (G.cn[h].kind == C_CONST)
+		return h == C_TRUE ? C_FALSE : C_TRUE;
+	if (G.cn[h].kind == C_LEAF)
+		return c_leaf(G.cn[h].d, G.cn[h].cmp ^ 1, G.cn[h].half, loc);
+	int b = c_not(G.cn[h].b, loc), a = c_not(G.cn[h].a, loc);
+	return G.cn[h].kind == C_AND ? c_or(a, b, loc) : c_and(a, b, loc);
 }
 
 /* (c and a) or (not c and b) */
@@ -401,7 +401,8 @@ static int c_sel(int c, int a, int b, vcg_loc loc)
 {
 	if (a == b)
 		return a;
-	return c_or(c_and(c, a, loc), c_and(c_not(c, loc), b, loc), loc);
+	int other = c_and(c_not(c, loc), b, loc);
+	return c_or(c_and(c, a, loc), other, loc);
 }
 
 static val vbool(int h, int n)
@@ -420,6 +421,11 @@ static val vbool(int h, int n)
 
 /* ---- ops ------------------------------------------------------------------ */
 
+/* Everything from here to call() adds instructions as it runs, so never put
+ * two such calls in one argument list: C leaves their order open, and the
+ * shader would depend on the compiler vcg was built with. Name the results
+ * first. The orders used are the ones GCC gave, which the expected files
+ * and the shaders run on hardware have. */
 static irop *add_op(int op, int dst, unsigned mask, vcg_loc loc)
 {
 	if (G.nops == MAXOPS)
@@ -1136,8 +1142,10 @@ static val eval(const vcg_node *n)
 				return binop(O_MUL, a, b, 0, n->loc);
 			return vdiv(a, b, n->loc);
 		}
-		if (cmp_code(op) >= 0)
-			return vcmp(cmp_code(op), eval(n->a), eval(n->b), n->loc);
+		if (cmp_code(op) >= 0) {
+			val b = eval(n->b), a = eval(n->a);
+			return vcmp(cmp_code(op), a, b, n->loc);
+		}
 		if (!strcmp(op, "&&") || !strcmp(op, "||")) {
 			/* both sides are evaluated (nothing in the language has side
 			 * effects), and the result is a condition */
@@ -1160,7 +1168,8 @@ static val eval(const vcg_node *n)
 			known &= c_is_const(c.c[i].cn) && c.c[i].cn == c.c[0].cn;
 		if (known)
 			return eval(c.c[0].cn == C_TRUE ? n->b : n->c);
-		return vsel(c, eval(n->b), eval(n->c), n->loc);
+		val no = eval(n->c), yes = eval(n->b);
+		return vsel(c, yes, no, n->loc);
 	}
 	case N_INDEX: {
 		val a = eval(n->a), k = eval(n->b);
@@ -1353,7 +1362,8 @@ static val call(const vcg_node *n)
 		return tex2d(n);
 	if (!strcmp(f, "min") || !strcmp(f, "max")) {
 		nargs(n, 2);
-		return binop(f[1] == 'i' ? O_MIN : O_MAX, arg(n, 0), arg(n, 1), 0, n->loc);
+		val b = arg(n, 1), a = arg(n, 0);
+		return binop(f[1] == 'i' ? O_MIN : O_MAX, a, b, 0, n->loc);
 	}
 	if (!strcmp(f, "saturate")) {
 		nargs(n, 1);
@@ -1363,7 +1373,8 @@ static val call(const vcg_node *n)
 	}
 	if (!strcmp(f, "clamp")) {
 		nargs(n, 3);
-		val v = binop(O_MAX, arg(n, 0), arg(n, 1), 0, n->loc);
+		val low = arg(n, 1), v = arg(n, 0);
+		v = binop(O_MAX, v, low, 0, n->loc);
 		return binop(O_MIN, v, arg(n, 2), 0, n->loc);
 	}
 	if (!strcmp(f, "mul")) {
@@ -1471,7 +1482,8 @@ static val call(const vcg_node *n)
 	}
 	if (!strcmp(f, "distance")) {
 		nargs(n, 2);
-		val d = binop(O_ADD, arg(n, 1), arg(n, 0), 1, n->loc);
+		val a = arg(n, 0), b = arg(n, 1);
+		val d = binop(O_ADD, b, a, 1, n->loc);
 		val q = binop(O_MUL, d, d, 0, n->loc), s2 = q;
 		s2.n = 1;
 		for (int i = 1; i < q.n; i++) {
@@ -1485,7 +1497,8 @@ static val call(const vcg_node *n)
 	if (!strcmp(f, "step")) {
 		/* step(edge, x): 1 where x >= edge */
 		nargs(n, 2);
-		return to_float(vcmp(CMP_GE, arg(n, 1), arg(n, 0), n->loc), n->loc);
+		val edge = arg(n, 0), x = arg(n, 1);
+		return to_float(vcmp(CMP_GE, x, edge, n->loc), n->loc);
 	}
 	if (!strcmp(f, "sign")) {
 		nargs(n, 1);
@@ -1497,7 +1510,8 @@ static val call(const vcg_node *n)
 		/* t = saturate((x - a) / (b - a)); t * t * (3 - 2t) */
 		nargs(n, 3);
 		val a = arg(n, 0), b = arg(n, 1), x = arg(n, 2);
-		val t = vdiv(binop(O_ADD, a, x, 1, n->loc), binop(O_ADD, a, b, 1, n->loc), n->loc);
+		val range = binop(O_ADD, a, b, 1, n->loc);
+		val t = vdiv(binop(O_ADD, a, x, 1, n->loc), range, n->loc);
 		t = binop(O_MIN, binop(O_MAX, t, vconst(0, t.n), 0, n->loc), vconst(1, t.n), 0, n->loc);
 		val k = binop(O_ADD, binop(O_MUL, t, vconst(-2, t.n), 0, n->loc), vconst(3, t.n), 0, n->loc);
 		return binop(O_MUL, binop(O_MUL, t, t, 0, n->loc), k, 0, n->loc);
@@ -1543,7 +1557,8 @@ static val call(const vcg_node *n)
 			a2.c[k] = a.c[p2[k]];
 			b2.c[k] = b.c[p1[k]];
 		}
-		return binop(O_ADD, binop(O_MUL, a2, b2, 0, n->loc), binop(O_MUL, a1, b1, 0, n->loc), 1, n->loc);
+		val p = binop(O_MUL, a1, b1, 0, n->loc), q = binop(O_MUL, a2, b2, 0, n->loc);
+		return binop(O_ADD, q, p, 1, n->loc);
 	}
 	if (!strcmp(f, "any") || !strcmp(f, "all")) {
 		nargs(n, 1);

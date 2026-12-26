@@ -1,0 +1,13 @@
+// Calls whose operands both emit code: the output must not depend on the order the C compiler that built vcg evaluates arguments in
+float4 main(float4 a : TEXCOORD0, float4 b : TEXCOORD1, uniform float4 u) : COLOR
+{
+	float lo = min(a.x * b.x, a.y + b.y);
+	float mid = clamp(a.z * u.x, b.z + u.y, 4.0);
+	float d = distance(a.xy * u.z, b.xy + a.zw);
+	float st = step(b.w * a.w, a.x + u.w);
+	float sm = smoothstep(a.x * 0.25, b.y + 2.0, a.z);
+	float c = a.x * u.y < b.x + u.x ? b.y * u.z : a.w + u.w;
+	float v = !(a.x < u.x && b.x < u.y) ? lo : mid;
+	float w = (a.y > u.z || b.y > u.w) ? d : st;
+	return float4(v, w, sm, c);
+}

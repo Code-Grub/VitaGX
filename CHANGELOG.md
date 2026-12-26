@@ -16,6 +16,10 @@
   `vgxTextureGenerateMips` and `vgxTextureSetLod`, for uncompressed and
   DXT textures. `vgxTexture` gains `mipCount` at its end. New test pack
   `vgx_mipmap.vpk` (VGXI00001), 17 of 17 on the Vita (run 39).
+- vcg: the same shader comes out whichever C compiler vcg was built with.
+  Built with Clang, it wrote some instructions in another order than built
+  with GCC (`cross`, `min`, `max`, `clamp`, `distance`, `step`,
+  `smoothstep`, comparisons and `?:`); both were correct.
 - Host tests: texture memory, block order and mip levels, the DXT and mipmap packs, stencil state, scene clears on the real `vgx_core.c`, and the
   stencil pack on the software GPU. `simflow_vcgflow` links again (it
   lacked a stand-in for `vgxInitParamsDefault`).
