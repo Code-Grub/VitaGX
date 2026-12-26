@@ -117,8 +117,9 @@ float4 main(float2 vTexcoord : TEXCOORD0,
   pre-fetch before the program runs; anywhere else an `smp2d` in the
   program), `min`, `max`, `saturate`, `clamp`, `lerp`, `dot`, `mul`,
   `frac`, `floor`, `ceil`, `abs`, `sign`, `step`, `smoothstep`, `rcp`,
-  `rsqrt`, `sqrt`, `exp`, `exp2`, `log`, `log2`, `pow`, `normalize`,
-  `length`, `distance`, `reflect`, `cross`; `v[i]` with a constant `i`.
+  `rsqrt`, `sqrt`, `exp`, `exp2`, `log`, `log2`, `pow`, `sin`, `cos`,
+  `tan`, `normalize`, `length`, `distance`, `reflect`, `cross`; `v[i]` with a
+  constant `i`.
 - **Functions:** helper functions are inlined (no recursion, no `out`
   parameters yet).
 - **Globals:** `static const` values are folded in at compile time.
@@ -161,9 +162,9 @@ void main(float3 aPosition, float2 aTexcoord, float4 aColor,
   the struct's semantic as the first `TEXCOORD` of its members).
 - No textures in vertex shaders.
 
-Not in vcg yet, with a clear error: `sin`/`cos`/`tan`, loops whose count
-depends on a value known only when the shader runs, `break`/`continue`
-inside an `if` on such a value, `v[i]` with a computed `i`, `discard` in a
+Not in vcg yet, with a clear error: loops whose count depends on a
+value known only when the shader runs, `break`/`continue` inside an `if` on
+such a value, `v[i]` with a computed `i`, `discard` in a
 vertex shader, half maths (computed as float), arrays, `out` parameters in
 fragment shaders.
 
@@ -187,6 +188,11 @@ straight-line code, as Sony's compiler does for small shaders.
   `&&`/`||` chains are predicated tests (`p0 tst ...`, `!p0 tst ...`).
   A comparison with 0.5 or 0 uses the constant table (`c12`, `c0`) as
   Sony does.
+- **`sin` and `cos`** are about 17 instructions each, for one value or a
+  vector of up to four: the angle in turns, folded into a quarter turn, then
+  a polynomial. The error is under 0.000001 up to 10 radians and grows with
+  the angle after that (0.0001 at 1000), so keep a running time small, for
+  example with `fmodf` on the CPU. `tan` is one divided by the other.
 - **Loops** run at compile time and are unrolled (up to 1,024 iterations):
   the condition must fold. `continue` and `break` work when the `if`
   around them folds.

@@ -1,0 +1,15 @@
+// a wave in a vertex shader; and two identities that come to 0, times 500, so
+// that the check (0.002) sees errors of 0.000004
+void main(float3 aPosition, float4 aColor, uniform float4x4 wvp, uniform float4 uWave,
+          out float4 vPosition : POSITION, out float4 vColor : COLOR, out float2 vFine : TEXCOORD0)
+{
+	float3 p = aPosition;
+	p.y += sin(p.x * uWave.x + uWave.y) * uWave.z;
+	p.z += cos(p.x * uWave.x + uWave.y) * uWave.w;
+	vPosition = mul(float4(p, 1.0), wvp);
+	vColor = aColor;
+	float x = aColor.x * 6.0;
+	float s = sin(x);
+	float c = cos(x);
+	vFine = float2(s * s + c * c - 1.0, sin(x * 2.0) - s * c * 2.0) * 500.0;
+}

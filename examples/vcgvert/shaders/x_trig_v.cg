@@ -1,0 +1,9 @@
+// x_trig_v: sin, cos and tan in a vertex shader, from uniforms and from an
+// attribute.
+void main(float3 aPosition, float4 aColor, uniform float4x4 wvp, uniform float4 uA,
+          out float4 vPosition : POSITION, out float4 vColor : COLOR, out float2 vT0 : TEXCOORD0)
+{
+	vPosition = mul(float4(aPosition, 1.0), wvp);
+	vColor = float4(sin(uA.x), cos(uA.y), sin(aColor.x), tan(uA.z)) * 0.5 + 0.5;
+	vT0 = float2(cos(aColor.y), sin(aColor.z + uA.w)) * 0.5 + 0.5;
+}

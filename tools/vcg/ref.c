@@ -408,6 +408,12 @@ static rval rcall(const vcg_node *n)
 		S.depth--;
 		return rcast(S.ret, fn->ret.n, n->loc);
 	}
+	if (!strcmp(f, "sin") || !strcmp(f, "cos") || !strcmp(f, "tan")) {
+		rval a = rarg(n, 0, 1);
+		for (int i = 0; i < a.n; i++)
+			a.v[i] = f[0] == 's' ? sinf(a.v[i]) : f[0] == 'c' ? cosf(a.v[i]) : tanf(a.v[i]);
+		return a;
+	}
 	vcg_error(n->loc, "the reference does not know %s", f);
 }
 

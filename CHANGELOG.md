@@ -21,6 +21,10 @@
   to 512 in all. Allocations are aligned to 64 bytes now, not to 4 KiB or
   256 KiB, and still filled with zeros. New `vgxGetMemStats`. New test pack
   `vgx_memtest.vpk` (VGXA00001), 6 of 6 on the Vita (run 40).
+- vcg: `sin`, `cos` and `tan`, in fragment and vertex shaders. A function
+  of the same name in the shader still goes first. Two tests more in
+  `vgx_vcgflow.vpk` (20 of 20) and one in `vgx_vcgvert.vpk` (24 of 24, runs
+  41 and 42).
 - vcg: the same shader comes out whichever C compiler vcg was built with.
   Built with Clang, it wrote some instructions in another order than built
   with GCC (`cross`, `min`, `max`, `clamp`, `distance`, `step`,
@@ -114,7 +118,7 @@ examples and tests use shaders from vita2d (MIT), ClassiCube (BSD
 
 ### Known gaps
 
-- vcg: half-precision maths, `sin`/`cos`/`tan`, run-time loop counts,
+- vcg: half-precision maths, `sin`/`cos`/`tan` (see Unreleased), run-time loop counts,
   arrays, textures in vertex shaders, `dual` instruction forms (LCD3x),
   and `discard` with a computed texture read in the same shader.
 - Library: stencil (see Unreleased), mipmaps (see Unreleased), compressed textures (see Unreleased), MSAA, a sub-allocator (see Unreleased).

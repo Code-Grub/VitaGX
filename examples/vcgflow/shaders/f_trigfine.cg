@@ -1,0 +1,12 @@
+// vcg M4 test pack: how exact sin and cos are. Each channel is an identity
+// that comes to 0, times u.y, so that small errors show.
+float4 main(float2 uv : TEXCOORD0, float4 c : COLOR, uniform float4 u) : COLOR
+{
+	float x = (uv.x - 0.5) * u.x + uv.y;
+	float s = sin(x);
+	float k = cos(x);
+	float a = s * s + k * k - 1.0;
+	float b = sin(x * 2.0) - s * k * 2.0;
+	float d = cos(x * 2.0) - k * k + s * s;
+	return float4(a, b, d, 0.0) * u.y + 0.5;
+}

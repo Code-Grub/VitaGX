@@ -629,6 +629,31 @@ static val vfrc(val v, vcg_loc loc)
 	return vbase(t);
 }
 
+/* sin(v), or cos(v). The GPU has no instruction for them, so: turns, folded
+ * into the quarter turn on either side of 0 where sin has the same value,
+ * then a polynomial with the least largest error there (3e-9). */
+static val vsin(val v, int cosine, vcg_loc loc)
+{
+	static const float poly[5] = { 6.283185005f, -41.34165573f, 81.60100555f, -76.54978180f, 39.53670120f };
+	v = to_float(v, loc);
+	if (all_const(&v)) {
+		for (int i = 0; i < v.n; i++)
+			v.c[i].k = cosine ? cosf(v.c[i].k) : sinf(v.c[i].k);
+		return v;
+	}
+	val t = binop(O_MUL, v, vconst(0.159154943f, v.n), 0, loc);
+	if (!cosine)
+		t = binop(O_ADD, t, vconst(-0.25f, v.n), 0, loc);
+	t = binop(O_ADD, vfrc(t, loc), vconst(-0.5f, v.n), 0, loc);
+	t = binop(O_ADD, binop(O_MAX, t, t, 1, loc), vconst(-0.25f, v.n), 0, loc);
+	val q = binop(O_MUL, t, t, 0, loc), r = vconst(poly[4], v.n);
+	for (int i = 3; i >= 0; i--) {
+		r = binop(O_MUL, r, q, 0, loc);
+		r = binop(O_ADD, r, vconst(poly[i], v.n), 0, loc);
+	}
+	return binop(O_MUL, r, t, 0, loc);
+}
+
 /* row r of matrix uniform m, as a value */
 static val mat_row(int m, int r, vcg_loc loc)
 {
@@ -1571,8 +1596,20 @@ static val call(const vcg_node *n)
 	for (int i = 0; i < G.u->nfuncs; i++)
 		if (!strcmp(G.u->funcs[i].name, f))
 			return inline_call(&G.u->funcs[i], n);
+	/* After the shader's own functions: shaders written before vcg had
+	 * these may define them. */
+	if (!strcmp(f, "sin") || !strcmp(f, "cos")) {
+		nargs(n, 1);
+		return vsin(arg(n, 0), f[0] == 'c', n->loc);
+	}
+	if (!strcmp(f, "tan")) {
+		nargs(n, 1);
+		val v = arg(n, 0);
+		val s = vsin(v, 0, n->loc), c = vsin(v, 1, n->loc);
+		return vdiv(s, c, n->loc);
+	}
 	static const char *const later[] = {
-		"ddx", "ddy", "tex2Dlod", "tex2Dproj", "tex2Dbias", "texCUBE", "fmod", "sin", "cos", "tan",
+		"ddx", "ddy", "tex2Dlod", "tex2Dproj", "tex2Dbias", "texCUBE", "fmod",
 		"asin", "acos", "atan", "atan2", "faceforward", "refract", "lit", "determinant", "transpose",
 	};
 	for (unsigned i = 0; i < sizeof(later) / sizeof(later[0]); i++)
