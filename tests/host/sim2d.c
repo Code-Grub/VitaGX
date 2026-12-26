@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <psp2/ctrl.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
@@ -170,14 +171,16 @@ int sceGxmShaderPatcherReleaseFragmentProgram(SceGxmShaderPatcher *sp, SceGxmFra
 
 /* ------------------------------------------------------------ textures */
 
+#define TEX_INFO 1100
+
 /* Size and stride by data pointer, recorded at init. */
 /* stride 0: in the Vita's swizzled order; blockBytes 4 for RGBA8 texels,
  * 8, 16 and 17 for DXT1, DXT3 and DXT5 blocks. Linear is RGBA8 only. */
-static struct { const void *data; unsigned int w, h, stride, blockBytes; } g_texInfo[64];
+static struct { const void *data; unsigned int w, h, stride, blockBytes; } g_texInfo[TEX_INFO];
 
 static void tex_record(const void *d, unsigned int w, unsigned int h, unsigned int stride, unsigned int blockBytes)
 {
-	for (int i = 0; i < 64; i++)
+	for (int i = 0; i < TEX_INFO; i++)
 		if (!g_texInfo[i].data || g_texInfo[i].data == d) {
 			g_texInfo[i].data = d;
 			g_texInfo[i].w = w;
@@ -243,9 +246,11 @@ SceGxmContext *vgxi_Context(void) { return (SceGxmContext *)&g_ctx_dummy; }
 SceGxmContext *vgxGetContext(void) { vgxi_FlushPending(); vgxi_StateInvalidate(); return vgxi_Context(); }
 SceGxmShaderPatcher *vgxGetShaderPatcher(void) { return (SceGxmShaderPatcher *)&g_patcher_dummy; }
 void vgxFinish(void) {}
+#ifndef SIM_REAL_MEM /* else src/vgx_mem.c on memblocks.c */
 void *vgxAlloc(vgxMemType type, size_t size) { (void)type; return calloc(1, size); }
 void vgxFree(void *p) { free(p); }
 void *vgxi_AllocMapped(vgxMemType type, size_t size, int attribs) { (void)type; (void)attribs; return calloc(1, size); }
+#endif
 
 void vgxInitParamsDefault(vgxInitParams *p)
 {
@@ -646,7 +651,7 @@ static void level_sample(const SceGxmTexture *t, unsigned int level, int linear,
 	const uint8_t *d;
 	memcpy(&d, (const uint8_t *)t + 8, sizeof(d));
 	unsigned int w = 0, h = 0, stride = 0, kind = 0;
-	for (int i = 0; i < 64; i++)
+	for (int i = 0; i < TEX_INFO && g_texInfo[i].data; i++)
 		if (g_texInfo[i].data == d) {
 			w = g_texInfo[i].w; h = g_texInfo[i].h; stride = g_texInfo[i].stride; kind = g_texInfo[i].blockBytes;
 		}
@@ -693,7 +698,7 @@ static void sample(const SceGxmTexture *t, float u, float v, float ux, float vx,
 	const void *d;
 	unsigned int w = 0, h = 0, levels = (t->generic.mip_count + 1) & 15;
 	memcpy(&d, (const uint8_t *)t + 8, sizeof(d));
-	for (int i = 0; i < 64; i++)
+	for (int i = 0; i < TEX_INFO && g_texInfo[i].data; i++)
 		if (g_texInfo[i].data == d) {
 			w = g_texInfo[i].w; h = g_texInfo[i].h;
 		}
@@ -897,6 +902,12 @@ int sceCtrlPeekBufferPositive(int port, SceCtrlData *pad, int count)
 	(void)port; (void)count;
 	pad->buttons = SCE_CTRL_START;
 	return 1;
+}
+SceUInt64 sceKernelGetProcessTimeWide(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (SceUInt64)t.tv_sec * 1000000 + (SceUInt64)t.tv_nsec / 1000;
 }
 int sceKernelDelayThread(SceUInt delay) { (void)delay; return 0; }
 int sceKernelExitProcess(int res)

@@ -222,8 +222,10 @@ static int init_screen(void)
 		return err;
 
 	for (unsigned int i = 0; i < t->bufferCount; i++) {
-		t->colorData[i] = vgxAlloc(VGX_MEM_VRAM,
-			4 * VGX_SCREEN_STRIDE * VGX_SCREEN_HEIGHT);
+		/* A block of its own: the display needs it aligned to one. */
+		t->colorData[i] = vgxi_AllocMapped(VGX_MEM_VRAM,
+			4 * VGX_SCREEN_STRIDE * VGX_SCREEN_HEIGHT,
+			SCE_GXM_MEMORY_ATTRIB_READ | SCE_GXM_MEMORY_ATTRIB_WRITE);
 		if (!t->colorData[i])
 			return SCE_GXM_ERROR_OUT_OF_MEMORY;
 
@@ -487,6 +489,7 @@ void vgxFini(void)
 	vgxFree(s.fragmentRingBuffer);
 	vgxi_FragmentUsseFree(s.fragmentUsseRingBuffer);
 
+	vgxi_MemFini();
 	sceGxmTerminate();
 	memset(&s, 0, sizeof(s));
 }

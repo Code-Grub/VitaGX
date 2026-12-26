@@ -16,6 +16,11 @@
   `vgxTextureGenerateMips` and `vgxTextureSetLod`, for uncompressed and
   DXT textures. `vgxTexture` gains `mipCount` at its end. New test pack
   `vgx_mipmap.vpk` (VGXI00001), 17 of 17 on the Vita (run 39).
+- `vgxAlloc` shares kernel memory blocks between small allocations, which
+  used to take at least 4 KiB (RAM) or 256 KiB (VRAM) each and were limited
+  to 512 in all. Allocations are aligned to 64 bytes now, not to 4 KiB or
+  256 KiB, and still filled with zeros. New `vgxGetMemStats`. New test pack
+  `vgx_memtest.vpk` (VGXA00001), 6 of 6 on the Vita (run 40).
 - vcg: the same shader comes out whichever C compiler vcg was built with.
   Built with Clang, it wrote some instructions in another order than built
   with GCC (`cross`, `min`, `max`, `clamp`, `distance`, `step`,
@@ -112,4 +117,4 @@ examples and tests use shaders from vita2d (MIT), ClassiCube (BSD
 - vcg: half-precision maths, `sin`/`cos`/`tan`, run-time loop counts,
   arrays, textures in vertex shaders, `dual` instruction forms (LCD3x),
   and `discard` with a computed texture read in the same shader.
-- Library: stencil (see Unreleased), mipmaps (see Unreleased), compressed textures (see Unreleased), MSAA, a sub-allocator.
+- Library: stencil (see Unreleased), mipmaps (see Unreleased), compressed textures (see Unreleased), MSAA, a sub-allocator (see Unreleased).

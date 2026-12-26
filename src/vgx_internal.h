@@ -19,6 +19,8 @@ void *vgxi_FragmentUsseAlloc(size_t size, unsigned int *outOffset);
 void  vgxi_FragmentUsseFree(void *ptr);
 
 /* Raw memory block with a custom GPU mapping (used for ring buffers). */
+/* vgxFini: nothing new goes into blocks that are still allocated. */
+void vgxi_MemFini(void);
 void *vgxi_AllocMapped(vgxMemType type, size_t size, int gxmAttribs);
 
 /* Built-in clear shaders (embedded .gxp blobs). */
