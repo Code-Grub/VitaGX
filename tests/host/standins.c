@@ -18,7 +18,7 @@ static int g_patcher_dummy;
 SceGxmShaderPatcher *vgxGetShaderPatcher(void) { return (SceGxmShaderPatcher *)&g_patcher_dummy; }
 void vgxFinish(void) {}
 #endif
-void *vgxAlloc(vgxMemType type, size_t size) { (void)type; return calloc(1, size); }
+void *vgxAlloc(vgxMemType type, size_t size) { (void)type; g.allocSize = size; return calloc(1, size); }
 void vgxFree(void *p) { free(p); }
 void *vgxi_AllocMapped(vgxMemType type, size_t size, int attribs) { (void)type; (void)attribs; return calloc(1, size); }
 #ifndef STANDIN_REAL_CORE
@@ -154,9 +154,11 @@ const void *standin_texture_data(const SceGxmTexture *t)
 	return p;
 }
 int sceGxmTextureInitLinear(SceGxmTexture *t, const void *d, SceGxmTextureFormat f, unsigned int w, unsigned int h, unsigned int m)
-{ (void)f; (void)w; (void)h; (void)m; return tex_init(t, d); }
+{ (void)f; (void)w; (void)h; (void)m; g.texInit = 'L'; return tex_init(t, d); }
 int sceGxmTextureInitSwizzled(SceGxmTexture *t, const void *d, SceGxmTextureFormat f, unsigned int w, unsigned int h, unsigned int m)
-{ (void)f; (void)w; (void)h; (void)m; return tex_init(t, d); }
+{ (void)f; (void)w; (void)h; (void)m; g.texInit = 'S'; return tex_init(t, d); }
+int sceGxmTextureInitSwizzledArbitrary(SceGxmTexture *t, const void *d, SceGxmTextureFormat f, unsigned int w, unsigned int h, unsigned int m)
+{ (void)f; (void)w; (void)h; (void)m; g.texInit = 'A'; return tex_init(t, d); }
 int sceGxmTextureSetMinFilter(SceGxmTexture *t, SceGxmTextureFilter f) { (void)t; (void)f; return 0; }
 int sceGxmTextureSetMagFilter(SceGxmTexture *t, SceGxmTextureFilter f) { (void)t; (void)f; return 0; }
 int sceGxmTextureSetUAddrMode(SceGxmTexture *t, SceGxmTextureAddrMode m) { (void)t; (void)m; return 0; }

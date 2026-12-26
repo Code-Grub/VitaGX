@@ -1,11 +1,13 @@
 /*
- * A small software stand-in for the Vita's GPU and vgx's core, so the 2D
- * and stencil test packs (examples/sprite2d and examples/stencil) can run on a PC with the real
+ * A small software stand-in for the Vita's GPU and vgx's core, so the 2D,
+ * stencil and DXT test packs (examples/sprite2d, stencil and dxt) can run on a PC with the real
  * vgx2d, draw, program and texture code. It rasterizes the triangles each
  * sceGxmDraw sends (pixel centres, alpha / add / multiply blending,
  * point and linear sampling with clamping, region clip rounded out to
  * 32 px as hardware runs 2 and 3 measured, depth and stencil tests) into a 960x544 frame buffer
  * and texture targets.
+ *
+ * DXT textures are decoded as the Vita does it.
  *
  * It checks the test pack's own expectations (which pixel should hold
  * what), not the hardware: shaders are modelled by hand (vgx2d_v/f and
@@ -156,9 +158,10 @@ int sceGxmShaderPatcherReleaseFragmentProgram(SceGxmShaderPatcher *sp, SceGxmFra
 /* ------------------------------------------------------------ textures */
 
 /* Size and stride by data pointer, recorded at init. */
-static struct { const void *data; unsigned int w, h, stride; } g_texInfo[64];
+/* stride 0: DXT blocks, blockBytes each, in the Vita's order. */
+static struct { const void *data; unsigned int w, h, stride, blockBytes; } g_texInfo[64];
 
-static void tex_record(const void *d, unsigned int w, unsigned int h, unsigned int stride)
+static void tex_record(const void *d, unsigned int w, unsigned int h, unsigned int stride, unsigned int blockBytes)
 {
 	for (int i = 0; i < 64; i++)
 		if (!g_texInfo[i].data || g_texInfo[i].data == d) {
@@ -166,26 +169,36 @@ static void tex_record(const void *d, unsigned int w, unsigned int h, unsigned i
 			g_texInfo[i].w = w;
 			g_texInfo[i].h = h;
 			g_texInfo[i].stride = stride;
+			g_texInfo[i].blockBytes = blockBytes;
 			return;
 		}
 }
 
-static int tex_init(SceGxmTexture *t, const void *d, unsigned int w, unsigned int h, unsigned int stride)
+static int tex_init(SceGxmTexture *t, const void *d, unsigned int w, unsigned int h, unsigned int stride, unsigned int blockBytes)
 {
 	memset(t, 0, sizeof(*t));
 	memcpy((uint8_t *)t + 8, &d, sizeof(d));
-	tex_record(d, w, h, stride);
+	tex_record(d, w, h, stride, blockBytes);
 	return 0;
 }
 
 int sceGxmTextureInitLinear(SceGxmTexture *t, const void *d, SceGxmTextureFormat f, unsigned int w, unsigned int h, unsigned int m)
-{ (void)f; (void)m; return tex_init(t, d, w, h, ((w + 7) & ~7u) * 4); }
+{ (void)f; (void)m; return tex_init(t, d, w, h, ((w + 7) & ~7u) * 4, 0); }
+/* Swizzled: DXT only. */
 int sceGxmTextureInitSwizzled(SceGxmTexture *t, const void *d, SceGxmTextureFormat f, unsigned int w, unsigned int h, unsigned int m)
-{ (void)t; (void)d; (void)f; (void)w; (void)h; (void)m; return -1; }
+{
+	(void)m;
+	unsigned int base = (unsigned int)f & 0x9F000000u;
+	if (base < SCE_GXM_TEXTURE_BASE_FORMAT_UBC1 || base > SCE_GXM_TEXTURE_BASE_FORMAT_UBC3)
+		return -1;
+	return tex_init(t, d, w, h, 0, base == SCE_GXM_TEXTURE_BASE_FORMAT_UBC1 ? 8 : base == SCE_GXM_TEXTURE_BASE_FORMAT_UBC2 ? 16 : 17);
+}
+int sceGxmTextureInitSwizzledArbitrary(SceGxmTexture *t, const void *d, SceGxmTextureFormat f, unsigned int w, unsigned int h, unsigned int m)
+{ return sceGxmTextureInitSwizzled(t, d, f, w, h, m); }
 int sceGxmTextureSetMinFilter(SceGxmTexture *t, SceGxmTextureFilter f) { (void)t; (void)f; return 0; }
 int sceGxmTextureSetMagFilter(SceGxmTexture *t, SceGxmTextureFilter f) { (void)t; (void)f; return 0; }
-int sceGxmTextureSetUAddrMode(SceGxmTexture *t, SceGxmTextureAddrMode m) { (void)t; (void)m; return 0; }
-int sceGxmTextureSetVAddrMode(SceGxmTexture *t, SceGxmTextureAddrMode m) { (void)t; (void)m; return 0; }
+int sceGxmTextureSetUAddrMode(SceGxmTexture *t, SceGxmTextureAddrMode m) { t->generic.uaddr_mode = m; return 0; }
+int sceGxmTextureSetVAddrMode(SceGxmTexture *t, SceGxmTextureAddrMode m) { t->generic.vaddr_mode = m; return 0; }
 
 /* ------------------------------------------------------------ core */
 
@@ -532,6 +545,63 @@ static void run_vertex(unsigned int index, Vary *out)
 	}
 }
 
+/* One texel of a DXT texture as the Vita decodes it (probed on hardware):
+ * blocks in Morton order with y in bit 0, sizes rounded up to powers of
+ * two, and DXT1's three-color mode in every format. */
+static void dxt_texel(const uint8_t *d, unsigned int w, unsigned int h, unsigned int kind, int x, int y, float out[4])
+{
+	unsigned int bw = 1, bh = 1, bx = (unsigned int)x / 4, by = (unsigned int)y / 4, i = 0, bit = 0;
+	while (bw * 4 < w) bw *= 2;
+	while (bh * 4 < h) bh *= 2;
+	for (; (1u << bit) < bw || (1u << bit) < bh; bit++) {
+		/* The longer side's extra bits end up above all others. */
+		if ((1u << bit) < bw && (1u << bit) < bh)
+			i |= ((by >> bit & 1) | (bx >> bit & 1) << 1) << (2 * bit);
+		else {
+			unsigned int m = bw < bh ? bw : bh;
+			i += (bw > bh ? bx / m : by / m) * m * m;
+			break;
+		}
+	}
+	const uint8_t *b = d + (size_t)i * (kind == 8 ? 8 : 16);
+	unsigned int k = (unsigned int)(y & 3) * 4 + (unsigned int)(x & 3);
+	out[3] = 1;
+	if (kind == 16) {
+		out[3] = (float)(b[k / 2] >> (k & 1) * 4 & 15) / 15.0f;
+	} else if (kind == 17) {
+		uint64_t bits = 0;
+		for (int n = 0; n < 6; n++)
+			bits |= (uint64_t)b[2 + n] << (8 * n);
+		int c = (int)(bits >> 3 * k & 7), a0 = b[0], a1 = b[1];
+		int a = c == 0 ? a0 : c == 1 ? a1 : a0 > a1 ? ((8 - c) * a0 + (c - 1) * a1) / 7
+		      : c == 6 ? 0 : c == 7 ? 255 : ((6 - c) * a0 + (c - 1) * a1) / 5;
+		out[3] = (float)a / 255.0f;
+	}
+	if (kind != 8)
+		b += 8;
+	unsigned int v[2] = { b[0] | (unsigned int)b[1] << 8, b[2] | (unsigned int)b[3] << 8 };
+	int idx = b[4 + (k >> 2)] >> (k & 3) * 2 & 3;
+	float c[2][3];
+	for (int n = 0; n < 2; n++) {
+		c[n][0] = (float)(v[n] >> 11) / 31.0f;
+		c[n][1] = (float)(v[n] >> 5 & 63) / 63.0f;
+		c[n][2] = (float)(v[n] & 31) / 31.0f;
+	}
+	int four = v[0] > v[1];
+	for (int n = 0; n < 3; n++)
+		out[n] = idx < 2 ? c[idx][n] : four ? (c[idx - 2][n] * 2 + c[3 - idx][n]) / 3
+		       : idx == 2 ? (c[0][n] + c[1][n]) / 2 : 0;
+	if (!four && idx == 3 && kind == 8)
+		out[3] = 0;
+}
+
+static int wrap(int v, unsigned int n, unsigned int mode)
+{
+	if (mode == SCE_GXM_TEXTURE_ADDR_REPEAT)
+		return ((v % (int)n) + (int)n) % (int)n;
+	return v < 0 ? 0 : v >= (int)n ? (int)n - 1 : v;
+}
+
 static void texel(const uint8_t *d, unsigned int stride, int x, int y, float out[4])
 {
 	const uint8_t *p = d + (size_t)y * stride + (size_t)x * 4;
@@ -543,10 +613,11 @@ static void sample(const SceGxmTexture *t, float u, float v, float out[4])
 {
 	const void *d;
 	memcpy(&d, (const uint8_t *)t + 8, sizeof(d));
-	unsigned int w = 0, h = 0, stride = 0;
+	unsigned int w = 0, h = 0, stride = 0, dxt = 0;
+	unsigned int mu = t->generic.uaddr_mode, mv = t->generic.vaddr_mode;
 	for (int i = 0; i < 64; i++)
 		if (g_texInfo[i].data == d) {
-			w = g_texInfo[i].w; h = g_texInfo[i].h; stride = g_texInfo[i].stride;
+			w = g_texInfo[i].w; h = g_texInfo[i].h; stride = g_texInfo[i].stride; dxt = g_texInfo[i].blockBytes;
 		}
 	if (!w) {
 		out[0] = out[1] = out[2] = out[3] = 1;
@@ -560,17 +631,23 @@ static void sample(const SceGxmTexture *t, float u, float v, float out[4])
 		float s[4][4];
 		for (int k = 0; k < 4; k++) {
 			int xx = x0 + (k & 1), yy = y0 + (k >> 1);
-			xx = xx < 0 ? 0 : xx >= (int)w ? (int)w - 1 : xx;
-			yy = yy < 0 ? 0 : yy >= (int)h ? (int)h - 1 : yy;
-			texel(d, stride, xx, yy, s[k]);
+			xx = wrap(xx, w, mu);
+			yy = wrap(yy, h, mv);
+			if (dxt)
+				dxt_texel(d, w, h, dxt, xx, yy, s[k]);
+			else
+				texel(d, stride, xx, yy, s[k]);
 		}
 		for (int i = 0; i < 4; i++)
 			out[i] = (s[0][i] * (1 - ax) + s[1][i] * ax) * (1 - ay) + (s[2][i] * (1 - ax) + s[3][i] * ax) * ay;
 	} else {
 		int x = (int)floorf(fx), y = (int)floorf(fy);
-		x = x < 0 ? 0 : x >= (int)w ? (int)w - 1 : x;
-		y = y < 0 ? 0 : y >= (int)h ? (int)h - 1 : y;
-		texel(d, stride, x, y, out);
+		x = wrap(x, w, mu);
+		y = wrap(y, h, mv);
+		if (dxt)
+			dxt_texel(d, w, h, dxt, x, y, out);
+		else
+			texel(d, stride, x, y, out);
 	}
 }
 
