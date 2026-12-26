@@ -15,22 +15,23 @@ test means is in `docs/testing.md`.
 | Cube demo (with the default splash) | VGXC00001 | runs at 60 fps | 1, 31, 33 |
 | Cube demo, red/blue swap shader | VGXC00002 | pass | 1 |
 | Shader test pack (gxptool) | VGXT00001 | 18 of 18 | 9, 31, 33 |
-| Stage 2: buffers, textures, programs, state | VGXS00001 | 15 of 15 | 4, 16, 17, 31, 33, 36, 37, 39, 40 |
-| Render to texture | VGXR00001 | 11 of 11 | 5, 16, 17, 31, 33, 36 to 41 |
+| Stage 2: buffers, textures, programs, state | VGXS00001 | 15 of 15 | 4, 16, 17, 31, 33, 36, 37, 39, 40, 44 |
+| Render to texture | VGXR00001 | 11 of 11 | 5, 16, 17, 31, 33, 36 to 42, 44 |
 | vcg fragment shaders | VGXV00001 | 18 of 18 | 8, 16, 17, 31, 33 |
 | vcg vertex shaders | VGXW00001 | 24 of 24 | 12, 16, 17, 31, 33, 41, 42 |
 | Bench, vgx | VGXB00001 | all 14 scenes | 14 to 17, 31, 33 |
 | Bench, vitaGL (comparison only) | VGXB00002 | all 7 scenes | 15 to 17, 31 |
-| 2D API (vgx2d) | VGXD00001 | 20 of 20 | 17, 31, 33, 36, 37, 39, 40 |
-| vcg control flow and maths | VGXF00001 | 20 of 20 | 22, 31, 33, 41 |
+| 2D API (vgx2d) | VGXD00001 | 20 of 20 | 17, 31, 33, 36, 37, 39, 40, 44 |
+| vcg control flow and maths | VGXF00001 | 20 of 20 | 22, 31, 33, 41, 44 |
 | Maths (vgx_math, NEON) | VGXM00001 | 18 of 18 | 23, 31, 33 |
 | Speed features (batching, uniform skip) | VGXP00001 | 7 of 7 scenes | 25, 26, 31, 33 |
 | Speed features with the profiler | VGXP00001 | 8 of 8 scenes | 25, 26, 31, 33 |
 | Start-up splash | VGXL00001 | 5 of 5 | 27, 31, 33 |
-| Stencil | VGXN00001 | 13 of 13 | 35, 36, 40 |
-| DXT textures | VGXU00001 | 15 of 15 | 37 to 40 |
-| Mipmaps | VGXI00001 | 17 of 17 | 39, 40 |
-| GPU memory | VGXA00001 | 6 of 6 | 40 |
+| Stencil | VGXN00001 | 13 of 13 | 35, 36, 40, 44 |
+| MSAA | VGXE00001 | 14 of 14 | 43, 44 |
+| DXT textures | VGXU00001 | 15 of 15 | 37 to 40, 44 |
+| Mipmaps | VGXI00001 | 17 of 17 | 39, 40, 44 |
+| GPU memory | VGXA00001 | 6 of 6 | 40, 44 |
 
 ## Numbers worth knowing
 
@@ -107,6 +108,11 @@ up, each now handled in the code:
 - Linear filtering at a size that isn't a power of two is up to 6/255 off
   the exact weights (30x18, random texels), for RGBA8 and DXT alike (runs
   37 and 38).
+- MSAA samples sit on rotated grids: at 2X a quarter and three quarters
+  into the pixel, at 4X an eighth, three, five and seven eighths, both
+  across and down. The GPU averages them when it writes the tile (run 43).
+- GXM makes render targets up to 4096 pixels wide at 2X and 4X too (64
+  high; made, not drawn on, run 43).
 - In two-sided mode GXM's front faces are the clockwise ones in NDC, the
   opposite of vgx's and GL's, so vgx hands it the two swapped (run 35).
 - GXM's scissor (region clip) snaps outward to a 32 px grid (run 3).
@@ -159,4 +165,6 @@ up, each now handled in the code:
 | 39 | mipmap pack, DXT, render to texture, stage 2, 2D | all pass: 17 of 17, 15 of 15, 11 of 11, 15 of 15, 20 of 20 |
 | 40 | memory pack, mipmaps, DXT, stencil, render to texture, stage 2, 2D | all pass: 6 of 6, 17 of 17, 15 of 15, 13 of 13, 11 of 11, 15 of 15, 20 of 20 |
 | 41 | vcg control flow and vertex packs with `sin`, `cos`, `tan`; render to texture | all pass: 20 of 20, 24 of 24, 11 of 11 |
-| 42 | vcg vertex pack, smaller tiles | 24 of 24 |
+| 42 | vcg vertex pack, smaller tiles; render to texture | 24 of 24, 11 of 11 |
+| 43 | MSAA pack | 14 of 14 |
+| 44 | MSAA, memory, mipmap, DXT, stencil, vcg control flow, render to texture, stage 2 and 2D packs; the splash with the screen at 4X | all pass: 14 of 14, 6 of 6, 17 of 17, 15 of 15, 13 of 13, 20 of 20, 11 of 11, 15 of 15, 20 of 20 |

@@ -117,6 +117,11 @@ typedef struct {
 	 * it). 1: no splash; a game can still call vgxSplashRun itself, for
 	 * example with its own style or length. */
 	int noSplash;
+	/* Smooth the edges of what is drawn on the screen (MSAA):
+	 * SCE_GXM_MULTISAMPLE_2X or _4X. Default SCE_GXM_MULTISAMPLE_NONE.
+	 * The screen's depth and stencil buffers take 2 or 4 times the memory
+	 * (4 MiB of RAM without it), and drawing takes the GPU longer. */
+	SceGxmMultisampleMode multisample;
 } vgxInitParams;
 
 /* Fill params with the defaults. */
@@ -278,7 +283,7 @@ void vgxVertexLayoutSetStride(vgxVertexLayout *layout, unsigned int stream,
 /* Shader programs and uniforms (stage 2)                              */
 /* ------------------------------------------------------------------ */
 
-#define VGX_PROGRAM_VARIANTS 6
+#define VGX_PROGRAM_VARIANTS 18
 
 typedef enum {
 	VGX_STAGE_VERTEX = 0,
@@ -286,9 +291,10 @@ typedef enum {
 } vgxStage;
 
 /* A vertex and fragment shader pair, patched for one vertex layout. GXM
- * bakes blending into the fragment program, so the program keeps one
- * fragment variant per blend setting it has been drawn with (up to
- * VGX_PROGRAM_VARIANTS). Uniforms are kept in CPU copies and uploaded
+ * bakes blending and the target's MSAA mode into the fragment program, so
+ * the program keeps one fragment variant per blend setting and mode it has
+ * been drawn with (up to VGX_PROGRAM_VARIANTS: 6 settings in all 3 modes).
+ * Uniforms are kept in CPU copies and uploaded
  * when a draw needs them (see vgxSetUniformSkip), so a value set once
  * stays until changed.
  * Treat the fields as private. */
@@ -305,6 +311,7 @@ typedef struct {
 	struct {
 		SceGxmBlendInfo blend;
 		int blended;
+		SceGxmMultisampleMode multisample;
 		SceGxmFragmentProgram *program;
 	} variants[VGX_PROGRAM_VARIANTS];
 
@@ -456,6 +463,12 @@ enum {
 	/* Give the target a depth and stencil buffer (S8D24). Without it,
 	 * draws on the target ignore the depth test and depth writes. */
 	VGX_TARGET_DEPTH = 1 << 0,
+	/* Smooth the edges of what is drawn on the target (MSAA) with 2 or 4
+	 * samples per pixel; give at most one. The texture keeps its size and
+	 * holds the finished average. Depth and stencil take 2 or 4 times the
+	 * memory. Independent of the screen's setting. */
+	VGX_TARGET_MSAA_2X = 1 << 1,
+	VGX_TARGET_MSAA_4X = 1 << 2,
 };
 
 /* An offscreen render target that draws into tex (render to texture).

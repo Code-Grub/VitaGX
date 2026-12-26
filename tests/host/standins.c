@@ -40,9 +40,16 @@ int sceGxmShaderPatcherCreateFragmentProgram(SceGxmShaderPatcher *sp, SceGxmShad
 	SceGxmOutputRegisterFormat f, SceGxmMultisampleMode m, const SceGxmBlendInfo *b,
 	const SceGxmProgram *v, SceGxmFragmentProgram **out)
 {
-	(void)sp; (void)id; (void)f; (void)m; (void)b; (void)v;
+	(void)sp; (void)id; (void)f; (void)b; (void)v;
 	*out = malloc(16);
+	memcpy(*out, &m, sizeof(m));
 	return 0;
+}
+SceGxmMultisampleMode standin_fragment_mode(const SceGxmFragmentProgram *p)
+{
+	SceGxmMultisampleMode m;
+	memcpy(&m, p, sizeof(m));
+	return m;
 }
 int sceGxmShaderPatcherReleaseVertexProgram(SceGxmShaderPatcher *sp, SceGxmVertexProgram *p) { (void)sp; free(p); return 0; }
 int sceGxmShaderPatcherReleaseFragmentProgram(SceGxmShaderPatcher *sp, SceGxmFragmentProgram *p) { (void)sp; free(p); return 0; }

@@ -21,6 +21,13 @@
   to 512 in all. Allocations are aligned to 64 bytes now, not to 4 KiB or
   256 KiB, and still filled with zeros. New `vgxGetMemStats`. New test pack
   `vgx_memtest.vpk` (VGXA00001), 6 of 6 on the Vita (run 40).
+- MSAA: `vgxInitParams.multisample` smooths edges on the screen (2X or
+  4X), and `VGX_TARGET_MSAA_2X` and `VGX_TARGET_MSAA_4X` do it for texture
+  targets, each target on its own. Programs work on every target as they
+  are; `VGX_PROGRAM_VARIANTS` is 18 now, not 6, so all six blend settings
+  still fit in each mode. Rebuild everything that includes `vgx.h`:
+  `vgxInitParams` and `vgxProgram` grew. New test pack `vgx_msaa.vpk`
+  (VGXE00001), 14 of 14 on the Vita (runs 43 and 44).
 - vcg: `sin`, `cos` and `tan`, in fragment and vertex shaders. A function
   of the same name in the shader still goes first. Two tests more in
   `vgx_vcgflow.vpk` (20 of 20) and one in `vgx_vcgvert.vpk` (24 of 24, runs
@@ -29,7 +36,7 @@
   Built with Clang, it wrote some instructions in another order than built
   with GCC (`cross`, `min`, `max`, `clamp`, `distance`, `step`,
   `smoothstep`, comparisons and `?:`); both were correct.
-- Host tests: texture memory, block order and mip levels, the DXT and mipmap packs, stencil state, scene clears on the real `vgx_core.c`, and the
+- Host tests: texture memory, block order and mip levels, the DXT, mipmap and MSAA packs, stencil state, scene clears on the real `vgx_core.c`, and the
   stencil pack on the software GPU. `simflow_vcgflow` links again (it
   lacked a stand-in for `vgxInitParamsDefault`).
 
@@ -121,4 +128,4 @@ examples and tests use shaders from vita2d (MIT), ClassiCube (BSD
 - vcg: half-precision maths, `sin`/`cos`/`tan` (see Unreleased), run-time loop counts,
   arrays, textures in vertex shaders, `dual` instruction forms (LCD3x),
   and `discard` with a computed texture read in the same shader.
-- Library: stencil (see Unreleased), mipmaps (see Unreleased), compressed textures (see Unreleased), MSAA, a sub-allocator (see Unreleased).
+- Library: stencil (see Unreleased), mipmaps (see Unreleased), compressed textures (see Unreleased), MSAA (see Unreleased), a sub-allocator (see Unreleased).

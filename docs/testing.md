@@ -7,7 +7,7 @@
 > it: every pack also runs by hand and writes `results.txt` to
 > `ux0:data/vgx/<TITLEID>/`.
 
-Eleven apps, all installed with VitaShell. Each needs HENkaku or Enso with
+Every app is installed with VitaShell. Each needs HENkaku or Enso with
 unsafe homebrew turned on, and nothing else.
 
 | File | Title ID | What it checks |
@@ -26,6 +26,7 @@ unsafe homebrew turned on, and nothing else.
 | `vgx_dxt.vpk` | VGXU00001 | DXT1, DXT3 and DXT5 textures: 15 self-checking tests in one app |
 | `vgx_mipmap.vpk` | VGXI00001 | Mipmaps: 17 self-checking tests in one app |
 | `vgx_memtest.vpk` | VGXA00001 | GPU memory: 6 self-checking tests in one app |
+| `vgx_msaa.vpk` | VGXE00001 | MSAA: 14 self-checking tests in one app |
 | `vgx_bench.vpk` | VGXB00001 | Stage 3 bench, vgx build: frame times for 14 scenes |
 | `vgl_bench.vpk` | VGXB00002 | Stage 3 bench, vitaGL build: the same scenes through vitaGL, for comparison |
 
@@ -45,6 +46,40 @@ too: it should still pass 15 of 15.
 On Dec 22 (vcg milestone 3) every `.vpk` here had its icon rewritten
 without an embedded metadata block; the programs inside are unchanged, so
 nothing needs reinstalling.
+
+## MSAA test pack (VGXE00001): passed 14 of 14 in hardware run 44
+
+Install `vgx_msaa.vpk` and launch "vgx MSAA tests". The result screen
+stays up until you press START, and shows the same triangle without MSAA,
+with 2X and with 4X, three times as large. Results file:
+`ux0:data/vgx/VGXE00001/results.txt`. `tests/host` runs the same pack on a
+software GPU (`sim2d_msaa`), and checks how vgx sets GXM up for each mode
+(`core_clear`).
+
+| # | Name | What it checks |
+|---|---|---|
+| 1, 2 | SCREEN 2X, SCREEN 4X | vgx started in each mode; the screen matches a texture target pixel for pixel, in both display buffers |
+| 3 | EDGES | Three targets in one frame with one program: edges have 1, 2 and 3 steps in between only at 2X and 4X |
+| 4 | HALF PIXELS | Edges moved by 1/16 pixel, across and down: where the samples are |
+| 5 | DEPTH | Two planes that cut through each other have a smooth line between them |
+| 6 | STENCIL | A shape drawn through the stencil buffer equals the shape drawn directly |
+| 7 | BLENDING | Blending on half covered pixels; no seam between neighbors |
+| 8 | KEEP | A frame without a clear keeps the picture |
+| 9 | SIZES | 8x8 to 960x544 filled to the last texel, memory beside them untouched |
+| 10 | RGB565 | A 16-bit target |
+| 11 | SPRITES | Sprites and text at whole pixels don't change |
+| 12 | SCISSOR, VIEWPORT | Both count pixels, not samples |
+| 13 | REFUSED | 2X and 4X together return an error; the log has which large targets GXM makes |
+| 14 | SPEED | Times for a 960x544 target, in the results file |
+
+### Hardware runs 43 and 44 (Dec 26)
+
+All 14 passed at the first run. Run 44 repeated them with 60 frames per
+time measured instead of 4, and the memory, mipmap, DXT, stencil, vcg
+control flow, render to texture, stage 2 and 2D packs passed again. The
+splash pack also ran once with its screen at 4X. The MSAA, memory,
+mipmap, DXT, stencil, control flow and splash apps ran from the installed
+title VGXR00001; their files are under their own titles.
 
 ## Memory test pack (VGXA00001): passed 6 of 6 in hardware run 40
 

@@ -381,7 +381,8 @@ void vgxi_StateBeginScene(vgxRenderTarget *t)
 {
 	SceGxmContext *ctx = vgxi_Context();
 	d.target = t;
-	/* The clear just set its own programs and stream. */
+	/* The clear just set its own programs and stream, and t may need the
+	 * program's variant for another MSAA mode. */
 	vgxi_StateInvalidate();
 	/* Viewport and scissor are in the target's pixels, so they start over
 	 * on every target (as Citro3D's C3D_FrameDrawOn does). */
@@ -626,7 +627,7 @@ static int prepare_draw(SceGxmContext *ctx)
 
 	SceGxmFragmentProgram *fp = d.fp;
 	if (d.fpProg != prog || d.fpSerial != d.blendSerial) {
-		fp = vgxi_ProgramFragment(prog, d.blended ? &d.blend : NULL);
+		fp = vgxi_ProgramFragment(prog, d.blended ? &d.blend : NULL, d.target->multisample);
 		if (!fp)
 			return SCE_GXM_ERROR_INVALID_VALUE;
 		d.fpProg = prog;
