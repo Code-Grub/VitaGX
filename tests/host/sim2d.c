@@ -178,7 +178,7 @@ int sceGxmShaderPatcherReleaseFragmentProgram(SceGxmShaderPatcher *sp, SceGxmFra
 
 /* Size and stride by data pointer, recorded at init. */
 /* stride 0: in the Vita's swizzled order; blockBytes 4 for RGBA8 texels,
- * 1 and 2 for P8 and P4, 8, 16 and 17 for DXT1, DXT3 and DXT5 blocks. */
+ * 1 and 2 for P8 and P4, 3 for RGB565 (linear only), 8, 16 and 17 for DXT1, DXT3 and DXT5 blocks. */
 static struct { const void *data; unsigned int w, h, stride, blockBytes; } g_texInfo[TEX_INFO];
 
 static void tex_record(const void *d, unsigned int w, unsigned int h, unsigned int stride, unsigned int blockBytes)
@@ -208,6 +208,7 @@ int sceGxmTextureInitLinear(SceGxmTexture *t, const void *d, SceGxmTextureFormat
 {
 	unsigned int base = (unsigned int)f & 0x9F000000u, across = (w + 7) & ~7u;
 	return base == SCE_GXM_TEXTURE_BASE_FORMAT_P8 ? tex_init(t, d, w, h, across, 1, m)
+	     : base == SCE_GXM_TEXTURE_BASE_FORMAT_U5U6U5 ? tex_init(t, d, w, h, across * 2, 3, m)
 	     : base == SCE_GXM_TEXTURE_BASE_FORMAT_P4 ? tex_init(t, d, w, h, across / 2, 2, m)
 	     : tex_init(t, d, w, h, across * 4, 4, m);
 }
@@ -259,13 +260,13 @@ static int g_haveFrame;
 static vgxRenderTarget *g_cur;
 static uint8_t *g_curPix;
 static unsigned int g_curStride; /* bytes */
-/* With MSAA, draws go to g_sample instead of g_curPix, FB_W * 4 bytes per
- * row; one plane per sample. */
-static int g_samples = 1;
+/* With MSAA and on RGB565 targets, draws go to g_sample instead of
+ * g_curPix, FB_W * 4 bytes per row; one plane per sample. */
+static int g_samples = 1, g_viaSample;
 static uint8_t g_sample[4][FB_W * FB_H * 4];
-static uint32_t g_frameNo;
 static int g_inFrame;
 static void clear_depth_stencil(float depth);
+static int is_565(void);
 static void samples_load(void);
 static void samples_resolve(void);
 static uint8_t *g_pool;
@@ -300,7 +301,6 @@ int vgxInit(const vgxInitParams *params)
 	g_screenT.isDisplay = 1;
 	g_screenT.hasDepth = 1;
 	g_screenT.multisample = params ? params->multisample : SCE_GXM_MULTISAMPLE_NONE;
-	g_screenT.lastFrame = 0;
 	return vgxi_DrawInit();
 }
 
@@ -308,7 +308,6 @@ void vgxFini(void)
 {
 	vgxi_DrawFini();
 	free(g_pool);
-	g_frameNo = 0;
 }
 
 vgxRenderTarget *vgxGetScreen(void) { return &g_screenT; }
@@ -324,7 +323,8 @@ void vgxRenderTargetSetClear(vgxRenderTarget *t, unsigned int flags, uint32_t co
 
 int vgxRenderTargetCreateFromTexture(vgxRenderTarget **out, vgxTexture *tex, unsigned int flags)
 {
-	if (((flags & VGX_TARGET_MSAA_2X) && (flags & VGX_TARGET_MSAA_4X)) || tex->palette)
+	if (((flags & VGX_TARGET_MSAA_2X) && (flags & VGX_TARGET_MSAA_4X)) || tex->palette ||
+	    tex->layout != VGX_TEX_LINEAR || tex->bytesPerTexel < 2)
 		return -1;
 	vgxRenderTarget *t = calloc(1, sizeof(*t));
 	t->multisample = flags & VGX_TARGET_MSAA_4X ? SCE_GXM_MULTISAMPLE_4X
@@ -346,6 +346,8 @@ int vgxRenderTargetCreateFromTexture(vgxRenderTarget **out, vgxTexture *tex, uns
 
 void vgxRenderTargetDelete(vgxRenderTarget *t)
 {
+	if (!t || t == &g_screenT)
+		return;
 	for (int i = 0; i < 8; i++)
 		if (g_offscreen[i] == t)
 			g_offscreen[i] = NULL;
@@ -355,10 +357,13 @@ void vgxRenderTargetDelete(vgxRenderTarget *t)
 int vgxFrameBegin(void)
 {
 	g_inFrame = 1;
-	g_frameNo++;
 	g_poolUsed = 0;
 	return 0;
 }
+
+static int g_screenDrawn;
+static uint32_t g_frameCount;
+uint32_t vgxGetFrameCount(void) { return g_frameCount; }
 
 static void end_scene(void)
 {
@@ -366,12 +371,9 @@ static void end_scene(void)
 		return;
 	vgxi_FlushPending();
 	vgxi_StateEndScene();
-	if (g_samples > 1)
+	if (g_viaSample)
 		samples_resolve();
-	if (g_cur->isDisplay) {
-		g_back ^= 1;
-		g_haveFrame = 1;
-	}
+	g_screenDrawn |= g_cur->isDisplay;
 	g_cur = NULL;
 }
 
@@ -381,10 +383,7 @@ int vgxFrameDrawOn(vgxRenderTarget *t)
 		return -1;
 	if (t == g_cur)
 		return 0;
-	if (t->lastFrame == g_frameNo)
-		return VGX_ERROR_TARGET_USED;
 	end_scene();
-	t->lastFrame = g_frameNo;
 	g_cur = t;
 	if (t->isDisplay) {
 		g_curPix = g_screenPix[g_back];
@@ -394,13 +393,14 @@ int vgxFrameDrawOn(vgxRenderTarget *t)
 		g_curStride = t->texture->stride;
 	}
 	g_samples = 1 << t->multisample;
-	if (g_samples > 1)
+	g_viaSample = g_samples > 1 || is_565();
+	if (g_viaSample)
 		samples_load();
 	if (t->clearFlags & VGX_CLEAR_COLOR) {
 		uint8_t c[4] = { t->clearColor >> 24, t->clearColor >> 16, t->clearColor >> 8, t->clearColor };
 		for (int k = 0; k < g_samples; k++) {
-			uint8_t *pix = g_samples > 1 ? g_sample[k] : g_curPix;
-			unsigned int stride = g_samples > 1 ? FB_W * 4 : g_curStride;
+			uint8_t *pix = g_viaSample ? g_sample[k] : g_curPix;
+			unsigned int stride = g_viaSample ? FB_W * 4 : g_curStride;
 			for (unsigned int y = 0; y < t->height; y++)
 				for (unsigned int x = 0; x < t->width; x++)
 					memcpy(pix + y * stride + x * 4, c, 4);
@@ -414,6 +414,12 @@ int vgxFrameDrawOn(vgxRenderTarget *t)
 void vgxFrameEnd(void)
 {
 	end_scene();
+	if (g_screenDrawn) {
+		g_back ^= 1;
+		g_haveFrame = 1;
+		g_screenDrawn = 0;
+		g_frameCount++;
+	}
 	g_inFrame = 0;
 }
 
@@ -530,7 +536,6 @@ static void clear_depth_stencil(float depth)
 		}
 }
 
-/* RGB565 targets are only modelled with MSAA. */
 static int is_565(void)
 {
 	return g_cur->texture && g_cur->texture->format == SCE_GXM_TEXTURE_FORMAT_U5U6U5_RGB;
@@ -753,6 +758,16 @@ static void texel(const uint8_t *d, unsigned int stride, int x, int y, float out
 		out[i] = p[i] / 255.0f;
 }
 
+static void texel_565(const uint8_t *d, unsigned int stride, int x, int y, float out[4])
+{
+	uint16_t v;
+	memcpy(&v, d + (size_t)y * stride + (size_t)x * 2, 2);
+	out[0] = (float)(v >> 11) / 31.0f;
+	out[1] = (float)(v >> 5 & 63) / 63.0f;
+	out[2] = (float)(v & 31) / 31.0f;
+	out[3] = 1;
+}
+
 /* The level's own size is halved and rounded down, but its place follows
  * from the texture's sizes rounded up to powers of two. */
 static void level_sample(const SceGxmTexture *t, unsigned int level, int linear, float u, float v, float out[4])
@@ -787,6 +802,8 @@ static void level_sample(const SceGxmTexture *t, unsigned int level, int linear,
 		float s[4], f = (k & 1 ? ax : 1 - ax) * (k >> 1 ? ay : 1 - ay);
 		if (palette)
 			palette_texel(t, d, kind, stride ? (size_t)y * (stride / 4) + (size_t)x : morton(x, y, pow2_up(w), pow2_up(h)), s);
+		else if (kind == 3)
+			texel_565(d, stride / 2, x, y, s);
 		else if (stride)
 			texel(d, stride, x, y, s);
 		else if (kind == 4)
@@ -915,7 +932,7 @@ static void shade(const Vary *a, const Vary *b, const Vary *c, float w0, float w
 	}
 	for (int k = 0; k < g_samples; k++)
 		if (samples >> k & 1)
-			blend(g_samples > 1 ? g_sample[k] + ((size_t)py * FB_W + (size_t)px) * 4
+			blend(g_viaSample ? g_sample[k] + ((size_t)py * FB_W + (size_t)px) * 4
 			                    : g_curPix + (size_t)py * g_curStride + (size_t)px * 4, col);
 }
 

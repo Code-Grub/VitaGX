@@ -110,7 +110,6 @@ struct vgxRenderTarget {
 	int isDisplay;
 	int hasDepth;
 	vgxTexture *texture;    /* offscreen targets: the texture drawn into */
-	uint32_t lastFrame;     /* frame number of the last scene, 0 = none */
 	vgxRenderTarget *next;  /* list of offscreen targets */
 };
 

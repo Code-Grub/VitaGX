@@ -15,20 +15,20 @@ test means is in `docs/testing.md`.
 | Cube demo (with the splash) | VGXC00001 | runs at 60 fps | 1, 31, 33, 45 |
 | Cube demo, red/blue swap shader | VGXC00002 | pass | 1 |
 | Shader test pack (gxptool) | VGXT00001 | 18 of 18 | 9, 31, 33, 45 |
-| Stage 2: buffers, textures, programs, state | VGXS00001 | 15 of 15 | 4, 16, 17, 31, 33, 36, 37, 39, 40, 44, 45, 48 |
-| Render to texture | VGXR00001 | 11 of 11 | 5, 16, 17, 31, 33, 36 to 42, 44, 45, 48 |
+| Stage 2: buffers, textures, programs, state | VGXS00001 | 15 of 15 | 4, 16, 17, 31, 33, 36, 37, 39, 40, 44, 45, 48, 50 |
+| Render to texture | VGXR00001 | 14 of 14 | 5, 16, 17, 31, 33, 36 to 42, 44, 45, 48, 49, 50 |
 | vcg fragment shaders | VGXV00001 | 18 of 18 | 8, 16, 17, 31, 33, 45 |
 | vcg vertex shaders | VGXW00001 | 24 of 24 | 12, 16, 17, 31, 33, 41, 42, 45 |
 | Bench, vgx | VGXB00001 | all 14 scenes | 14 to 17, 31, 33, 46 |
 | Bench, vitaGL (comparison only) | VGXB00002 | all 7 scenes | 15 to 17, 31 |
-| 2D API (vgx2d) | VGXD00001 | 20 of 20 | 17, 31, 33, 36, 37, 39, 40, 44, 45, 48 |
+| 2D API (vgx2d) | VGXD00001 | 20 of 20 | 17, 31, 33, 36, 37, 39, 40, 44, 45, 48, 50 |
 | vcg control flow and maths | VGXF00001 | 20 of 20 | 22, 31, 33, 41, 44, 45 |
 | Maths (vgx_math, NEON) | VGXM00001 | 18 of 18 | 23, 31, 33, 45 |
 | Speed features (batching, uniform skip) | VGXP00001 | 7 of 7 scenes | 25, 26, 31, 33, 46 |
 | Speed features with the profiler | VGXP00001 | 8 of 8 scenes | 25, 26, 31, 33 |
-| Start-up splash | VGXL00001 | 5 of 5 | 27, 31, 33, 45 |
-| Stencil | VGXN00001 | 13 of 13 | 35, 36, 40, 44, 45 |
-| MSAA | VGXE00001 | 14 of 14 | 43, 44, 45, 48 |
+| Start-up splash | VGXL00001 | 5 of 5 | 27, 31, 33, 45, 50 |
+| Stencil | VGXN00001 | 13 of 13 | 35, 36, 40, 44, 45, 50 |
+| MSAA | VGXE00001 | 14 of 14 | 43, 44, 45, 48, 50 |
 | DXT textures | VGXU00001 | 15 of 15 | 37 to 40, 44, 45, 48 |
 | Mipmaps | VGXI00001 | 17 of 17 | 39, 40, 44, 45, 48 |
 | GPU memory | VGXA00001 | 6 of 6 | 40, 44, 45, 48 |
@@ -117,6 +117,9 @@ up, each now handled in the code:
 - 4-bit palette texels: the first of a byte's two is its low 4 bits, in
   linear rows and in swizzled order alike, where the second is the texel
   below. The GPU looks colors up before it filters (run 47).
+- A render target made for one scene per frame can take 12. Making it for 8
+  gained about 2 ms on 25 scenes, for up to 0.8 MB more memory per target
+  (run 49 and a variant of it).
 - In two-sided mode GXM's front faces are the clockwise ones in NDC, the
   opposite of vgx's and GL's, so vgx hands it the two swapped (run 35).
 - GXM's scissor (region clip) snaps outward to a 32 px grid (run 3).
@@ -176,3 +179,5 @@ up, each now handled in the code:
 | 46 | the 0.2.0 build: speed scenes, bench (vgx) | 7 of 7, all 14 scenes |
 | 47 | palette texture pack | 9 of 9 |
 | 48 | memory, mipmap, DXT, MSAA, render to texture, stage 2 and 2D packs | all pass: 6 of 6, 17 of 17, 15 of 15, 14 of 14, 11 of 11, 15 of 15, 20 of 20 |
+| 49 | render to texture, with several scenes per target | 14 of 14 |
+| 50 | render to texture, MSAA, splash, stencil, stage 2 and 2D packs | all pass: 14 of 14, 14 of 14, 5 of 5, 13 of 13, 15 of 15, 20 of 20 |

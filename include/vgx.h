@@ -167,7 +167,8 @@ enum {
 	VGX_CLEAR_ALL   = VGX_CLEAR_COLOR | VGX_CLEAR_DEPTH,
 };
 
-/* Returned by vgxFrameDrawOn for a target already drawn on this frame. */
+/* vgx 0.2.0 and before returned this from vgxFrameDrawOn for a target the
+ * frame had drawn on already. That is allowed now. */
 #define VGX_ERROR_TARGET_USED (-2)
 
 /* The screen. Owned by vgx; valid between vgxInit and vgxFini.
@@ -175,7 +176,9 @@ enum {
  * vgxRenderTargetCreateFromTexture further down. */
 vgxRenderTarget *vgxGetScreen(void);
 
-/* Set how the target is cleared each time a frame starts drawing on it.
+/* Set how the target is cleared each time vgxFrameDrawOn starts drawing on
+ * it, from the next time on. Change it in the middle of a frame to clear
+ * the first time and go on with the picture the second.
  * color is 0xRRGGBBAA. depth is 0.0 (near) to 1.0 (far).
  * Without VGX_CLEAR_COLOR the target starts from what it held before
  * (for an offscreen target, the texture's texels).
@@ -197,15 +200,18 @@ int vgxFrameBegin(void);
  * scissor to the whole target, and clears as set by
  * vgxRenderTargetSetClear. Other state (program, blend, depth, stencil,
  * cull, textures) carries over.
- * A frame can draw on several targets, each at most once: draw a texture
- * target, then the screen sampling that texture. A scene samples what the
- * frame's earlier scenes drew. Returns 0 (also when target is already the
- * open one), VGX_ERROR_TARGET_USED when the frame has drawn on it before,
- * or another negative error. */
+ * A frame can draw on several targets, and come back to one it has drawn
+ * on: draw a texture target, then the screen sampling that texture. A
+ * scene samples what the frame's earlier scenes drew. Coming back is a new
+ * scene, so it clears again; to keep the picture, first take
+ * VGX_CLEAR_COLOR out with vgxRenderTargetSetClear. Depth and stencil
+ * always start over. The GPU has work to do for every scene, so use as few
+ * as you can. Returns 0 (also when target is already the open one) or a
+ * negative error. */
 int vgxFrameDrawOn(vgxRenderTarget *target);
 
-/* End the open scene. If the frame drew on the screen, its buffer was
- * queued for display when that scene ended. */
+/* End the open scene. If the frame drew on the screen, its picture is
+ * queued for display. */
 void vgxFrameEnd(void);
 
 /* Frames handed to the display queue since vgxInit, those of the optional

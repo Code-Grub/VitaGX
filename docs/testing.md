@@ -16,7 +16,7 @@ unsafe homebrew turned on, and nothing else.
 | `vgx_cube_swap.vpk` | VGXC00002 | One hand-edited shader: red and blue swapped on the cube |
 | `vgx_shadertest.vpk` | VGXT00001 | The shader assembler: 18 self-checking tests in one app |
 | `vgx_stage2.vpk` | VGXS00001 | The stage 2 drawing API: 15 self-checking tests in one app |
-| `vgx_rtt.vpk` | VGXR00001 | Render to texture (offscreen targets): 11 self-checking tests in one app |
+| `vgx_rtt.vpk` | VGXR00001 | Render to texture (offscreen targets): 14 self-checking tests in one app |
 | `vgx_vcgtest.vpk` | VGXV00001 | The vcg shader compiler: 18 self-checking tests and a run 6 replay probe in one app |
 | `vgx_vcgvert.vpk` | VGXW00001 | vcg vertex shaders (milestone 3): 24 self-checking tests and 7 probes in one app |
 | `vgx_sprite2d.vpk` | VGXD00001 | The 2D API (vgx2d): 20 self-checking tests in one app |
@@ -1148,14 +1148,22 @@ What each one settles, and what the notes under a tile mean:
   error from making it; "red F81F"-style notes give the stored value. The
   log also shows how mid gray is rounded.
 - **9, LIMITS:** a swizzled and an unsupported (U8) texture are refused
-  (-1); drawing on the open target again returns 0; drawing on it again
-  after switching returns `VGX_ERROR_TARGET_USED` (-2, `FFFFFFFE`) and
-  leaves the screen scene open; a draw that samples the target's own
-  texture is refused (-1). "CODES abcde" lists the five codes on a fail.
+  (-1); drawing on the open target again returns 0; a draw that samples
+  the target's own texture is refused (-1). "CODES abcd" lists the four
+  codes on a fail.
 - **10, STATE RESET:** a viewport and scissor set before switching targets
   do not carry over.
 - **11, BIG TARGET:** a full-screen target, as post effects use. The log
   gives the time per frame (16667 us = 60 fps, with vsync).
+- **12, TWICE:** a target drawn on twice in a frame and sampled after each,
+  by another that keeps its first picture. "WRONG ORDER": a scene saw a
+  texture before or after it should.
+- **13, AND BACK:** from the screen to a target and back, in 5 frames, each
+  shown once. "FIRST SCENE LOST": the screen was cleared or shown early.
+- **14, 24 PASSES:** two targets take turns, each pass copying the other
+  and adding a bar. The log gives the time per frame.
+
+`tests/host` runs this pack on a software GPU too (`sim2d_rtt`).
 
 If the Vita freezes, the last `TEST n` line in `results.txt` names the
 test that hung.
