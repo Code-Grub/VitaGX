@@ -41,6 +41,7 @@ typedef struct {
 	SceGxmDepthWriteMode depthWrite[2];
 	SceGxmTwoSidedMode twoSided;
 	size_t allocSize;             /* last vgxAlloc */
+	unsigned int texMips;         /* mip count of the last texture init */
 	int texInit;                  /* last texture init: 'L'inear, 'S'wizzled, 'A'rbitrary */
 	int setStencil;   /* stencil func calls, both faces */
 	int padOddArrays; /* stand-in layout: pad arrays of odd-sized vectors */

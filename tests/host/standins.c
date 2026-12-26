@@ -154,13 +154,15 @@ const void *standin_texture_data(const SceGxmTexture *t)
 	return p;
 }
 int sceGxmTextureInitLinear(SceGxmTexture *t, const void *d, SceGxmTextureFormat f, unsigned int w, unsigned int h, unsigned int m)
-{ (void)f; (void)w; (void)h; (void)m; g.texInit = 'L'; return tex_init(t, d); }
+{ (void)f; (void)w; (void)h; g.texMips = m; g.texInit = 'L'; return tex_init(t, d); }
 int sceGxmTextureInitSwizzled(SceGxmTexture *t, const void *d, SceGxmTextureFormat f, unsigned int w, unsigned int h, unsigned int m)
-{ (void)f; (void)w; (void)h; (void)m; g.texInit = 'S'; return tex_init(t, d); }
+{ (void)f; (void)w; (void)h; g.texMips = m; g.texInit = 'S'; return tex_init(t, d); }
 int sceGxmTextureInitSwizzledArbitrary(SceGxmTexture *t, const void *d, SceGxmTextureFormat f, unsigned int w, unsigned int h, unsigned int m)
-{ (void)f; (void)w; (void)h; (void)m; g.texInit = 'A'; return tex_init(t, d); }
+{ (void)f; (void)w; (void)h; g.texMips = m; g.texInit = 'A'; return tex_init(t, d); }
 int sceGxmTextureSetMinFilter(SceGxmTexture *t, SceGxmTextureFilter f) { (void)t; (void)f; return 0; }
 int sceGxmTextureSetMagFilter(SceGxmTexture *t, SceGxmTextureFilter f) { (void)t; (void)f; return 0; }
+int sceGxmTextureSetMipFilter(SceGxmTexture *t, SceGxmTextureMipFilter f) { t->generic.mip_filter = f != 0; return 0; }
+int sceGxmTextureSetLodBias(SceGxmTexture *t, unsigned int b) { t->generic.lod_bias = b & 63; return b > 63 ? SCE_GXM_ERROR_INVALID_VALUE : 0; }
 int sceGxmTextureSetUAddrMode(SceGxmTexture *t, SceGxmTextureAddrMode m) { (void)t; (void)m; return 0; }
 int sceGxmTextureSetVAddrMode(SceGxmTexture *t, SceGxmTextureAddrMode m) { (void)t; (void)m; return 0; }
 

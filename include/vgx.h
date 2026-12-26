@@ -370,6 +370,7 @@ typedef struct {
 	 * blockBytes bytes, and have bytesPerTexel and stride 0. Uncompressed
 	 * ones: 1, 1 and bytesPerTexel. */
 	unsigned int blockW, blockH, blockBytes;
+	unsigned int mipCount;          /* levels, 1 without mipmaps */
 } vgxTexture;
 
 /* Allocate and set up a texture with one mip level, point filtered,
@@ -384,6 +385,16 @@ int vgxTextureInit(vgxTexture *tex, unsigned int width, unsigned int height,
                    SceGxmTextureFormat format, vgxTexLayout layout,
                    vgxMemType mem);
 
+/* The same with mipmaps: mipCount levels, each half the size of the one
+ * before (rounded down, at least 1), or 0 for all of them down to 1x1.
+ * Fill every level, with vgxTextureUploadLevel or vgxTextureGenerateMips.
+ * The GPU blends between the two nearest levels; vgxTextureSetLod changes
+ * that. Sizes that aren't powers of two take the memory of the next ones.
+ * Returns 0 or a negative error, -1 for more levels than the size has. */
+int vgxTextureInitMips(vgxTexture *tex, unsigned int width, unsigned int height,
+                       SceGxmTextureFormat format, vgxTexLayout layout,
+                       vgxMemType mem, unsigned int mipCount);
+
 /* Free the texture memory. The GPU must be done with it (vgxFinish). */
 void vgxTextureFree(vgxTexture *tex);
 
@@ -394,11 +405,33 @@ void vgxTextureFree(vgxTexture *tex);
  * top to bottom, with pitch the bytes per row of blocks (0 means packed). */
 int vgxTextureUpload(vgxTexture *tex, const void *texels, unsigned int pitch);
 
+/* The same for one mip level; level 0 is what vgxTextureUpload fills. A
+ * level is width >> level by height >> level texels, at least 1, and pitch
+ * 0 means that level's own packed rows. Returns -1 for a level the texture
+ * doesn't have. */
+int vgxTextureUploadLevel(vgxTexture *tex, unsigned int level,
+                          const void *texels, unsigned int pitch);
+
+/* Fill levels 1 and up from level 0, each texel the average of the 2x2
+ * above it. For U8U8U8U8, U8U8, U8, U5U6U5, U4U4U4U4 and U1U5U5U5
+ * textures; DXT ones need their levels made beforehand and uploaded.
+ * Runs on the CPU, so do it when loading (faster in VGX_MEM_RAM). The GPU
+ * must not be using the texture. Returns 0, or -1 if the format can't. */
+int vgxTextureGenerateMips(vgxTexture *tex);
+
 /* Returns 0 or a GXM error. mag must be POINT or LINEAR. The mag filter
  * is written into the texture's control word directly, because the SDK's
  * sceGxmTextureSetMagFilter left it unchanged on hardware (run 3). */
 int vgxTextureSetFilter(vgxTexture *tex, SceGxmTextureFilter mag,
                         SceGxmTextureFilter min);
+/* How mip levels are chosen. ENABLED (what vgxTextureInitMips sets) blends
+ * the two nearest levels: trilinear, with a linear min filter. DISABLED
+ * takes the nearest one. bias is added to the level: positive is blurrier,
+ * from -3.875 to 4 in steps of 1/8 (clamped). The GPU picks levels as if
+ * each side were the nearest power of two, so a 100x52 texture is about a
+ * third of a level too blurry; a bias of log2(100/128) corrects that.
+ * Returns 0 or a GXM error. */
+int vgxTextureSetLod(vgxTexture *tex, SceGxmTextureMipFilter filter, float bias);
 void vgxTextureSetWrap(vgxTexture *tex, SceGxmTextureAddrMode u,
                        SceGxmTextureAddrMode v);
 
