@@ -41,7 +41,21 @@ static unsigned int bytes_per_texel(SceGxmTextureFormat format)
 	case SCE_GXM_TEXTURE_BASE_FORMAT_U32U32:
 		return 8;
 	default:
-		return 0; /* compressed, palettes, YUV: not handled in stage 2 */
+		return 0; /* compressed (see block_bytes), palettes, YUV */
+	}
+}
+
+/* Bytes per 4x4 block of the compressed formats vgx handles, else 0. */
+static unsigned int block_bytes(SceGxmTextureFormat format)
+{
+	switch ((unsigned int)format & BASE_FORMAT_MASK) {
+	case SCE_GXM_TEXTURE_BASE_FORMAT_UBC1: /* DXT1 */
+		return 8;
+	case SCE_GXM_TEXTURE_BASE_FORMAT_UBC2: /* DXT3 */
+	case SCE_GXM_TEXTURE_BASE_FORMAT_UBC3: /* DXT5 */
+		return 16;
+	default:
+		return 0;
 	}
 }
 
@@ -74,6 +88,23 @@ static size_t swizzle_index(unsigned int x, unsigned int y,
 	return idx | ((size_t)rest << bit);
 }
 
+static unsigned int next_pow2(unsigned int v)
+{
+	unsigned int p = 1;
+	while (p < v)
+		p <<= 1;
+	return p;
+}
+
+/* Blocks across and down a compressed texture's memory. Sizes that aren't
+ * powers of two are laid out inside the next ones that are (measured on
+ * hardware, as is the blocks' order: swizzle_index, on blocks). */
+static void block_grid(const vgxTexture *tex, unsigned int *across, unsigned int *down)
+{
+	*across = next_pow2((tex->width + tex->blockW - 1) / tex->blockW);
+	*down = next_pow2((tex->height + tex->blockH - 1) / tex->blockH);
+}
+
 int vgxTextureInit(vgxTexture *tex, unsigned int width, unsigned int height,
                    SceGxmTextureFormat format, vgxTexLayout layout, vgxMemType mem)
 {
@@ -82,13 +113,25 @@ int vgxTextureInit(vgxTexture *tex, unsigned int width, unsigned int height,
 	memset(tex, 0, sizeof(*tex));
 
 	unsigned int bpt = bytes_per_texel(format);
-	if (!bpt)
+	unsigned int bb = bpt ? 0 : block_bytes(format);
+	int pow2 = is_pow2(width) && is_pow2(height);
+	if (!bpt && !bb)
 		return -1;
-	if (layout == VGX_TEX_SWIZZLED && (!is_pow2(width) || !is_pow2(height)))
+	/* GXM refuses linear DXT textures (SCE_GXM_ERROR_UNSUPPORTED). */
+	if (bb ? layout != VGX_TEX_SWIZZLED : (layout == VGX_TEX_SWIZZLED && !pow2))
 		return -1;
 
+	tex->width = width;
+	tex->height = height;
+	tex->blockW = tex->blockH = bb ? 4 : 1;
+	tex->blockBytes = bb ? bb : bpt;
+
 	size_t size;
-	if (layout == VGX_TEX_LINEAR) {
+	if (bb) {
+		unsigned int across, down;
+		block_grid(tex, &across, &down);
+		size = (size_t)across * down * bb;
+	} else if (layout == VGX_TEX_LINEAR) {
 		tex->stride = VGX_ALIGN(width, 8) * bpt;
 		size = (size_t)tex->stride * height;
 	} else {
@@ -96,21 +139,23 @@ int vgxTextureInit(vgxTexture *tex, unsigned int width, unsigned int height,
 	}
 
 	tex->data = vgxAlloc(mem, size);
-	if (!tex->data)
+	if (!tex->data) {
+		memset(tex, 0, sizeof(*tex));
 		return SCE_GXM_ERROR_OUT_OF_MEMORY;
+	}
 	memset(tex->data, 0, size);
 
 	int err = layout == VGX_TEX_LINEAR
 		? sceGxmTextureInitLinear(&tex->gxm, tex->data, format, width, height, 0)
-		: sceGxmTextureInitSwizzled(&tex->gxm, tex->data, format, width, height, 0);
+		: pow2
+		? sceGxmTextureInitSwizzled(&tex->gxm, tex->data, format, width, height, 0)
+		: sceGxmTextureInitSwizzledArbitrary(&tex->gxm, tex->data, format, width, height, 0);
 	if (err < 0) {
 		vgxFree(tex->data);
 		memset(tex, 0, sizeof(*tex));
 		return err;
 	}
 
-	tex->width = width;
-	tex->height = height;
 	tex->bytesPerTexel = bpt;
 	tex->format = format;
 	tex->layout = layout;
@@ -129,12 +174,59 @@ void vgxTextureFree(vgxTexture *tex)
 	memset(tex, 0, sizeof(*tex));
 }
 
+/* A DXT3 or DXT5 block's color half always means four colors, but the GPU
+ * reads it as DXT1's three colors and black when color0 <= color1 (measured
+ * on hardware). Turn such a block round: swap the colors, and with them
+ * indices 0 and 1, 2 and 3. */
+static void fix_color_order(uint8_t *c)
+{
+	unsigned int c0 = c[0] | (unsigned int)c[1] << 8, c1 = c[2] | (unsigned int)c[3] << 8;
+	if (c0 > c1)
+		return;
+	if (c0 == c1) {
+		memset(c + 4, 0, 4);
+		return;
+	}
+	c[0] = (uint8_t)c1;
+	c[1] = (uint8_t)(c1 >> 8);
+	c[2] = (uint8_t)c0;
+	c[3] = (uint8_t)(c0 >> 8);
+	for (int i = 4; i < 8; i++)
+		c[i] ^= 0x55;
+}
+
+static void upload_blocks(vgxTexture *tex, const uint8_t *src, unsigned int pitch)
+{
+	unsigned int bw = (tex->width + tex->blockW - 1) / tex->blockW;
+	unsigned int bh = (tex->height + tex->blockH - 1) / tex->blockH;
+	unsigned int bytes = tex->blockBytes, across, down;
+	uint8_t *dst = (uint8_t *)tex->data;
+	uint8_t block[16];
+
+	block_grid(tex, &across, &down);
+	if (pitch == 0)
+		pitch = bw * bytes;
+	for (unsigned int y = 0; y < bh; y++) {
+		const uint8_t *row = src + (size_t)y * pitch;
+		for (unsigned int x = 0; x < bw; x++) {
+			memcpy(block, row + (size_t)x * bytes, bytes);
+			if (bytes == 16)
+				fix_color_order(block + 8);
+			memcpy(dst + swizzle_index(x, y, across, down) * bytes, block, bytes);
+		}
+	}
+}
+
 int vgxTextureUpload(vgxTexture *tex, const void *texels, unsigned int pitch)
 {
 	if (!tex || !tex->data || !texels)
 		return -1;
 
 	const uint8_t *src = (const uint8_t *)texels;
+	if (!tex->bytesPerTexel) {
+		upload_blocks(tex, src, pitch);
+		return 0;
+	}
 	uint8_t *dst = (uint8_t *)tex->data;
 	unsigned int bpt = tex->bytesPerTexel;
 	unsigned int rowBytes = tex->width * bpt;

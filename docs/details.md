@@ -186,6 +186,26 @@ Stage 1 (core), passed on hardware:
   viewport (+y up, NDC z -1..1 mapped to depth 0..1).
 - `vgxShaderRegister` for precompiled `.gxp` programs.
 
+Compressed textures, passed on hardware (run 38):
+
+- `vgxTextureInit` takes `SCE_GXM_TEXTURE_FORMAT_UBC1_ABGR` (DXT1),
+  `UBC2_ABGR` (DXT3) and `UBC3_ABGR` (DXT5) with `VGX_TEX_SWIZZLED`; GXM
+  has no linear DXT textures. `UBC1_1BGR` is DXT1 without its transparent
+  texels.
+- `vgxTextureUpload` takes the blocks as a DDS file has them and puts them
+  in the GPU's order. It writes DXT3 and DXT5 blocks with color0 <= color1
+  the other way round, because the GPU would decode them wrongly.
+- Any size works, filtering and repeat included. One that isn't a power of
+  two takes the memory of the next powers of two (100x52 takes 128x64).
+- They can't be render targets.
+
+```c
+vgxTexture tex;
+vgxTextureInit(&tex, 256, 256, SCE_GXM_TEXTURE_FORMAT_UBC3_ABGR,
+               VGX_TEX_SWIZZLED, VGX_MEM_VRAM);
+vgxTextureUpload(&tex, ddsPixels, 0);   /* the top mip level's blocks */
+```
+
 Stencil, passed on hardware (run 36):
 
 - `vgxSetStencilTest` turns the test on; `vgxSetStencilFunc` sets the
@@ -220,7 +240,7 @@ The mask shape is drawn in color too; to store only, give
 
 Not yet (stage 3 and later):
 
-- Mipmaps, compressed and palette textures, uniform buffers other
+- Mipmaps, PVRTC and palette textures, uniform buffers other
   than the default, swizzled or tiled render targets, float render targets.
 - A sub-allocator. Each `vgxAlloc` is its own kernel block for now, rounded
   to 4 KiB (RAM) or 256 KiB (CDRAM).

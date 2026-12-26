@@ -23,6 +23,7 @@ unsafe homebrew turned on, and nothing else.
 | `vgx_vcgflow.vpk` | VGXF00001 | vcg milestone 4 (comparisons, branches, loops, discard, lighting maths, computed texture reads): 18 self-checking tests and 4 probes in one app |
 | `vgx_mathtest.vpk` | VGXM00001 | NEON maths (vgx_math.h): 18 self-checking tests of the C and NEON versions, then C against NEON timings |
 | `vgx_stencil.vpk` | VGXN00001 | Stencil: 13 self-checking tests in one app |
+| `vgx_dxt.vpk` | VGXU00001 | DXT1, DXT3 and DXT5 textures: 15 self-checking tests in one app |
 | `vgx_bench.vpk` | VGXB00001 | Stage 3 bench, vgx build: frame times for 14 scenes |
 | `vgl_bench.vpk` | VGXB00002 | Stage 3 bench, vitaGL build: the same scenes through vitaGL, for comparison |
 
@@ -42,6 +43,40 @@ too: it should still pass 15 of 15.
 On Dec 22 (vcg milestone 3) every `.vpk` here had its icon rewritten
 without an embedded metadata block; the programs inside are unchanged, so
 nothing needs reinstalling.
+
+## DXT texture test pack (VGXU00001): passed 15 of 15 in hardware run 38
+
+Install `vgx_dxt.vpk` and launch "vgx DXT texture tests". The result screen
+stays up until you press START. Results file:
+`ux0:data/vgx/VGXU00001/results.txt`. `tests/host` runs the same pack on a
+software GPU (`sim2d_dxt`).
+
+Each texture is filled with random blocks and every pixel drawn, alpha
+included, is compared with a decoder in the pack. The tiles look like
+colored noise.
+
+| # | Name | What it checks |
+|---|---|---|
+| 1 to 3 | DXT1, DXT3, DXT5 | Each format, 64x64 |
+| 4, 5 | WIDE, TALL VRAM | Block order when the sides differ; a texture in VRAM |
+| 6, 7 | 100X52, 30X18 | Sizes that aren't powers of two; 30x18 also ends in part blocks |
+| 8, 9 | 4X4, 2X1 | One block, and less than one |
+| 10 | PITCH | Source rows with a gap after them |
+| 11, 12 | LINEAR | Linear filtering at 2x, across blocks |
+| 13, 14 | REPEAT | Repeat wrapping, at 30x18 too |
+| 15 | REFUSED | Linear DXT and PVRTC return an error |
+
+Wrong everywhere in 1 means the block order; wrong only in some blocks of
+2 and 3 means the color order fix in `vgxTextureUpload`.
+
+### Hardware runs 37 and 38 (Dec 26)
+
+Run 37 passed 14 of 15: test 12 was up to 6/255 off the exact filter
+weights. Run 38 drew the same picture from an RGBA8 texture as a control,
+and that was off by the same 6, with DXT within 1 of it, so test 12 now
+compares with the control. The render to texture, stage 2 and 2D packs
+passed again in run 37. The DXT app ran from the installed title
+VGXR00001; its files are under VGXU00001.
 
 ## Stencil test pack (VGXN00001): passed 13 of 13 in hardware run 36
 

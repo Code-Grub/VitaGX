@@ -351,7 +351,8 @@ typedef enum {
 	/* Rows one after another. Rows are padded to a multiple of 8 texels. */
 	VGX_TEX_LINEAR = 0,
 	/* Morton (Z) order, which the GPU reads faster. Width and height must
-	 * be powers of two. vgxTextureUpload does the reordering (y in the
+	 * be powers of two, except for DXT textures, which can be any size and
+	 * must be swizzled. vgxTextureUpload does the reordering (y in the
 	 * lowest bit, as measured on hardware). */
 	VGX_TEX_SWIZZLED = 1,
 } vgxTexLayout;
@@ -365,12 +366,19 @@ typedef struct {
 	unsigned int stride;            /* bytes per row (linear), 0 if swizzled */
 	SceGxmTextureFormat format;
 	vgxTexLayout layout;
+	/* Compressed formats store blocks of blockW x blockH texels in
+	 * blockBytes bytes, and have bytesPerTexel and stride 0. Uncompressed
+	 * ones: 1, 1 and bytesPerTexel. */
+	unsigned int blockW, blockH, blockBytes;
 } vgxTexture;
 
 /* Allocate and set up a texture with one mip level, point filtered,
  * clamped. Supported formats: uncompressed ones of 1, 2, 4 or 8 bytes per
  * texel, such as SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR (bytes R G B A),
- * U5U6U5_RGB, U4U4U4U4_ABGR, U1U5U5U5_ABGR, U8_R111, U8U8_GRGR.
+ * U5U6U5_RGB, U4U4U4U4_ABGR, U1U5U5U5_ABGR, U8_R111, U8U8_GRGR; and, with
+ * VGX_TEX_SWIZZLED, the compressed UBC1_ABGR (DXT1), UBC2_ABGR (DXT3) and
+ * UBC3_ABGR (DXT5). Compressed textures can't be render targets, and at
+ * sizes that aren't powers of two take the memory of the next ones.
  * Returns 0 or a negative error. */
 int vgxTextureInit(vgxTexture *tex, unsigned int width, unsigned int height,
                    SceGxmTextureFormat format, vgxTexLayout layout,
@@ -381,7 +389,9 @@ void vgxTextureFree(vgxTexture *tex);
 
 /* Copy texels in the texture's format, rows from top to bottom. pitch is
  * the source's bytes per row; 0 means width * bytesPerTexel. Reorders for
- * swizzled textures. The GPU must not be reading the texture. */
+ * swizzled textures. The GPU must not be reading the texture.
+ * For DXT formats: the blocks as a DDS file has them, rows of blocks from
+ * top to bottom, with pitch the bytes per row of blocks (0 means packed). */
 int vgxTextureUpload(vgxTexture *tex, const void *texels, unsigned int pitch);
 
 /* Returns 0 or a GXM error. mag must be POINT or LINEAR. The mag filter
