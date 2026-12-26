@@ -28,6 +28,28 @@ host_test(draw_state_test draw_state_test.c
   ${ROOT}/src/vgx_draw.c ${ROOT}/src/vgx_program.c)
 add_test(NAME draw_state COMMAND draw_state_test)
 
+# Stencil state: what reaches GXM per face, and (with the profiler built
+# in) that the overlay leaves it as it was.
+host_test(stencil_test stencil_test.c
+  ${ROOT}/src/vgx_draw.c ${ROOT}/src/vgx_program.c)
+add_test(NAME stencil COMMAND stencil_test)
+host_test(stencil_prof_test stencil_test.c
+  ${ROOT}/src/vgx_draw.c ${ROOT}/src/vgx_program.c)
+target_compile_definitions(stencil_prof_test PRIVATE VGX_PROFILE=1)
+add_test(NAME stencil_prof COMMAND stencil_prof_test)
+
+# The real frame code: the stencil clear, and that the clear quad is not
+# drawn through the last scene's stencil state.
+host_test(core_clear_test core_clear_test.c
+  ${ROOT}/src/vgx_core.c ${ROOT}/src/vgx_draw.c ${ROOT}/src/vgx_program.c)
+target_compile_definitions(core_clear_test PRIVATE STANDIN_REAL_CORE=1)
+add_test(NAME core_clear COMMAND core_clear_test)
+
+# Texture memory: sizes, and where the uploads put texels and DXT blocks.
+host_test(texture_test texture_test.c
+  ${ROOT}/src/vgx_draw.c ${ROOT}/src/vgx_program.c ${ROOT}/src/vgx_texture.c)
+add_test(NAME texture COMMAND texture_test)
+
 # Draw batching and the uniform skip: batched and plain runs give the
 # same triangles; which draws upload uniforms.
 host_test(batch_test batch_test.c
@@ -51,6 +73,39 @@ target_compile_options(sim2d_sprite2d PRIVATE -std=gnu11 -Wall -Wno-unused-param
 target_link_options(sim2d_sprite2d PRIVATE -fsanitize=address,undefined)
 target_link_libraries(sim2d_sprite2d m)
 add_test(NAME sim2d_sprite2d COMMAND sim2d_sprite2d)
+
+# The stencil test pack (examples/stencil/main.c) on the same stand-in.
+add_executable(sim2d_stencil ${ROOT}/examples/stencil/main.c sim2d.c
+  ${ROOT}/src/vgx_2d.c ${ROOT}/src/vgx_font8x16.c
+  ${ROOT}/src/vgx_draw.c ${ROOT}/src/vgx_program.c ${ROOT}/src/vgx_texture.c)
+target_include_directories(sim2d_stencil PRIVATE
+  ${ROOT}/include ${ROOT}/src ${VITASDK}/arm-vita-eabi/include)
+target_compile_options(sim2d_stencil PRIVATE -std=gnu11 -Wall -Wno-unused-parameter -fsanitize=address,undefined)
+target_link_options(sim2d_stencil PRIVATE -fsanitize=address,undefined)
+target_link_libraries(sim2d_stencil m)
+add_test(NAME sim2d_stencil COMMAND sim2d_stencil)
+
+# The DXT texture test pack (examples/dxt/main.c) on the same stand-in.
+add_executable(sim2d_dxt ${ROOT}/examples/dxt/main.c sim2d.c
+  ${ROOT}/src/vgx_2d.c ${ROOT}/src/vgx_font8x16.c
+  ${ROOT}/src/vgx_draw.c ${ROOT}/src/vgx_program.c ${ROOT}/src/vgx_texture.c)
+target_include_directories(sim2d_dxt PRIVATE
+  ${ROOT}/include ${ROOT}/src ${VITASDK}/arm-vita-eabi/include)
+target_compile_options(sim2d_dxt PRIVATE -std=gnu11 -Wall -Wno-unused-parameter -fsanitize=address,undefined)
+target_link_options(sim2d_dxt PRIVATE -fsanitize=address,undefined)
+target_link_libraries(sim2d_dxt m)
+add_test(NAME sim2d_dxt COMMAND sim2d_dxt)
+
+# The mipmap test pack (examples/mipmap/main.c) on the same stand-in.
+add_executable(sim2d_mipmap ${ROOT}/examples/mipmap/main.c sim2d.c
+  ${ROOT}/src/vgx_2d.c ${ROOT}/src/vgx_font8x16.c
+  ${ROOT}/src/vgx_draw.c ${ROOT}/src/vgx_program.c ${ROOT}/src/vgx_texture.c)
+target_include_directories(sim2d_mipmap PRIVATE
+  ${ROOT}/include ${ROOT}/src ${VITASDK}/arm-vita-eabi/include)
+target_compile_options(sim2d_mipmap PRIVATE -std=gnu11 -Wall -Wno-unused-parameter -fsanitize=address,undefined)
+target_link_options(sim2d_mipmap PRIVATE -fsanitize=address,undefined)
+target_link_libraries(sim2d_mipmap m)
+add_test(NAME sim2d_mipmap COMMAND sim2d_mipmap)
 
 # The vcg M4 test pack (examples/vcgflow/main.c) with its real shaders run
 # per pixel on gxptool's host evaluator (simflow.c): checks the pack's own

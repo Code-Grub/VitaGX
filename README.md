@@ -28,6 +28,14 @@ vgx sits on. License: zlib.
   depth, culling, viewport and scissor kept as state until changed, and
   `vgxDrawArrays` / `vgxDrawElements`. Raw `sceGxm*` calls still work
   in between.
+- **Compressed textures:** DXT1, DXT3 and DXT5 at any size, uploaded as a
+  DDS file stores them. Passed on a Vita (run 38).
+- **Mipmaps:** full or partial chains for every texture format, DXT
+  included, uploaded level by level or averaged from level 0; trilinear
+  filtering and a level bias. Passed on a Vita (run 39).
+- **Stencil:** test, masks and operations for both faces or each its own,
+  on the screen and on texture targets with depth. 2D draws go through it
+  too. Passed on a Vita (run 36).
 - **Render to texture:** draw into a texture and use it in the same frame.
 - **Speed switches (hardware runs 25 and 26):** `vgxSetUniformSkip` (on
   by default) stops re-uploading shader values that didn't change, and
@@ -115,7 +123,7 @@ No Vita needed. Each runs with `ctest`:
 |---|---|---|
 | `tools/gxptool` | 70 | assembling, disassembling and evaluating shaders |
 | `tools/vcg` | 285 | compiling, comparing with Sony output, running shaders |
-| `tests/host` | 6 | the draw path, batching, vgx2d and test packs against a stand-in GXM |
+| `tests/host` | 13 | the draw path, batching, vgx2d and test packs against a stand-in GXM |
 
 ```sh
 cmake -S tests/host -B build-host -DVITASDK=$VITASDK
@@ -251,7 +259,7 @@ hand in gxptool's short form: `tools/gxptool/README.md`.
   `discard` in the same shader as a texture read at computed
   coordinates. Shaders that need the hardware's `dual` instruction forms
   (the LCD3x shader, for one) don't compile yet.
-- **Library:** no stencil, mipmaps, compressed or palette textures,
+- **Library:** no PVRTC or palette textures,
   float or tiled render targets, MSAA, or more than one scene per render
   target per frame. Each `vgxAlloc` is its own kernel block (no
   sub-allocator yet). Scissor snaps to a 32 px grid, as GXM's region clip

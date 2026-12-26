@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- Stencil: `vgxSetStencilTest`, `vgxSetStencilFunc` and `vgxSetStencilOp`,
+  for both faces or one, on the screen and on targets made with
+  `VGX_TARGET_DEPTH`. The stencil buffer starts every scene at 0.
+  New test pack `vgx_stencil.vpk` (VGXN00001), 13 of 13 on the Vita
+  (run 36).
+- DXT1, DXT3 and DXT5 textures (`SCE_GXM_TEXTURE_FORMAT_UBC1_ABGR`,
+  `UBC2_ABGR`, `UBC3_ABGR`) through `vgxTextureInit` and
+  `vgxTextureUpload`, at any size. `vgxTexture` gains `blockW`, `blockH`
+  and `blockBytes` at its end. New test pack `vgx_dxt.vpk` (VGXU00001),
+  15 of 15 on the Vita (run 38).
+- Mipmaps: `vgxTextureInitMips`, `vgxTextureUploadLevel`,
+  `vgxTextureGenerateMips` and `vgxTextureSetLod`, for uncompressed and
+  DXT textures. `vgxTexture` gains `mipCount` at its end. New test pack
+  `vgx_mipmap.vpk` (VGXI00001), 17 of 17 on the Vita (run 39).
+- Host tests: texture memory, block order and mip levels, the DXT and mipmap packs, stencil state, scene clears on the real `vgx_core.c`, and the
+  stencil pack on the software GPU. `simflow_vcgflow` links again (it
+  lacked a stand-in for `vgxInitParamsDefault`).
+
 ## 0.1.0
 
 The first public version. Every item below passed on a PS Vita
@@ -88,4 +108,4 @@ examples and tests use shaders from vita2d (MIT), ClassiCube (BSD
 - vcg: half-precision maths, `sin`/`cos`/`tan`, run-time loop counts,
   arrays, textures in vertex shaders, `dual` instruction forms (LCD3x),
   and `discard` with a computed texture read in the same shader.
-- Library: stencil, mipmaps, compressed textures, MSAA, a sub-allocator.
+- Library: stencil (see Unreleased), mipmaps (see Unreleased), compressed textures (see Unreleased), MSAA, a sub-allocator.

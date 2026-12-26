@@ -168,7 +168,8 @@ vgxRenderTarget *vgxGetScreen(void);
  * Without VGX_CLEAR_COLOR the target starts from what it held before
  * (for an offscreen target, the texture's texels).
  * The depth buffer is cleared every scene regardless of flags, because GXM
- * clears it for free from the background depth value and never stores it. */
+ * clears it for free from the background depth value and never stores it.
+ * The stencil buffer is cleared to 0 the same way. */
 void vgxRenderTargetSetClear(vgxRenderTarget *target, unsigned int flags,
                              uint32_t color, float depth);
 
@@ -182,8 +183,8 @@ int vgxFrameBegin(void);
 /* Begin drawing on a target. Ends the scene open on another target, if
  * any, then starts a GXM scene on this one, resets the viewport and
  * scissor to the whole target, and clears as set by
- * vgxRenderTargetSetClear. Other state (program, blend, depth, cull,
- * textures) carries over.
+ * vgxRenderTargetSetClear. Other state (program, blend, depth, stencil,
+ * cull, textures) carries over.
  * A frame can draw on several targets, each at most once: draw a texture
  * target, then the screen sampling that texture. A scene samples what the
  * frame's earlier scenes drew. Returns 0 (also when target is already the
@@ -350,7 +351,8 @@ typedef enum {
 	/* Rows one after another. Rows are padded to a multiple of 8 texels. */
 	VGX_TEX_LINEAR = 0,
 	/* Morton (Z) order, which the GPU reads faster. Width and height must
-	 * be powers of two. vgxTextureUpload does the reordering (y in the
+	 * be powers of two, except for DXT textures, which can be any size and
+	 * must be swizzled. vgxTextureUpload does the reordering (y in the
 	 * lowest bit, as measured on hardware). */
 	VGX_TEX_SWIZZLED = 1,
 } vgxTexLayout;
@@ -364,30 +366,72 @@ typedef struct {
 	unsigned int stride;            /* bytes per row (linear), 0 if swizzled */
 	SceGxmTextureFormat format;
 	vgxTexLayout layout;
+	/* Compressed formats store blocks of blockW x blockH texels in
+	 * blockBytes bytes, and have bytesPerTexel and stride 0. Uncompressed
+	 * ones: 1, 1 and bytesPerTexel. */
+	unsigned int blockW, blockH, blockBytes;
+	unsigned int mipCount;          /* levels, 1 without mipmaps */
 } vgxTexture;
 
 /* Allocate and set up a texture with one mip level, point filtered,
  * clamped. Supported formats: uncompressed ones of 1, 2, 4 or 8 bytes per
  * texel, such as SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR (bytes R G B A),
- * U5U6U5_RGB, U4U4U4U4_ABGR, U1U5U5U5_ABGR, U8_R111, U8U8_GRGR.
+ * U5U6U5_RGB, U4U4U4U4_ABGR, U1U5U5U5_ABGR, U8_R111, U8U8_GRGR; and, with
+ * VGX_TEX_SWIZZLED, the compressed UBC1_ABGR (DXT1), UBC2_ABGR (DXT3) and
+ * UBC3_ABGR (DXT5). Compressed textures can't be render targets, and at
+ * sizes that aren't powers of two take the memory of the next ones.
  * Returns 0 or a negative error. */
 int vgxTextureInit(vgxTexture *tex, unsigned int width, unsigned int height,
                    SceGxmTextureFormat format, vgxTexLayout layout,
                    vgxMemType mem);
+
+/* The same with mipmaps: mipCount levels, each half the size of the one
+ * before (rounded down, at least 1), or 0 for all of them down to 1x1.
+ * Fill every level, with vgxTextureUploadLevel or vgxTextureGenerateMips.
+ * The GPU blends between the two nearest levels; vgxTextureSetLod changes
+ * that. Sizes that aren't powers of two take the memory of the next ones.
+ * Returns 0 or a negative error, -1 for more levels than the size has. */
+int vgxTextureInitMips(vgxTexture *tex, unsigned int width, unsigned int height,
+                       SceGxmTextureFormat format, vgxTexLayout layout,
+                       vgxMemType mem, unsigned int mipCount);
 
 /* Free the texture memory. The GPU must be done with it (vgxFinish). */
 void vgxTextureFree(vgxTexture *tex);
 
 /* Copy texels in the texture's format, rows from top to bottom. pitch is
  * the source's bytes per row; 0 means width * bytesPerTexel. Reorders for
- * swizzled textures. The GPU must not be reading the texture. */
+ * swizzled textures. The GPU must not be reading the texture.
+ * For DXT formats: the blocks as a DDS file has them, rows of blocks from
+ * top to bottom, with pitch the bytes per row of blocks (0 means packed). */
 int vgxTextureUpload(vgxTexture *tex, const void *texels, unsigned int pitch);
+
+/* The same for one mip level; level 0 is what vgxTextureUpload fills. A
+ * level is width >> level by height >> level texels, at least 1, and pitch
+ * 0 means that level's own packed rows. Returns -1 for a level the texture
+ * doesn't have. */
+int vgxTextureUploadLevel(vgxTexture *tex, unsigned int level,
+                          const void *texels, unsigned int pitch);
+
+/* Fill levels 1 and up from level 0, each texel the average of the 2x2
+ * above it. For U8U8U8U8, U8U8, U8, U5U6U5, U4U4U4U4 and U1U5U5U5
+ * textures; DXT ones need their levels made beforehand and uploaded.
+ * Runs on the CPU, so do it when loading (faster in VGX_MEM_RAM). The GPU
+ * must not be using the texture. Returns 0, or -1 if the format can't. */
+int vgxTextureGenerateMips(vgxTexture *tex);
 
 /* Returns 0 or a GXM error. mag must be POINT or LINEAR. The mag filter
  * is written into the texture's control word directly, because the SDK's
  * sceGxmTextureSetMagFilter left it unchanged on hardware (run 3). */
 int vgxTextureSetFilter(vgxTexture *tex, SceGxmTextureFilter mag,
                         SceGxmTextureFilter min);
+/* How mip levels are chosen. ENABLED (what vgxTextureInitMips sets) blends
+ * the two nearest levels: trilinear, with a linear min filter. DISABLED
+ * takes the nearest one. bias is added to the level: positive is blurrier,
+ * from -3.875 to 4 in steps of 1/8 (clamped). The GPU picks levels as if
+ * each side were the nearest power of two, so a 100x52 texture is about a
+ * third of a level too blurry; a bias of log2(100/128) corrects that.
+ * Returns 0 or a GXM error. */
+int vgxTextureSetLod(vgxTexture *tex, SceGxmTextureMipFilter filter, float bias);
 void vgxTextureSetWrap(vgxTexture *tex, SceGxmTextureAddrMode u,
                        SceGxmTextureAddrMode v);
 
@@ -475,6 +519,34 @@ void vgxSetDepthWrite(int enable);
 
 void vgxSetCullMode(vgxCullMode mode);
 
+/* Stencil. Needs a target with a depth and stencil buffer: the screen, or
+ * an offscreen target made with VGX_TARGET_DEPTH. On a target without one
+ * the calls are remembered but have no effect. The stencil buffer starts
+ * every scene at 0. vgx2d's draws go through the stencil test too. */
+typedef enum {
+	VGX_FACE_BOTH = 0,
+	VGX_FACE_FRONT,         /* counter-clockwise, as for vgxCullMode */
+	VGX_FACE_BACK,
+} vgxFace;
+
+/* Turn the stencil test on or off. Off: every fragment passes and the
+ * stencil buffer is left alone. Default: off. */
+void vgxSetStencilTest(int enable);
+
+/* Compare function, reference value and masks (0 to 255) for a face. A
+ * fragment passes when (ref & compareMask) func (stored & compareMask).
+ * writeMask picks the bits the operations below may change.
+ * Default: ALWAYS, ref 0, both masks 0xFF. */
+void vgxSetStencilFunc(vgxFace face, SceGxmStencilFunc func,
+                       unsigned int ref, unsigned int compareMask,
+                       unsigned int writeMask);
+
+/* What happens to the stored value when the stencil test fails, when it
+ * passes but the depth test fails, and when both pass. Default: all
+ * SCE_GXM_STENCIL_OP_KEEP. */
+void vgxSetStencilOp(vgxFace face, SceGxmStencilOp stencilFail,
+                     SceGxmStencilOp depthFail, SceGxmStencilOp depthPass);
+
 /* Viewport in pixels of the current target, x and y from the top left.
  * Normalized device coordinates (-1 to 1, +y up) map onto it. w or h of 0
  * means the whole target (the default). vgxFrameDrawOn resets it. */
@@ -484,8 +556,8 @@ void vgxSetViewport(int x, int y, unsigned int w, unsigned int h);
  * GXM's region clip, which works on the GPU's 32 x 32 tile grid: every
  * edge is rounded outward to a multiple of 32 (hardware runs 2 and 3), so
  * the area drawn can be larger than asked. A rectangle on that grid is
- * exact. A pixel-exact scissor needs a stencil or shader
- * pass and is not in vgx yet. vgxFrameDrawOn turns it off. */
+ * exact. For a pixel-exact one, draw the rectangle into the stencil buffer
+ * and test against it (vgxSetStencilFunc). vgxFrameDrawOn turns it off. */
 void vgxSetScissor(int enable, unsigned int x, unsigned int y,
                    unsigned int w, unsigned int h);
 
@@ -510,7 +582,7 @@ int vgxDrawElements(SceGxmPrimitiveType prim, SceGxmIndexFormat format,
  * With it on, a triangle draw (list, strip or fan) of up to the size
  * limit is held back. The next draw joins it when nothing it depends on
  * changed in between: the same program and textures, no state call that
- * changes blend, depth, cull, viewport or scissor, no uniform of the
+ * changes blend, depth, stencil, cull, viewport or scissor, no uniform of the
  * program set to a new value (setting the same value is fine), and its
  * vertex streams are the held draw's or the same buffers further on by a
  * whole number of vertices (so draws from one big vertex buffer, or from

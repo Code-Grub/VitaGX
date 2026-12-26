@@ -22,6 +22,9 @@ unsafe homebrew turned on, and nothing else.
 | `vgx_sprite2d.vpk` | VGXD00001 | The 2D API (vgx2d): 20 self-checking tests in one app |
 | `vgx_vcgflow.vpk` | VGXF00001 | vcg milestone 4 (comparisons, branches, loops, discard, lighting maths, computed texture reads): 18 self-checking tests and 4 probes in one app |
 | `vgx_mathtest.vpk` | VGXM00001 | NEON maths (vgx_math.h): 18 self-checking tests of the C and NEON versions, then C against NEON timings |
+| `vgx_stencil.vpk` | VGXN00001 | Stencil: 13 self-checking tests in one app |
+| `vgx_dxt.vpk` | VGXU00001 | DXT1, DXT3 and DXT5 textures: 15 self-checking tests in one app |
+| `vgx_mipmap.vpk` | VGXI00001 | Mipmaps: 17 self-checking tests in one app |
 | `vgx_bench.vpk` | VGXB00001 | Stage 3 bench, vgx build: frame times for 14 scenes |
 | `vgl_bench.vpk` | VGXB00002 | Stage 3 bench, vitaGL build: the same scenes through vitaGL, for comparison |
 
@@ -41,6 +44,119 @@ too: it should still pass 15 of 15.
 On Dec 22 (vcg milestone 3) every `.vpk` here had its icon rewritten
 without an embedded metadata block; the programs inside are unchanged, so
 nothing needs reinstalling.
+
+## Mipmap test pack (VGXI00001): passed 17 of 17 in hardware run 39
+
+Install `vgx_mipmap.vpk` and launch "vgx mipmap tests". The result screen
+stays up until you press START. Results file:
+`ux0:data/vgx/VGXI00001/results.txt`. `tests/host` runs the same pack on a
+software GPU (`sim2d_mipmap`).
+
+In tests 1 to 10 every level holds its own random picture, is drawn at its
+own size, and is compared pixel by pixel. In 11 to 16 every level is one
+color, from red at level 0 towards green, so the color drawn says which
+levels the GPU mixed.
+
+| # | Name | What it checks |
+|---|---|---|
+| 1, 2 | LINEAR, SWIZZLED | All levels in each layout |
+| 3, 4 | LINEAR 100X52, 30X18 VRAM | Sizes that aren't powers of two; a texture in VRAM |
+| 5 to 7 | DXT1, DXT5 60X36, DXT1 9X70 | Compressed levels, down to part of a block |
+| 8 | PITCH | DXT3 levels from source rows with a gap after them |
+| 9, 10 | MADE | Levels averaged by `vgxTextureGenerateMips` |
+| 11, 12 | NEAREST, TRILINEAR | Which level or blend each size gets |
+| 13, 14 | BIAS, 3 LEVELS | A bias of 1.5 levels; a chain that stops at level 2 |
+| 15 | 100X52 | The bias that corrects a size that isn't a power of two |
+| 16 | PLANE | Trilinear blending on a floor receding to the horizon, within a quarter of a level and smooth |
+| 17 | REFUSED | Too many levels, a level that isn't there, averaging DXT |
+
+One level wrong in 1 to 8 means its place or row length in
+`src/vgx_texture.c`. 1 to 10 right but 11 to 16 wrong means the filter or
+bias.
+
+### Hardware run 39 (Dec 26)
+
+All 17 passed at the first run, with the DXT, render to texture, stage 2
+and 2D packs passing again. The mipmap and DXT apps ran from the installed
+title VGXR00001; their files are under VGXI00001 and VGXU00001. The floor
+was at most 6/32 of a level off the calculation. The places of the levels
+came from two probes run first, whose findings are in
+`docs/hardware-results.md`.
+
+## DXT texture test pack (VGXU00001): passed 15 of 15 in hardware run 38
+
+Install `vgx_dxt.vpk` and launch "vgx DXT texture tests". The result screen
+stays up until you press START. Results file:
+`ux0:data/vgx/VGXU00001/results.txt`. `tests/host` runs the same pack on a
+software GPU (`sim2d_dxt`).
+
+Each texture is filled with random blocks and every pixel drawn, alpha
+included, is compared with a decoder in the pack. The tiles look like
+colored noise.
+
+| # | Name | What it checks |
+|---|---|---|
+| 1 to 3 | DXT1, DXT3, DXT5 | Each format, 64x64 |
+| 4, 5 | WIDE, TALL VRAM | Block order when the sides differ; a texture in VRAM |
+| 6, 7 | 100X52, 30X18 | Sizes that aren't powers of two; 30x18 also ends in part blocks |
+| 8, 9 | 4X4, 2X1 | One block, and less than one |
+| 10 | PITCH | Source rows with a gap after them |
+| 11, 12 | LINEAR | Linear filtering at 2x, across blocks |
+| 13, 14 | REPEAT | Repeat wrapping, at 30x18 too |
+| 15 | REFUSED | Linear DXT and PVRTC return an error |
+
+Wrong everywhere in 1 means the block order; wrong only in some blocks of
+2 and 3 means the color order fix in `vgxTextureUpload`.
+
+### Hardware runs 37 and 38 (Dec 26)
+
+Run 37 passed 14 of 15: test 12 was up to 6/255 off the exact filter
+weights. Run 38 drew the same picture from an RGBA8 texture as a control,
+and that was off by the same 6, with DXT within 1 of it, so test 12 now
+compares with the control. The render to texture, stage 2 and 2D packs
+passed again in run 37. The DXT app ran from the installed title
+VGXR00001; its files are under VGXU00001.
+
+## Stencil test pack (VGXN00001): passed 13 of 13 in hardware run 36
+
+`tests/host` runs this same pack on a software GPU (`sim2d_stencil`).
+
+1. Install `vgx_stencil.vpk` in VitaShell and launch "vgx stencil tests".
+   It takes about 3 seconds.
+2. The result screen stays up until you press START. Results file:
+   `ux0:data/vgx/VGXN00001/results.txt`.
+
+| # | Name | What it checks | If it fails |
+|---|---|---|---|
+| 1 | MASK | REPLACE writes a mask, EQUAL draws only inside it | Stencil does not work at all; look here first |
+| 2 | TEST OFF | Test off: draws pass, stored values stay | |
+| 3 | MASKS | Write mask and compare mask | |
+| 4 | OPS | INCR, DECR, INVERT, ZERO, then both clamped and wrapped ends | The column number is the operation, in that order |
+| 5 | FUNCS | All 8 functions with ref 4, 5, 6 against stored 5 | LESS and GREATER swapped: GXM compares the other way round |
+| 6 | FAIL OPS | The stencil-fail and depth-fail operations | |
+| 7 | FACES | Front stores 1, back stores 2 | "FACES SWAPPED": `apply_stencil` hands GXM the faces the wrong way round (run 35). "BACK STATE IGNORED": two-sided mode is not on |
+| 8 | FACE DEPTH | Depth test and write on both faces while they differ | Back faces do not get the back depth state |
+| 9 | CLEAR | A frame that ends with the stencil test on, then a clear | The clear quad ran through the old stencil state |
+| 10 | NO LEAK | 120 frames, mask in every second one | "LEAKED n": the S8D24 surface's load and store flags in `init_depth`, not the state code |
+| 11 | OFFSCREEN | Stencil on a texture target, separate from the screen's | |
+| 12 | NO STENCIL | Target without a stencil buffer ignores the state | |
+| 13 | 2D MASK | A vgx2d rectangle through a mask | |
+
+### Hardware run 35 (Dec 26) and the fix for run 36
+
+11 of 13. Test 7 showed "FACES SWAPPED", and test 8 failed the way that
+swap predicts. GXM's front faces are the clockwise ones in NDC, so
+`apply_stencil` now gives GXM's front vgx's back state and the other way
+round. The software GPU was corrected to match, and then failed both tests
+the same way until the fix.
+
+### Hardware run 36 (Dec 26): 13 of 13
+
+Every scene now also writes stencil, back-face depth and two-sided state,
+so the stage 2 (15 of 15), render to texture (11 of 11) and 2D (20 of 20)
+packs ran again too. In both runs the stencil app ran from the installed
+title VGXR00001, since FTP cannot install a new title; its files are still
+under VGXN00001.
 
 ## Maths test pack (VGXM00001): passed 18 of 18 in hardware run 23
 

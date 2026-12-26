@@ -181,6 +181,9 @@ static int init_depth(vgxRenderTarget *t)
 	/* With force-load off (the default), GXM fills depth with this value at
 	 * the start of every scene. That is our depth clear. */
 	sceGxmDepthStencilSurfaceSetBackgroundDepth(&t->depthSurface, t->clearDepth);
+	/* Stencil starts at 0 the same way (hardware run 35: nothing left over
+	 * in 120 frames). */
+	sceGxmDepthStencilSurfaceSetBackgroundStencil(&t->depthSurface, 0);
 	t->hasDepth = 1;
 	return 0;
 }
@@ -691,6 +694,12 @@ static void set_default_state(vgxRenderTarget *t)
 	sceGxmSetRegionClip(ctx, SCE_GXM_REGION_CLIP_NONE, 0, 0, 0, 0);
 	sceGxmSetFrontDepthFunc(ctx, SCE_GXM_DEPTH_FUNC_LESS_EQUAL);
 	sceGxmSetFrontDepthWriteEnable(ctx, SCE_GXM_DEPTH_WRITE_ENABLED);
+
+	/* The context keeps the last scene's stencil state, which could reject
+	 * the clear quad or let it write the stencil buffer. */
+	sceGxmSetTwoSidedEnable(ctx, SCE_GXM_TWO_SIDED_DISABLED);
+	sceGxmSetFrontStencilFunc(ctx, SCE_GXM_STENCIL_FUNC_ALWAYS, SCE_GXM_STENCIL_OP_KEEP,
+		SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP, 0xFF, 0xFF);
 }
 
 static void clear_color(vgxRenderTarget *t)

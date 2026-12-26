@@ -145,6 +145,7 @@ static void restore_state(void)
 {
 	vgxSetDepthTest(1, SCE_GXM_DEPTH_FUNC_LESS_EQUAL);
 	vgxSetDepthWrite(1);
+	vgxSetStencilTest(0);
 	vgxSetCullMode(VGX_CULL_NONE);
 	vgxSetBlendMode(VGX_BLEND_NONE);
 }
@@ -257,6 +258,7 @@ int vgxSplashRun(const vgxSplashParams *params)
 		vgxSetBlendMode(VGX_BLEND_NONE);
 		vgxSetDepthTest(1, SCE_GXM_DEPTH_FUNC_LESS_EQUAL);
 		vgxSetDepthWrite(1);
+		vgxSetStencilTest(0);
 		vgxSetCullMode(VGX_CULL_BACK);
 		vgxProgramSetUniformF(&prog, uMvp, 0, 16, mvp);
 		vgxProgramSetUniformF(&prog, uModelView, 0, 16, mv);

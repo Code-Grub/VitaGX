@@ -112,6 +112,11 @@ Points to know:
 | `glDrawArrays(mode, first, count)` | `vgxDrawArrays(SCE_GXM_PRIMITIVE_TRIANGLES, first, count)` |
 | `glDrawElements(mode, n, GL_UNSIGNED_SHORT, idx)` | `vgxDrawElements(SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, idxBuf.data, n)` |
 | `glGenTextures` + `glTexImage2D(..., GL_RGBA, GL_UNSIGNED_BYTE, px)` | `vgxTextureInit(&tex, w, h, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, VGX_TEX_SWIZZLED, VGX_MEM_VRAM)` + `vgxTextureUpload(&tex, px, 0)` |
+| `glCompressedTexImage2D(..., GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, ..., blocks)` | `vgxTextureInit(&tex, w, h, SCE_GXM_TEXTURE_FORMAT_UBC3_ABGR, VGX_TEX_SWIZZLED, VGX_MEM_VRAM)` + `vgxTextureUpload(&tex, blocks, 0)`; DXT3 is `UBC2_ABGR`, DXT1 `UBC1_ABGR` (`UBC1_1BGR` for the RGB one) |
+| `glTexImage2D` / `glCompressedTexImage2D` for levels 1 and up | `vgxTextureInitMips(..., 0)` in place of `vgxTextureInit`, then `vgxTextureUploadLevel(&tex, level, px, 0)` for each |
+| `glGenerateMipmap(GL_TEXTURE_2D)` | `vgxTextureInitMips(..., 0)`, upload level 0, then `vgxTextureGenerateMips(&tex)`; not for DXT |
+| `GL_LINEAR_MIPMAP_LINEAR`, `GL_LINEAR_MIPMAP_NEAREST` | min filter `SCE_GXM_TEXTURE_FILTER_LINEAR` with `vgxTextureSetLod(&tex, SCE_GXM_TEXTURE_MIP_FILTER_ENABLED, 0)`, or `_DISABLED` for the nearest level |
+| `GL_TEXTURE_LOD_BIAS` | the last argument of `vgxTextureSetLod` |
 | `glTexParameteri` filter | `vgxTextureSetFilter(&tex, mag, min)` |
 | `glTexParameteri` wrap | `vgxTextureSetWrap(&tex, u, v)` |
 | `glActiveTexture` + `glBindTexture` | `vgxBindTexture(unit, &tex)` |
@@ -161,10 +166,25 @@ Points to know:
   target. GL's start at the bottom left, so `y` becomes
   `targetHeight - y - h`.
 - **The scissor snaps outward to a 32-pixel grid** (GXM's region clip).
-  A pixel-exact scissor needs a stencil or shader pass, which vgx does
-  not have yet.
+  For a pixel-exact one, draw the rectangle into the stencil buffer and
+  test against it.
+- **Stencil** starts every scene at 0; there is no call to clear it in
+  the middle of one. Draw a quad with `SCE_GXM_STENCIL_OP_ZERO` for that.
 - **Depth:** normalized device z from -1 to 1 maps to depth 0 to 1, as in
   GL, so projection matrices carry over.
+
+## Stencil
+
+| vitaGL | vgx |
+|---|---|
+| `glEnable(GL_STENCIL_TEST)` / `glDisable` | `vgxSetStencilTest(1)` / `(0)` |
+| `glStencilFunc(GL_EQUAL, ref, mask)` + `glStencilMask(wmask)` | `vgxSetStencilFunc(VGX_FACE_BOTH, SCE_GXM_STENCIL_FUNC_EQUAL, ref, mask, wmask)` |
+| `glStencilOp(sfail, dpfail, dppass)` | `vgxSetStencilOp(VGX_FACE_BOTH, sfail, dpfail, dppass)` |
+| `glStencilFuncSeparate`, `glStencilOpSeparate` | the same calls with `VGX_FACE_FRONT` or `VGX_FACE_BACK` |
+| `glClear(GL_STENCIL_BUFFER_BIT)` | nothing at the start of a scene (always 0) |
+
+The names match GL's: `GL_KEEP` is `SCE_GXM_STENCIL_OP_KEEP`,
+`GL_INCR_WRAP` is `SCE_GXM_STENCIL_OP_INCR_WRAP`, and so on.
 
 ## Render to texture
 
@@ -182,7 +202,7 @@ framebuffer, so drop any v-flip the GL code did when sampling it.
 
 ## Not in vgx yet
 
-Stencil, mipmaps, compressed or palette textures, float render targets,
+PVRTC or palette textures, float render targets,
 MSAA, and more than one scene per target per frame. See "Limits and
 known gaps" in the README for the full list, including what `vcg` does
 not compile yet. If your port needs one of these, please open an issue.

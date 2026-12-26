@@ -1,11 +1,15 @@
 /*
- * A small software stand-in for the Vita's GPU and vgx's core, so the 2D
- * test pack (examples/sprite2d/main.c) can run on a PC with the real
+ * A small software stand-in for the Vita's GPU and vgx's core, so the 2D,
+ * stencil, DXT and mipmap test packs (examples/sprite2d, stencil, dxt and
+ * mipmap) can run on a PC with the real
  * vgx2d, draw, program and texture code. It rasterizes the triangles each
  * sceGxmDraw sends (pixel centres, alpha / add / multiply blending,
  * point and linear sampling with clamping, region clip rounded out to
- * 32 px as hardware runs 2 and 3 measured) into a 960x544 frame buffer
+ * 32 px as hardware runs 2 and 3 measured, depth and stencil tests) into a 960x544 frame buffer
  * and texture targets.
+ *
+ * DXT textures are decoded, and mip levels laid out, chosen and blended,
+ * as the Vita does it (probed on hardware before runs 37 and 39).
  *
  * It checks the test pack's own expectations (which pixel should hold
  * what), not the hardware: shaders are modelled by hand (vgx2d_v/f and
@@ -37,7 +41,7 @@ struct SceGxmProgramParameter {
 	const char *name;
 };
 
-enum { SH_2D_V = 1, SH_2D_F, SH_COLOR_V, SH_COLOR_F };
+enum { SH_2D_V = 1, SH_2D_F, SH_COLOR_V, SH_COLOR_F, SH_TEX_V, SH_TEX_F };
 
 struct SceGxmProgram {
 	unsigned int defaultBytes;
@@ -60,6 +64,17 @@ static const SceGxmProgramParameter pColV[] = {
 	{ SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE, SCE_GXM_PARAMETER_TYPE_F32, 4, 1, 4, 0, "aColor" },
 	{ SCE_GXM_PARAMETER_CATEGORY_UNIFORM, SCE_GXM_PARAMETER_TYPE_F32, 4, 4, 0, 14, "wvp" },
 };
+static const SceGxmProgramParameter pTexV[] = {
+	{ SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE, SCE_GXM_PARAMETER_TYPE_F32, 3, 1, 0, 0, "aPosition" },
+	{ SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE, SCE_GXM_PARAMETER_TYPE_F32, 2, 1, 4, 0, "aTexcoord" },
+	{ SCE_GXM_PARAMETER_CATEGORY_UNIFORM, SCE_GXM_PARAMETER_TYPE_F32, 4, 4, 0, 14, "wvp" },
+};
+static const SceGxmProgramParameter pTexF[] = {
+	{ SCE_GXM_PARAMETER_CATEGORY_SAMPLER, SCE_GXM_PARAMETER_TYPE_F32, 4, 1, 0, 0, "tex" },
+	{ SCE_GXM_PARAMETER_CATEGORY_UNIFORM, SCE_GXM_PARAMETER_TYPE_F32, 4, 1, 0, 14, "uTintColor" },
+};
+const SceGxmProgram texture_v_gxp[1] = { { 64, 3, pTexV, SH_TEX_V } };
+const SceGxmProgram texture_tint_f_gxp[1] = { { 16, 2, pTexF, SH_TEX_F } };
 const SceGxmProgram vgx2d_v_gxp[1] = { { 64, 4, p2dV, SH_2D_V } };
 const SceGxmProgram vgx2d_f_gxp[1] = { { 0, 1, p2dF, SH_2D_F } };
 const SceGxmProgram color_v_gxp[1] = { { 64, 3, pColV, SH_COLOR_V } };
@@ -156,9 +171,11 @@ int sceGxmShaderPatcherReleaseFragmentProgram(SceGxmShaderPatcher *sp, SceGxmFra
 /* ------------------------------------------------------------ textures */
 
 /* Size and stride by data pointer, recorded at init. */
-static struct { const void *data; unsigned int w, h, stride; } g_texInfo[64];
+/* stride 0: in the Vita's swizzled order; blockBytes 4 for RGBA8 texels,
+ * 8, 16 and 17 for DXT1, DXT3 and DXT5 blocks. Linear is RGBA8 only. */
+static struct { const void *data; unsigned int w, h, stride, blockBytes; } g_texInfo[64];
 
-static void tex_record(const void *d, unsigned int w, unsigned int h, unsigned int stride)
+static void tex_record(const void *d, unsigned int w, unsigned int h, unsigned int stride, unsigned int blockBytes)
 {
 	for (int i = 0; i < 64; i++)
 		if (!g_texInfo[i].data || g_texInfo[i].data == d) {
@@ -166,26 +183,41 @@ static void tex_record(const void *d, unsigned int w, unsigned int h, unsigned i
 			g_texInfo[i].w = w;
 			g_texInfo[i].h = h;
 			g_texInfo[i].stride = stride;
+			g_texInfo[i].blockBytes = blockBytes;
 			return;
 		}
 }
 
-static int tex_init(SceGxmTexture *t, const void *d, unsigned int w, unsigned int h, unsigned int stride)
+static int tex_init(SceGxmTexture *t, const void *d, unsigned int w, unsigned int h, unsigned int stride, unsigned int blockBytes, unsigned int mips)
 {
 	memset(t, 0, sizeof(*t));
+	t->generic.mip_count = (mips - 1) & 15;
+	t->generic.lod_bias = 31;
 	memcpy((uint8_t *)t + 8, &d, sizeof(d));
-	tex_record(d, w, h, stride);
+	tex_record(d, w, h, stride, blockBytes);
 	return 0;
 }
 
 int sceGxmTextureInitLinear(SceGxmTexture *t, const void *d, SceGxmTextureFormat f, unsigned int w, unsigned int h, unsigned int m)
-{ (void)f; (void)m; return tex_init(t, d, w, h, ((w + 7) & ~7u) * 4); }
+{ (void)f; return tex_init(t, d, w, h, ((w + 7) & ~7u) * 4, 0, m); }
+/* Swizzled: RGBA8 and DXT. */
 int sceGxmTextureInitSwizzled(SceGxmTexture *t, const void *d, SceGxmTextureFormat f, unsigned int w, unsigned int h, unsigned int m)
-{ (void)t; (void)d; (void)f; (void)w; (void)h; (void)m; return -1; }
-int sceGxmTextureSetMinFilter(SceGxmTexture *t, SceGxmTextureFilter f) { (void)t; (void)f; return 0; }
+{
+	unsigned int base = (unsigned int)f & 0x9F000000u;
+	if (base == SCE_GXM_TEXTURE_BASE_FORMAT_U8U8U8U8)
+		return tex_init(t, d, w, h, 0, 4, m);
+	if (base < SCE_GXM_TEXTURE_BASE_FORMAT_UBC1 || base > SCE_GXM_TEXTURE_BASE_FORMAT_UBC3)
+		return -1;
+	return tex_init(t, d, w, h, 0, base == SCE_GXM_TEXTURE_BASE_FORMAT_UBC1 ? 8 : base == SCE_GXM_TEXTURE_BASE_FORMAT_UBC2 ? 16 : 17, m);
+}
+int sceGxmTextureInitSwizzledArbitrary(SceGxmTexture *t, const void *d, SceGxmTextureFormat f, unsigned int w, unsigned int h, unsigned int m)
+{ return sceGxmTextureInitSwizzled(t, d, f, w, h, m); }
+int sceGxmTextureSetMinFilter(SceGxmTexture *t, SceGxmTextureFilter f) { t->generic.min_filter = f; return 0; }
 int sceGxmTextureSetMagFilter(SceGxmTexture *t, SceGxmTextureFilter f) { (void)t; (void)f; return 0; }
-int sceGxmTextureSetUAddrMode(SceGxmTexture *t, SceGxmTextureAddrMode m) { (void)t; (void)m; return 0; }
-int sceGxmTextureSetVAddrMode(SceGxmTexture *t, SceGxmTextureAddrMode m) { (void)t; (void)m; return 0; }
+int sceGxmTextureSetMipFilter(SceGxmTexture *t, SceGxmTextureMipFilter f) { t->generic.mip_filter = f != 0; return 0; }
+int sceGxmTextureSetLodBias(SceGxmTexture *t, unsigned int b) { t->generic.lod_bias = b & 63; return 0; }
+int sceGxmTextureSetUAddrMode(SceGxmTexture *t, SceGxmTextureAddrMode m) { t->generic.uaddr_mode = m; return 0; }
+int sceGxmTextureSetVAddrMode(SceGxmTexture *t, SceGxmTextureAddrMode m) { t->generic.vaddr_mode = m; return 0; }
 
 /* ------------------------------------------------------------ core */
 
@@ -201,6 +233,7 @@ static uint8_t *g_curPix;
 static unsigned int g_curStride; /* bytes */
 static uint32_t g_frameNo;
 static int g_inFrame;
+static void clear_depth_stencil(float depth);
 static uint8_t *g_pool;
 static size_t g_poolSize, g_poolUsed;
 static vgxRenderTarget *g_offscreen[8];
@@ -239,6 +272,8 @@ void vgxFini(void)
 }
 
 vgxRenderTarget *vgxGetScreen(void) { return &g_screenT; }
+unsigned int vgxRenderTargetGetWidth(const vgxRenderTarget *t) { return t ? t->width : 0; }
+unsigned int vgxRenderTargetGetHeight(const vgxRenderTarget *t) { return t ? t->height : 0; }
 
 void vgxRenderTargetSetClear(vgxRenderTarget *t, unsigned int flags, uint32_t color, float depth)
 {
@@ -255,6 +290,7 @@ int vgxRenderTargetCreateFromTexture(vgxRenderTarget **out, vgxTexture *tex, uns
 	t->texture = tex;
 	t->hasDepth = (flags & VGX_TARGET_DEPTH) != 0;
 	t->clearFlags = VGX_CLEAR_ALL;
+	t->clearDepth = 1.0f;
 	for (int i = 0; i < 8; i++)
 		if (!g_offscreen[i]) {
 			g_offscreen[i] = t;
@@ -317,6 +353,7 @@ int vgxFrameDrawOn(vgxRenderTarget *t)
 			for (unsigned int x = 0; x < t->width; x++)
 				memcpy(g_curPix + y * g_curStride + x * 4, c, 4);
 	}
+	clear_depth_stencil(t->hasDepth ? t->clearDepth : 1.0f);
 	vgxi_StateBeginScene(t);
 	return 0;
 }
@@ -365,11 +402,25 @@ static struct {
 	const SceGxmFragmentProgram *fp;
 	const void *stream[VGX_MAX_STREAMS];
 	SceGxmTexture tex[VGX_MAX_TEXTURE_UNITS];
-	float vx0, vxs, vy0, vys;
+	float vx0, vxs, vy0, vys, vz0, vzs;
 	int clip;
 	unsigned int cx0, cy0, cx1, cy1;
 	float vub[64];
+	/* Depth and stencil state, front and back faces. */
+	struct {
+		SceGxmDepthFunc depthFunc;
+		int depthWrite;
+		SceGxmStencilFunc func;
+		SceGxmStencilOp fail, depthFail, depthPass;
+		uint8_t ref, compareMask, writeMask;
+	} side[2];
+	int twoSided;
 } gpu;
+
+/* Of the open scene's target; cleared when the scene begins, as GXM does
+ * from the surface's background values. */
+static float g_depth[FB_W * FB_H];
+static uint8_t g_stencil[FB_W * FB_H];
 
 void sceGxmSetVertexProgram(SceGxmContext *c, const SceGxmVertexProgram *p) { (void)c; gpu.vp = p; }
 void sceGxmSetFragmentProgram(SceGxmContext *c, const SceGxmFragmentProgram *p) { (void)c; gpu.fp = p; }
@@ -379,13 +430,31 @@ int sceGxmReserveVertexDefaultUniformBuffer(SceGxmContext *c, void **b) { (void)
 static float g_fub[64];
 int sceGxmReserveFragmentDefaultUniformBuffer(SceGxmContext *c, void **b) { (void)c; *b = g_fub; return 0; }
 void sceGxmSetCullMode(SceGxmContext *c, SceGxmCullMode m) { (void)c; (void)m; }
-void sceGxmSetFrontDepthFunc(SceGxmContext *c, SceGxmDepthFunc f) { (void)c; (void)f; }
-void sceGxmSetFrontDepthWriteEnable(SceGxmContext *c, SceGxmDepthWriteMode m) { (void)c; (void)m; }
+void sceGxmSetFrontDepthFunc(SceGxmContext *c, SceGxmDepthFunc f) { (void)c; gpu.side[0].depthFunc = f; }
+void sceGxmSetBackDepthFunc(SceGxmContext *c, SceGxmDepthFunc f) { (void)c; gpu.side[1].depthFunc = f; }
+void sceGxmSetFrontDepthWriteEnable(SceGxmContext *c, SceGxmDepthWriteMode m) { (void)c; gpu.side[0].depthWrite = m == SCE_GXM_DEPTH_WRITE_ENABLED; }
+void sceGxmSetBackDepthWriteEnable(SceGxmContext *c, SceGxmDepthWriteMode m) { (void)c; gpu.side[1].depthWrite = m == SCE_GXM_DEPTH_WRITE_ENABLED; }
+void sceGxmSetTwoSidedEnable(SceGxmContext *c, SceGxmTwoSidedMode m) { (void)c; gpu.twoSided = m == SCE_GXM_TWO_SIDED_ENABLED; }
+static void set_stencil(int side, SceGxmStencilFunc f, SceGxmStencilOp sf, SceGxmStencilOp df, SceGxmStencilOp dp, unsigned char cm, unsigned char wm)
+{
+	gpu.side[side].func = f;
+	gpu.side[side].fail = sf;
+	gpu.side[side].depthFail = df;
+	gpu.side[side].depthPass = dp;
+	gpu.side[side].compareMask = cm;
+	gpu.side[side].writeMask = wm;
+}
+void sceGxmSetFrontStencilFunc(SceGxmContext *c, SceGxmStencilFunc f, SceGxmStencilOp sf, SceGxmStencilOp df, SceGxmStencilOp dp, unsigned char cm, unsigned char wm)
+{ (void)c; set_stencil(0, f, sf, df, dp, cm, wm); }
+void sceGxmSetBackStencilFunc(SceGxmContext *c, SceGxmStencilFunc f, SceGxmStencilOp sf, SceGxmStencilOp df, SceGxmStencilOp dp, unsigned char cm, unsigned char wm)
+{ (void)c; set_stencil(1, f, sf, df, dp, cm, wm); }
+void sceGxmSetFrontStencilRef(SceGxmContext *c, unsigned int r) { (void)c; gpu.side[0].ref = (uint8_t)r; }
+void sceGxmSetBackStencilRef(SceGxmContext *c, unsigned int r) { (void)c; gpu.side[1].ref = (uint8_t)r; }
 void sceGxmSetViewportEnable(SceGxmContext *c, SceGxmViewportMode m) { (void)c; (void)m; }
 void sceGxmSetViewport(SceGxmContext *c, float xo, float xs, float yo, float ys, float zo, float zs)
 {
-	(void)c; (void)zo; (void)zs;
-	gpu.vx0 = xo; gpu.vxs = xs; gpu.vy0 = yo; gpu.vys = ys;
+	(void)c;
+	gpu.vx0 = xo; gpu.vxs = xs; gpu.vy0 = yo; gpu.vys = ys; gpu.vz0 = zo; gpu.vzs = zs;
 }
 void sceGxmSetRegionClip(SceGxmContext *c, SceGxmRegionClipMode m, unsigned int x0, unsigned int y0, unsigned int x1, unsigned int y1)
 {
@@ -398,7 +467,63 @@ void sceGxmSetRegionClip(SceGxmContext *c, SceGxmRegionClipMode m, unsigned int 
 	gpu.cy1 = (y1 | 31u) + 1;
 }
 
-typedef struct { float x, y, u, v, c[4]; } Vary;
+static void clear_depth_stencil(float depth)
+{
+	for (int i = 0; i < FB_W * FB_H; i++)
+		g_depth[i] = depth;
+	memset(g_stencil, 0, sizeof(g_stencil));
+}
+
+/* a func b, for the depth and stencil functions (same order in both). */
+static int compare(unsigned int func, float a, float b)
+{
+	switch (func) {
+	case 0: return 0;
+	case 1: return a < b;
+	case 2: return a == b;
+	case 3: return a <= b;
+	case 4: return a > b;
+	case 5: return a != b;
+	case 6: return a >= b;
+	default: return 1;
+	}
+}
+
+static unsigned int stencil_op(SceGxmStencilOp op, unsigned int v, unsigned int ref)
+{
+	switch (op) {
+	case SCE_GXM_STENCIL_OP_ZERO: return 0;
+	case SCE_GXM_STENCIL_OP_REPLACE: return ref;
+	case SCE_GXM_STENCIL_OP_INCR: return v < 255 ? v + 1 : 255;
+	case SCE_GXM_STENCIL_OP_DECR: return v > 0 ? v - 1 : 0;
+	case SCE_GXM_STENCIL_OP_INVERT: return ~v & 0xFF;
+	case SCE_GXM_STENCIL_OP_INCR_WRAP: return (v + 1) & 0xFF;
+	case SCE_GXM_STENCIL_OP_DECR_WRAP: return (v - 1) & 0xFF;
+	default: return v;
+	}
+}
+
+/* Stencil then depth test of one pixel, with their writes. 1 to draw it.
+ * face is 0 for GXM's front (clockwise in NDC, hardware run 35), 1 for
+ * back; GXM uses the front state for both unless two-sided mode is on. */
+static int depth_stencil(int face, int x, int y, float z)
+{
+	int i = y * FB_W + x;
+	int k = gpu.twoSided ? face : 0;
+	uint8_t cm = gpu.side[k].compareMask, wm = gpu.side[k].writeMask, ref = gpu.side[k].ref;
+	int pass = compare((unsigned int)gpu.side[k].func >> 25, ref & cm, g_stencil[i] & cm);
+	SceGxmStencilOp op = gpu.side[k].fail;
+	if (pass) {
+		pass = compare((unsigned int)gpu.side[k].depthFunc >> 22, z, g_depth[i]);
+		op = pass ? gpu.side[k].depthPass : gpu.side[k].depthFail;
+	}
+	if (pass && gpu.side[k].depthWrite)
+		g_depth[i] = z;
+	g_stencil[i] = (uint8_t)((g_stencil[i] & ~wm) | (stencil_op(op, g_stencil[i], ref) & wm));
+	return pass;
+}
+
+typedef struct { float x, y, z, u, v, c[4], q; } Vary; /* q: 1 / w */
 
 static float attr_comp(const uint8_t *p, SceGxmAttributeFormat f, int i)
 {
@@ -421,20 +546,90 @@ static void run_vertex(unsigned int index, Vary *out)
 			reg[at->regIndex + i] = attr_comp(base, at->format, i);
 	}
 	const float *m = gpu.vub; /* column-major, mul(v, M) as GL M * v */
-	float px = reg[0], py = reg[1], pz = vp->gxp->kind == SH_COLOR_V ? reg[2] : 0.0f;
+	float px = reg[0], py = reg[1], pz = vp->gxp->kind != SH_2D_V ? reg[2] : 0.0f;
 	float cx = m[0] * px + m[4] * py + m[8] * pz + m[12];
 	float cy = m[1] * px + m[5] * py + m[9] * pz + m[13];
+	float cz = m[2] * px + m[6] * py + m[10] * pz + m[14];
 	float cw = m[3] * px + m[7] * py + m[11] * pz + m[15];
 	out->x = gpu.vx0 + gpu.vxs * cx / cw;
 	out->y = gpu.vy0 + gpu.vys * cy / cw;
+	out->z = gpu.vz0 + gpu.vzs * cz / cw;
+	out->q = 1.0f / cw;
 	if (vp->gxp->kind == SH_2D_V) {
 		out->u = reg[4];
 		out->v = reg[5];
 		memcpy(out->c, reg + 8, 16);
+	} else if (vp->gxp->kind == SH_TEX_V) {
+		out->u = reg[4];
+		out->v = reg[5];
+		out->c[0] = out->c[1] = out->c[2] = out->c[3] = 1;
 	} else {
 		out->u = out->v = 0;
 		memcpy(out->c, reg + 4, 16);
 	}
+}
+
+/* Morton order with y in bit 0; the longer side's extra bits end up above
+ * all others. w and h are powers of two. */
+static unsigned int morton(unsigned int x, unsigned int y, unsigned int w, unsigned int h)
+{
+	unsigned int m = w < h ? w : h, i = 0;
+	for (unsigned int bit = 0; 1u << bit < m; bit++)
+		i |= ((y >> bit & 1) | (x >> bit & 1) << 1) << (2 * bit);
+	return i + (w > h ? x / m : y / m) * m * m;
+}
+
+static unsigned int pow2_up(unsigned int v)
+{
+	unsigned int p = 1;
+	while (p < v)
+		p *= 2;
+	return p;
+}
+
+/* One texel of a DXT texture as the Vita decodes it (probed on hardware):
+ * blocks in Morton order with y in bit 0, sizes rounded up to powers of
+ * two, and DXT1's three-color mode in every format. */
+static void dxt_texel(const uint8_t *d, unsigned int w, unsigned int h, unsigned int kind, int x, int y, float out[4])
+{
+	unsigned int i = morton((unsigned int)x / 4, (unsigned int)y / 4, pow2_up((w + 3) / 4), pow2_up((h + 3) / 4));
+	const uint8_t *b = d + (size_t)i * (kind == 8 ? 8 : 16);
+	unsigned int k = (unsigned int)(y & 3) * 4 + (unsigned int)(x & 3);
+	out[3] = 1;
+	if (kind == 16) {
+		out[3] = (float)(b[k / 2] >> (k & 1) * 4 & 15) / 15.0f;
+	} else if (kind == 17) {
+		uint64_t bits = 0;
+		for (int n = 0; n < 6; n++)
+			bits |= (uint64_t)b[2 + n] << (8 * n);
+		int c = (int)(bits >> 3 * k & 7), a0 = b[0], a1 = b[1];
+		int a = c == 0 ? a0 : c == 1 ? a1 : a0 > a1 ? ((8 - c) * a0 + (c - 1) * a1) / 7
+		      : c == 6 ? 0 : c == 7 ? 255 : ((6 - c) * a0 + (c - 1) * a1) / 5;
+		out[3] = (float)a / 255.0f;
+	}
+	if (kind != 8)
+		b += 8;
+	unsigned int v[2] = { b[0] | (unsigned int)b[1] << 8, b[2] | (unsigned int)b[3] << 8 };
+	int idx = b[4 + (k >> 2)] >> (k & 3) * 2 & 3;
+	float c[2][3];
+	for (int n = 0; n < 2; n++) {
+		c[n][0] = (float)(v[n] >> 11) / 31.0f;
+		c[n][1] = (float)(v[n] >> 5 & 63) / 63.0f;
+		c[n][2] = (float)(v[n] & 31) / 31.0f;
+	}
+	int four = v[0] > v[1];
+	for (int n = 0; n < 3; n++)
+		out[n] = idx < 2 ? c[idx][n] : four ? (c[idx - 2][n] * 2 + c[3 - idx][n]) / 3
+		       : idx == 2 ? (c[0][n] + c[1][n]) / 2 : 0;
+	if (!four && idx == 3 && kind == 8)
+		out[3] = 0;
+}
+
+static int wrap(int v, unsigned int n, unsigned int mode)
+{
+	if (mode == SCE_GXM_TEXTURE_ADDR_REPEAT)
+		return ((v % (int)n) + (int)n) % (int)n;
+	return v < 0 ? 0 : v >= (int)n ? (int)n - 1 : v;
 }
 
 static void texel(const uint8_t *d, unsigned int stride, int x, int y, float out[4])
@@ -444,38 +639,94 @@ static void texel(const uint8_t *d, unsigned int stride, int x, int y, float out
 		out[i] = p[i] / 255.0f;
 }
 
-static void sample(const SceGxmTexture *t, float u, float v, float out[4])
+/* The level's own size is halved and rounded down, but its place follows
+ * from the texture's sizes rounded up to powers of two. */
+static void level_sample(const SceGxmTexture *t, unsigned int level, int linear, float u, float v, float out[4])
 {
-	const void *d;
+	const uint8_t *d;
 	memcpy(&d, (const uint8_t *)t + 8, sizeof(d));
-	unsigned int w = 0, h = 0, stride = 0;
+	unsigned int w = 0, h = 0, stride = 0, kind = 0;
 	for (int i = 0; i < 64; i++)
 		if (g_texInfo[i].data == d) {
-			w = g_texInfo[i].w; h = g_texInfo[i].h; stride = g_texInfo[i].stride;
+			w = g_texInfo[i].w; h = g_texInfo[i].h; stride = g_texInfo[i].stride; kind = g_texInfo[i].blockBytes;
+		}
+	for (unsigned int l = 0; l < level; l++) {
+		unsigned int pw = pow2_up(w) >> l, ph = pow2_up(h) >> l;
+		pw = pw ? pw : 1;
+		ph = ph ? ph : 1;
+		d += stride ? (pw < 8 ? 8 : pw) * ph * 4 : kind == 4 ? pw * ph * 4
+			: ((pw + 3) / 4) * ((ph + 3) / 4) * (kind == 8 ? 8 : 16);
+	}
+	w = w >> level ? w >> level : 1;
+	h = h >> level ? h >> level : 1;
+	if (stride)
+		stride = ((w + 7) & ~7u) * 4;
+
+	float fx = u * w - (linear ? 0.5f : 0), fy = v * h - (linear ? 0.5f : 0);
+	int x0 = (int)floorf(fx), y0 = (int)floorf(fy);
+	float ax = linear ? fx - x0 : 0, ay = linear ? fy - y0 : 0;
+	out[0] = out[1] = out[2] = out[3] = 0;
+	for (int k = 0; k < (linear ? 4 : 1); k++) {
+		int x = wrap(x0 + (k & 1), w, t->generic.uaddr_mode), y = wrap(y0 + (k >> 1), h, t->generic.vaddr_mode);
+		float s[4], f = (k & 1 ? ax : 1 - ax) * (k >> 1 ? ay : 1 - ay);
+		if (stride)
+			texel(d, stride, x, y, s);
+		else if (kind == 4)
+			texel(d + morton(x, y, pow2_up(w), pow2_up(h)) * 4, 0, 0, 0, s);
+		else
+			dxt_texel(d, w, h, kind, x, y, s);
+		for (int i = 0; i < 4; i++)
+			out[i] += s[i] * f;
+	}
+}
+
+/* The power of two the GPU takes a side for when it picks levels. */
+static float lod_side(unsigned int v)
+{
+	unsigned int up = pow2_up(v);
+	return (float)(v * 4 >= up * 3 ? up : up / 2);
+}
+
+/* ux..vy: change of u and v to the next pixel right and down. */
+static void sample(const SceGxmTexture *t, float u, float v, float ux, float vx, float uy, float vy, float out[4])
+{
+	const void *d;
+	unsigned int w = 0, h = 0, levels = (t->generic.mip_count + 1) & 15;
+	memcpy(&d, (const uint8_t *)t + 8, sizeof(d));
+	for (int i = 0; i < 64; i++)
+		if (g_texInfo[i].data == d) {
+			w = g_texInfo[i].w; h = g_texInfo[i].h;
 		}
 	if (!w) {
 		out[0] = out[1] = out[2] = out[3] = 1;
 		return;
 	}
-	float fx = u * w, fy = v * h;
-	if (t->generic.mag_filter == SCE_GXM_TEXTURE_FILTER_LINEAR) {
-		fx -= 0.5f; fy -= 0.5f;
-		int x0 = (int)floorf(fx), y0 = (int)floorf(fy);
-		float ax = fx - x0, ay = fy - y0;
-		float s[4][4];
-		for (int k = 0; k < 4; k++) {
-			int xx = x0 + (k & 1), yy = y0 + (k >> 1);
-			xx = xx < 0 ? 0 : xx >= (int)w ? (int)w - 1 : xx;
-			yy = yy < 0 ? 0 : yy >= (int)h ? (int)h - 1 : yy;
-			texel(d, stride, xx, yy, s[k]);
-		}
+	if (levels < 2) {
+		level_sample(t, 0, t->generic.mag_filter == SCE_GXM_TEXTURE_FILTER_LINEAR, u, v, out);
+		return;
+	}
+	/* log2 as a straight line between whole levels, then the bias. */
+	float sw = lod_side(w), sh = lod_side(h);
+	float step = fmaxf(hypotf(ux * sw, vx * sh), hypotf(uy * sw, vy * sh));
+	int e = 0;
+	float level = -100;
+	if (step > 0) {
+		float m = frexpf(step, &e);
+		level = (float)(e - 1) + m * 2 - 1;
+	}
+	level += ((float)t->generic.lod_bias - 31) / 8;
+	unsigned int f = level > 0 ? t->generic.min_filter : t->generic.mag_filter;
+	int linear = f == SCE_GXM_TEXTURE_FILTER_LINEAR || f == SCE_GXM_TEXTURE_FILTER_MIPMAP_LINEAR;
+	level = level < 0 ? 0 : level > levels - 1 ? levels - 1 : level;
+	if (!t->generic.mip_filter)
+		level = floorf(level + 0.5f);
+	unsigned int l = (unsigned int)level;
+	float a = level - l, next[4];
+	level_sample(t, l, linear, u, v, out);
+	if (a > 0) {
+		level_sample(t, l + 1, linear, u, v, next);
 		for (int i = 0; i < 4; i++)
-			out[i] = (s[0][i] * (1 - ax) + s[1][i] * ax) * (1 - ay) + (s[2][i] * (1 - ax) + s[3][i] * ax) * ay;
-	} else {
-		int x = (int)floorf(fx), y = (int)floorf(fy);
-		x = x < 0 ? 0 : x >= (int)w ? (int)w - 1 : x;
-		y = y < 0 ? 0 : y >= (int)h ? (int)h - 1 : y;
-		texel(d, stride, x, y, out);
+			out[i] = out[i] * (1 - a) + next[i] * a;
 	}
 }
 
@@ -492,13 +743,31 @@ static float factor(SceGxmBlendFactor f, const float s[4], const float d[4], int
 	}
 }
 
+/* Texture coordinates at a pixel, with perspective. */
+static void uv_at(const Vary *a, const Vary *b, const Vary *c, float px, float py, float *u, float *v)
+{
+	float area = (b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x);
+	float w0 = ((b->x - px) * (c->y - py) - (b->y - py) * (c->x - px)) / area;
+	float w1 = ((c->x - px) * (a->y - py) - (c->y - py) * (a->x - px)) / area;
+	float w2 = 1.0f - w0 - w1;
+	w0 *= a->q; w1 *= b->q; w2 *= c->q;
+	*u = (a->u * w0 + b->u * w1 + c->u * w2) / (w0 + w1 + w2);
+	*v = (a->v * w0 + b->v * w1 + c->v * w2) / (w0 + w1 + w2);
+}
+
 static void shade(const Vary *a, const Vary *b, const Vary *c, float w0, float w1, float w2, int px, int py)
 {
 	float col[4], s[4];
 	for (int i = 0; i < 4; i++)
 		col[i] = a->c[i] * w0 + b->c[i] * w1 + c->c[i] * w2;
-	if (gpu.fp->gxp->kind == SH_2D_F) {
-		sample(&gpu.tex[0], a->u * w0 + b->u * w1 + c->u * w2, a->v * w0 + b->v * w1 + c->v * w2, s);
+	if (gpu.fp->gxp->kind == SH_TEX_F)
+		memcpy(col, g_fub, sizeof(col));
+	if (gpu.fp->gxp->kind != SH_COLOR_F) {
+		float u, v, ux, vx, uy, vy, x = px + 0.5f + 1.3e-4f, y = py + 0.5f + 2.9e-4f;
+		uv_at(a, b, c, x, y, &u, &v);
+		uv_at(a, b, c, x + 1, y, &ux, &vx);
+		uv_at(a, b, c, x, y + 1, &uy, &vy);
+		sample(&gpu.tex[0], u, v, ux - u, vx - v, uy - u, vy - v, s);
 		for (int i = 0; i < 4; i++)
 			col[i] *= s[i];
 	}
@@ -553,7 +822,8 @@ static void raster(const Vary *a, const Vary *b, const Vary *c)
 			float w2 = 1.0f - w0 - w1;
 			if (w0 < 0 || w1 < 0 || w2 < 0)
 				continue;
-			shade(a, b, c, w0, w1, w2, x, y);
+			if (depth_stencil(area < 0, x, y, a->z * w0 + b->z * w1 + c->z * w2))
+				shade(a, b, c, w0, w1, w2, x, y);
 		}
 }
 

@@ -9,18 +9,23 @@
 
 StandinCalls g;
 
+/* STANDIN_REAL_CORE: the test links src/vgx_core.c, which has these. */
+#ifndef STANDIN_REAL_CORE
 static int g_context_dummy;
 SceGxmContext *vgxi_Context(void) { return (SceGxmContext *)&g_context_dummy; }
 SceGxmContext *vgxGetContext(void) { vgxi_FlushPending(); vgxi_StateInvalidate(); return vgxi_Context(); }
 static int g_patcher_dummy;
 SceGxmShaderPatcher *vgxGetShaderPatcher(void) { return (SceGxmShaderPatcher *)&g_patcher_dummy; }
 void vgxFinish(void) {}
-void *vgxAlloc(vgxMemType type, size_t size) { (void)type; return calloc(1, size); }
+#endif
+void *vgxAlloc(vgxMemType type, size_t size) { (void)type; g.allocSize = size; return calloc(1, size); }
 void vgxFree(void *p) { free(p); }
 void *vgxi_AllocMapped(vgxMemType type, size_t size, int attribs) { (void)type; (void)attribs; return calloc(1, size); }
+#ifndef STANDIN_REAL_CORE
 static unsigned int g_nextId = 1;
 int vgxShaderRegister(const SceGxmProgram *p, SceGxmShaderPatcherId *id) { (void)p; *id = (SceGxmShaderPatcherId)(uintptr_t)g_nextId++; return 0; }
 void vgxShaderUnregister(SceGxmShaderPatcherId id) { (void)id; }
+#endif
 
 int sceGxmShaderPatcherCreateVertexProgram(SceGxmShaderPatcher *sp, SceGxmShaderPatcherId id,
 	const SceGxmVertexAttribute *a, unsigned int ac, const SceGxmVertexStream *s, unsigned int sc,
@@ -106,8 +111,28 @@ int sceGxmDraw(SceGxmContext *c, SceGxmPrimitiveType pr, SceGxmIndexFormat f, co
 	return 0;
 }
 void sceGxmSetCullMode(SceGxmContext *c, SceGxmCullMode m) { (void)c; (void)m; }
-void sceGxmSetFrontDepthFunc(SceGxmContext *c, SceGxmDepthFunc f) { (void)c; (void)f; }
-void sceGxmSetFrontDepthWriteEnable(SceGxmContext *c, SceGxmDepthWriteMode m) { (void)c; (void)m; }
+void sceGxmSetFrontDepthFunc(SceGxmContext *c, SceGxmDepthFunc f) { (void)c; g.depthFunc[0] = f; }
+void sceGxmSetBackDepthFunc(SceGxmContext *c, SceGxmDepthFunc f) { (void)c; g.depthFunc[1] = f; }
+void sceGxmSetFrontDepthWriteEnable(SceGxmContext *c, SceGxmDepthWriteMode m) { (void)c; g.depthWrite[0] = m; }
+void sceGxmSetBackDepthWriteEnable(SceGxmContext *c, SceGxmDepthWriteMode m) { (void)c; g.depthWrite[1] = m; }
+void sceGxmSetTwoSidedEnable(SceGxmContext *c, SceGxmTwoSidedMode m) { (void)c; g.twoSided = m; }
+static void set_stencil(int face, SceGxmStencilFunc func, SceGxmStencilOp sf, SceGxmStencilOp df,
+                        SceGxmStencilOp dp, unsigned char cm, unsigned char wm)
+{
+	g.setStencil++;
+	g.stencil[face].func = func;
+	g.stencil[face].fail = sf;
+	g.stencil[face].depthFail = df;
+	g.stencil[face].depthPass = dp;
+	g.stencil[face].compareMask = cm;
+	g.stencil[face].writeMask = wm;
+}
+void sceGxmSetFrontStencilFunc(SceGxmContext *c, SceGxmStencilFunc func, SceGxmStencilOp sf, SceGxmStencilOp df, SceGxmStencilOp dp, unsigned char cm, unsigned char wm)
+{ (void)c; set_stencil(0, func, sf, df, dp, cm, wm); }
+void sceGxmSetBackStencilFunc(SceGxmContext *c, SceGxmStencilFunc func, SceGxmStencilOp sf, SceGxmStencilOp df, SceGxmStencilOp dp, unsigned char cm, unsigned char wm)
+{ (void)c; set_stencil(1, func, sf, df, dp, cm, wm); }
+void sceGxmSetFrontStencilRef(SceGxmContext *c, unsigned int ref) { (void)c; g.stencil[0].ref = ref; }
+void sceGxmSetBackStencilRef(SceGxmContext *c, unsigned int ref) { (void)c; g.stencil[1].ref = ref; }
 void sceGxmSetRegionClip(SceGxmContext *c, SceGxmRegionClipMode m, unsigned int a, unsigned int b, unsigned int x, unsigned int y) { (void)c; (void)m; (void)a; (void)b; (void)x; (void)y; }
 void sceGxmSetViewport(SceGxmContext *c, float a, float b, float x, float y, float z, float w) { (void)c; (void)a; (void)b; (void)x; (void)y; (void)z; (void)w; }
 void sceGxmSetViewportEnable(SceGxmContext *c, SceGxmViewportMode m) { (void)c; (void)m; }
@@ -129,11 +154,15 @@ const void *standin_texture_data(const SceGxmTexture *t)
 	return p;
 }
 int sceGxmTextureInitLinear(SceGxmTexture *t, const void *d, SceGxmTextureFormat f, unsigned int w, unsigned int h, unsigned int m)
-{ (void)f; (void)w; (void)h; (void)m; return tex_init(t, d); }
+{ (void)f; (void)w; (void)h; g.texMips = m; g.texInit = 'L'; return tex_init(t, d); }
 int sceGxmTextureInitSwizzled(SceGxmTexture *t, const void *d, SceGxmTextureFormat f, unsigned int w, unsigned int h, unsigned int m)
-{ (void)f; (void)w; (void)h; (void)m; return tex_init(t, d); }
+{ (void)f; (void)w; (void)h; g.texMips = m; g.texInit = 'S'; return tex_init(t, d); }
+int sceGxmTextureInitSwizzledArbitrary(SceGxmTexture *t, const void *d, SceGxmTextureFormat f, unsigned int w, unsigned int h, unsigned int m)
+{ (void)f; (void)w; (void)h; g.texMips = m; g.texInit = 'A'; return tex_init(t, d); }
 int sceGxmTextureSetMinFilter(SceGxmTexture *t, SceGxmTextureFilter f) { (void)t; (void)f; return 0; }
 int sceGxmTextureSetMagFilter(SceGxmTexture *t, SceGxmTextureFilter f) { (void)t; (void)f; return 0; }
+int sceGxmTextureSetMipFilter(SceGxmTexture *t, SceGxmTextureMipFilter f) { t->generic.mip_filter = f != 0; return 0; }
+int sceGxmTextureSetLodBias(SceGxmTexture *t, unsigned int b) { t->generic.lod_bias = b & 63; return b > 63 ? SCE_GXM_ERROR_INVALID_VALUE : 0; }
 int sceGxmTextureSetUAddrMode(SceGxmTexture *t, SceGxmTextureAddrMode m) { (void)t; (void)m; return 0; }
 int sceGxmTextureSetVAddrMode(SceGxmTexture *t, SceGxmTextureAddrMode m) { (void)t; (void)m; return 0; }
 
@@ -142,4 +171,5 @@ void standins_reset_counts(void)
 	g.setVertexProgram = g.setFragmentProgram = g.setVertexStream = g.setFragmentTexture = 0;
 	g.reserveVertex = g.reserveFragment = g.draw = g.setUniformDataF = 0;
 	g.drawLogCount = 0;
+	g.setStencil = 0;
 }
