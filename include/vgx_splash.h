@@ -70,7 +70,7 @@ void vgxSplashParamsDefault(vgxSplashParams *params);
  *
  * It sets the screen's clear colour to the splash background and leaves
  * the draw state at vgx's defaults (depth test LESS_EQUAL and depth write
- * on, no culling, no blending); set yours afterwards. Returns 1 if a button
+ * on, stencil test off, no culling, no blending); set yours afterwards. Returns 1 if a button
  * skipped it, 0 if it ran to the end, or a negative error (nothing was
  * shown; the game can carry on). */
 int vgxSplashRun(const vgxSplashParams *params);

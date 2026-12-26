@@ -186,9 +186,41 @@ Stage 1 (core), passed on hardware:
   viewport (+y up, NDC z -1..1 mapped to depth 0..1).
 - `vgxShaderRegister` for precompiled `.gxp` programs.
 
+Stencil, passed on hardware (run 36):
+
+- `vgxSetStencilTest` turns the test on; `vgxSetStencilFunc` sets the
+  compare function, reference value and masks, `vgxSetStencilOp` what
+  happens to the stored value. Like other state they stay set until
+  changed, across frames and targets.
+- The stencil buffer starts every scene at 0 and is not kept between
+  frames, so draw the mask in the same scene that uses it.
+- `VGX_FACE_FRONT` and `VGX_FACE_BACK` set one face. While the faces
+  differ vgx turns on GXM's two-sided mode, and gives back faces the same
+  depth state as front ones.
+- On a target without `VGX_TARGET_DEPTH` the state is kept but does
+  nothing.
+
+Drawing through a mask:
+
+```c
+vgxSetStencilTest(1);
+vgxSetStencilFunc(VGX_FACE_BOTH, SCE_GXM_STENCIL_FUNC_ALWAYS, 1, 0xFF, 0xFF);
+vgxSetStencilOp(VGX_FACE_BOTH, SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP,
+                SCE_GXM_STENCIL_OP_REPLACE);
+/* ... draw the mask shape: stores 1 where it passes the depth test ... */
+vgxSetStencilFunc(VGX_FACE_BOTH, SCE_GXM_STENCIL_FUNC_EQUAL, 1, 0xFF, 0xFF);
+vgxSetStencilOp(VGX_FACE_BOTH, SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP,
+                SCE_GXM_STENCIL_OP_KEEP);
+/* ... draw what should show only inside the mask ... */
+vgxSetStencilTest(0);
+```
+
+The mask shape is drawn in color too; to store only, give
+`vgxSetBlendInfo` a color mask of `SCE_GXM_COLOR_MASK_NONE`.
+
 Not yet (stage 3 and later):
 
-- Stencil, mipmaps, compressed and palette textures, uniform buffers other
+- Mipmaps, compressed and palette textures, uniform buffers other
   than the default, swizzled or tiled render targets, float render targets.
 - A sub-allocator. Each `vgxAlloc` is its own kernel block for now, rounded
   to 4 KiB (RAM) or 256 KiB (CDRAM).

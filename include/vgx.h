@@ -168,7 +168,8 @@ vgxRenderTarget *vgxGetScreen(void);
  * Without VGX_CLEAR_COLOR the target starts from what it held before
  * (for an offscreen target, the texture's texels).
  * The depth buffer is cleared every scene regardless of flags, because GXM
- * clears it for free from the background depth value and never stores it. */
+ * clears it for free from the background depth value and never stores it.
+ * The stencil buffer is cleared to 0 the same way. */
 void vgxRenderTargetSetClear(vgxRenderTarget *target, unsigned int flags,
                              uint32_t color, float depth);
 
@@ -182,8 +183,8 @@ int vgxFrameBegin(void);
 /* Begin drawing on a target. Ends the scene open on another target, if
  * any, then starts a GXM scene on this one, resets the viewport and
  * scissor to the whole target, and clears as set by
- * vgxRenderTargetSetClear. Other state (program, blend, depth, cull,
- * textures) carries over.
+ * vgxRenderTargetSetClear. Other state (program, blend, depth, stencil,
+ * cull, textures) carries over.
  * A frame can draw on several targets, each at most once: draw a texture
  * target, then the screen sampling that texture. A scene samples what the
  * frame's earlier scenes drew. Returns 0 (also when target is already the
@@ -475,6 +476,34 @@ void vgxSetDepthWrite(int enable);
 
 void vgxSetCullMode(vgxCullMode mode);
 
+/* Stencil. Needs a target with a depth and stencil buffer: the screen, or
+ * an offscreen target made with VGX_TARGET_DEPTH. On a target without one
+ * the calls are remembered but have no effect. The stencil buffer starts
+ * every scene at 0. vgx2d's draws go through the stencil test too. */
+typedef enum {
+	VGX_FACE_BOTH = 0,
+	VGX_FACE_FRONT,         /* counter-clockwise, as for vgxCullMode */
+	VGX_FACE_BACK,
+} vgxFace;
+
+/* Turn the stencil test on or off. Off: every fragment passes and the
+ * stencil buffer is left alone. Default: off. */
+void vgxSetStencilTest(int enable);
+
+/* Compare function, reference value and masks (0 to 255) for a face. A
+ * fragment passes when (ref & compareMask) func (stored & compareMask).
+ * writeMask picks the bits the operations below may change.
+ * Default: ALWAYS, ref 0, both masks 0xFF. */
+void vgxSetStencilFunc(vgxFace face, SceGxmStencilFunc func,
+                       unsigned int ref, unsigned int compareMask,
+                       unsigned int writeMask);
+
+/* What happens to the stored value when the stencil test fails, when it
+ * passes but the depth test fails, and when both pass. Default: all
+ * SCE_GXM_STENCIL_OP_KEEP. */
+void vgxSetStencilOp(vgxFace face, SceGxmStencilOp stencilFail,
+                     SceGxmStencilOp depthFail, SceGxmStencilOp depthPass);
+
 /* Viewport in pixels of the current target, x and y from the top left.
  * Normalized device coordinates (-1 to 1, +y up) map onto it. w or h of 0
  * means the whole target (the default). vgxFrameDrawOn resets it. */
@@ -484,8 +513,8 @@ void vgxSetViewport(int x, int y, unsigned int w, unsigned int h);
  * GXM's region clip, which works on the GPU's 32 x 32 tile grid: every
  * edge is rounded outward to a multiple of 32 (hardware runs 2 and 3), so
  * the area drawn can be larger than asked. A rectangle on that grid is
- * exact. A pixel-exact scissor needs a stencil or shader
- * pass and is not in vgx yet. vgxFrameDrawOn turns it off. */
+ * exact. For a pixel-exact one, draw the rectangle into the stencil buffer
+ * and test against it (vgxSetStencilFunc). vgxFrameDrawOn turns it off. */
 void vgxSetScissor(int enable, unsigned int x, unsigned int y,
                    unsigned int w, unsigned int h);
 
@@ -510,7 +539,7 @@ int vgxDrawElements(SceGxmPrimitiveType prim, SceGxmIndexFormat format,
  * With it on, a triangle draw (list, strip or fan) of up to the size
  * limit is held back. The next draw joins it when nothing it depends on
  * changed in between: the same program and textures, no state call that
- * changes blend, depth, cull, viewport or scissor, no uniform of the
+ * changes blend, depth, stencil, cull, viewport or scissor, no uniform of the
  * program set to a new value (setting the same value is fine), and its
  * vertex streams are the held draw's or the same buffers further on by a
  * whole number of vertices (so draws from one big vertex buffer, or from

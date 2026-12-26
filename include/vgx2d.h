@@ -36,7 +36,8 @@
  * State: while it draws, vgx2d uses its own program, the blend mode set
  * with vgx2dSetBlendMode (alpha blending by default), no depth test or
  * depth writes and no culling, and leaves them set afterwards. Viewport
- * and scissor are left as you set them, so vgxSetScissor clips 2D too.
+ * and scissor are left as you set them, so vgxSetScissor clips 2D too, and
+ * so is the stencil test, so 2D can be drawn through a mask.
  * Texture filter and wrap are the texture's own (vgxTextureSetFilter).
  *
  * Memory: four vertices of 20 bytes per sprite come from the frame's

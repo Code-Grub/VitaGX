@@ -161,10 +161,25 @@ Points to know:
   target. GL's start at the bottom left, so `y` becomes
   `targetHeight - y - h`.
 - **The scissor snaps outward to a 32-pixel grid** (GXM's region clip).
-  A pixel-exact scissor needs a stencil or shader pass, which vgx does
-  not have yet.
+  For a pixel-exact one, draw the rectangle into the stencil buffer and
+  test against it.
+- **Stencil** starts every scene at 0; there is no call to clear it in
+  the middle of one. Draw a quad with `SCE_GXM_STENCIL_OP_ZERO` for that.
 - **Depth:** normalized device z from -1 to 1 maps to depth 0 to 1, as in
   GL, so projection matrices carry over.
+
+## Stencil
+
+| vitaGL | vgx |
+|---|---|
+| `glEnable(GL_STENCIL_TEST)` / `glDisable` | `vgxSetStencilTest(1)` / `(0)` |
+| `glStencilFunc(GL_EQUAL, ref, mask)` + `glStencilMask(wmask)` | `vgxSetStencilFunc(VGX_FACE_BOTH, SCE_GXM_STENCIL_FUNC_EQUAL, ref, mask, wmask)` |
+| `glStencilOp(sfail, dpfail, dppass)` | `vgxSetStencilOp(VGX_FACE_BOTH, sfail, dpfail, dppass)` |
+| `glStencilFuncSeparate`, `glStencilOpSeparate` | the same calls with `VGX_FACE_FRONT` or `VGX_FACE_BACK` |
+| `glClear(GL_STENCIL_BUFFER_BIT)` | nothing at the start of a scene (always 0) |
+
+The names match GL's: `GL_KEEP` is `SCE_GXM_STENCIL_OP_KEEP`,
+`GL_INCR_WRAP` is `SCE_GXM_STENCIL_OP_INCR_WRAP`, and so on.
 
 ## Render to texture
 
@@ -182,7 +197,7 @@ framebuffer, so drop any v-flip the GL code did when sampling it.
 
 ## Not in vgx yet
 
-Stencil, mipmaps, compressed or palette textures, float render targets,
+Mipmaps, compressed or palette textures, float render targets,
 MSAA, and more than one scene per target per frame. See "Limits and
 known gaps" in the README for the full list, including what `vcg` does
 not compile yet. If your port needs one of these, please open an issue.

@@ -1,10 +1,10 @@
 /*
  * A small software stand-in for the Vita's GPU and vgx's core, so the 2D
- * test pack (examples/sprite2d/main.c) can run on a PC with the real
+ * and stencil test packs (examples/sprite2d and examples/stencil) can run on a PC with the real
  * vgx2d, draw, program and texture code. It rasterizes the triangles each
  * sceGxmDraw sends (pixel centres, alpha / add / multiply blending,
  * point and linear sampling with clamping, region clip rounded out to
- * 32 px as hardware runs 2 and 3 measured) into a 960x544 frame buffer
+ * 32 px as hardware runs 2 and 3 measured, depth and stencil tests) into a 960x544 frame buffer
  * and texture targets.
  *
  * It checks the test pack's own expectations (which pixel should hold
@@ -201,6 +201,7 @@ static uint8_t *g_curPix;
 static unsigned int g_curStride; /* bytes */
 static uint32_t g_frameNo;
 static int g_inFrame;
+static void clear_depth_stencil(float depth);
 static uint8_t *g_pool;
 static size_t g_poolSize, g_poolUsed;
 static vgxRenderTarget *g_offscreen[8];
@@ -239,6 +240,8 @@ void vgxFini(void)
 }
 
 vgxRenderTarget *vgxGetScreen(void) { return &g_screenT; }
+unsigned int vgxRenderTargetGetWidth(const vgxRenderTarget *t) { return t ? t->width : 0; }
+unsigned int vgxRenderTargetGetHeight(const vgxRenderTarget *t) { return t ? t->height : 0; }
 
 void vgxRenderTargetSetClear(vgxRenderTarget *t, unsigned int flags, uint32_t color, float depth)
 {
@@ -255,6 +258,7 @@ int vgxRenderTargetCreateFromTexture(vgxRenderTarget **out, vgxTexture *tex, uns
 	t->texture = tex;
 	t->hasDepth = (flags & VGX_TARGET_DEPTH) != 0;
 	t->clearFlags = VGX_CLEAR_ALL;
+	t->clearDepth = 1.0f;
 	for (int i = 0; i < 8; i++)
 		if (!g_offscreen[i]) {
 			g_offscreen[i] = t;
@@ -317,6 +321,7 @@ int vgxFrameDrawOn(vgxRenderTarget *t)
 			for (unsigned int x = 0; x < t->width; x++)
 				memcpy(g_curPix + y * g_curStride + x * 4, c, 4);
 	}
+	clear_depth_stencil(t->hasDepth ? t->clearDepth : 1.0f);
 	vgxi_StateBeginScene(t);
 	return 0;
 }
@@ -365,11 +370,25 @@ static struct {
 	const SceGxmFragmentProgram *fp;
 	const void *stream[VGX_MAX_STREAMS];
 	SceGxmTexture tex[VGX_MAX_TEXTURE_UNITS];
-	float vx0, vxs, vy0, vys;
+	float vx0, vxs, vy0, vys, vz0, vzs;
 	int clip;
 	unsigned int cx0, cy0, cx1, cy1;
 	float vub[64];
+	/* Depth and stencil state, front and back faces. */
+	struct {
+		SceGxmDepthFunc depthFunc;
+		int depthWrite;
+		SceGxmStencilFunc func;
+		SceGxmStencilOp fail, depthFail, depthPass;
+		uint8_t ref, compareMask, writeMask;
+	} side[2];
+	int twoSided;
 } gpu;
+
+/* Of the open scene's target; cleared when the scene begins, as GXM does
+ * from the surface's background values. */
+static float g_depth[FB_W * FB_H];
+static uint8_t g_stencil[FB_W * FB_H];
 
 void sceGxmSetVertexProgram(SceGxmContext *c, const SceGxmVertexProgram *p) { (void)c; gpu.vp = p; }
 void sceGxmSetFragmentProgram(SceGxmContext *c, const SceGxmFragmentProgram *p) { (void)c; gpu.fp = p; }
@@ -379,13 +398,31 @@ int sceGxmReserveVertexDefaultUniformBuffer(SceGxmContext *c, void **b) { (void)
 static float g_fub[64];
 int sceGxmReserveFragmentDefaultUniformBuffer(SceGxmContext *c, void **b) { (void)c; *b = g_fub; return 0; }
 void sceGxmSetCullMode(SceGxmContext *c, SceGxmCullMode m) { (void)c; (void)m; }
-void sceGxmSetFrontDepthFunc(SceGxmContext *c, SceGxmDepthFunc f) { (void)c; (void)f; }
-void sceGxmSetFrontDepthWriteEnable(SceGxmContext *c, SceGxmDepthWriteMode m) { (void)c; (void)m; }
+void sceGxmSetFrontDepthFunc(SceGxmContext *c, SceGxmDepthFunc f) { (void)c; gpu.side[0].depthFunc = f; }
+void sceGxmSetBackDepthFunc(SceGxmContext *c, SceGxmDepthFunc f) { (void)c; gpu.side[1].depthFunc = f; }
+void sceGxmSetFrontDepthWriteEnable(SceGxmContext *c, SceGxmDepthWriteMode m) { (void)c; gpu.side[0].depthWrite = m == SCE_GXM_DEPTH_WRITE_ENABLED; }
+void sceGxmSetBackDepthWriteEnable(SceGxmContext *c, SceGxmDepthWriteMode m) { (void)c; gpu.side[1].depthWrite = m == SCE_GXM_DEPTH_WRITE_ENABLED; }
+void sceGxmSetTwoSidedEnable(SceGxmContext *c, SceGxmTwoSidedMode m) { (void)c; gpu.twoSided = m == SCE_GXM_TWO_SIDED_ENABLED; }
+static void set_stencil(int side, SceGxmStencilFunc f, SceGxmStencilOp sf, SceGxmStencilOp df, SceGxmStencilOp dp, unsigned char cm, unsigned char wm)
+{
+	gpu.side[side].func = f;
+	gpu.side[side].fail = sf;
+	gpu.side[side].depthFail = df;
+	gpu.side[side].depthPass = dp;
+	gpu.side[side].compareMask = cm;
+	gpu.side[side].writeMask = wm;
+}
+void sceGxmSetFrontStencilFunc(SceGxmContext *c, SceGxmStencilFunc f, SceGxmStencilOp sf, SceGxmStencilOp df, SceGxmStencilOp dp, unsigned char cm, unsigned char wm)
+{ (void)c; set_stencil(0, f, sf, df, dp, cm, wm); }
+void sceGxmSetBackStencilFunc(SceGxmContext *c, SceGxmStencilFunc f, SceGxmStencilOp sf, SceGxmStencilOp df, SceGxmStencilOp dp, unsigned char cm, unsigned char wm)
+{ (void)c; set_stencil(1, f, sf, df, dp, cm, wm); }
+void sceGxmSetFrontStencilRef(SceGxmContext *c, unsigned int r) { (void)c; gpu.side[0].ref = (uint8_t)r; }
+void sceGxmSetBackStencilRef(SceGxmContext *c, unsigned int r) { (void)c; gpu.side[1].ref = (uint8_t)r; }
 void sceGxmSetViewportEnable(SceGxmContext *c, SceGxmViewportMode m) { (void)c; (void)m; }
 void sceGxmSetViewport(SceGxmContext *c, float xo, float xs, float yo, float ys, float zo, float zs)
 {
-	(void)c; (void)zo; (void)zs;
-	gpu.vx0 = xo; gpu.vxs = xs; gpu.vy0 = yo; gpu.vys = ys;
+	(void)c;
+	gpu.vx0 = xo; gpu.vxs = xs; gpu.vy0 = yo; gpu.vys = ys; gpu.vz0 = zo; gpu.vzs = zs;
 }
 void sceGxmSetRegionClip(SceGxmContext *c, SceGxmRegionClipMode m, unsigned int x0, unsigned int y0, unsigned int x1, unsigned int y1)
 {
@@ -398,7 +435,63 @@ void sceGxmSetRegionClip(SceGxmContext *c, SceGxmRegionClipMode m, unsigned int 
 	gpu.cy1 = (y1 | 31u) + 1;
 }
 
-typedef struct { float x, y, u, v, c[4]; } Vary;
+static void clear_depth_stencil(float depth)
+{
+	for (int i = 0; i < FB_W * FB_H; i++)
+		g_depth[i] = depth;
+	memset(g_stencil, 0, sizeof(g_stencil));
+}
+
+/* a func b, for the depth and stencil functions (same order in both). */
+static int compare(unsigned int func, float a, float b)
+{
+	switch (func) {
+	case 0: return 0;
+	case 1: return a < b;
+	case 2: return a == b;
+	case 3: return a <= b;
+	case 4: return a > b;
+	case 5: return a != b;
+	case 6: return a >= b;
+	default: return 1;
+	}
+}
+
+static unsigned int stencil_op(SceGxmStencilOp op, unsigned int v, unsigned int ref)
+{
+	switch (op) {
+	case SCE_GXM_STENCIL_OP_ZERO: return 0;
+	case SCE_GXM_STENCIL_OP_REPLACE: return ref;
+	case SCE_GXM_STENCIL_OP_INCR: return v < 255 ? v + 1 : 255;
+	case SCE_GXM_STENCIL_OP_DECR: return v > 0 ? v - 1 : 0;
+	case SCE_GXM_STENCIL_OP_INVERT: return ~v & 0xFF;
+	case SCE_GXM_STENCIL_OP_INCR_WRAP: return (v + 1) & 0xFF;
+	case SCE_GXM_STENCIL_OP_DECR_WRAP: return (v - 1) & 0xFF;
+	default: return v;
+	}
+}
+
+/* Stencil then depth test of one pixel, with their writes. 1 to draw it.
+ * face is 0 for GXM's front (clockwise in NDC, hardware run 35), 1 for
+ * back; GXM uses the front state for both unless two-sided mode is on. */
+static int depth_stencil(int face, int x, int y, float z)
+{
+	int i = y * FB_W + x;
+	int k = gpu.twoSided ? face : 0;
+	uint8_t cm = gpu.side[k].compareMask, wm = gpu.side[k].writeMask, ref = gpu.side[k].ref;
+	int pass = compare((unsigned int)gpu.side[k].func >> 25, ref & cm, g_stencil[i] & cm);
+	SceGxmStencilOp op = gpu.side[k].fail;
+	if (pass) {
+		pass = compare((unsigned int)gpu.side[k].depthFunc >> 22, z, g_depth[i]);
+		op = pass ? gpu.side[k].depthPass : gpu.side[k].depthFail;
+	}
+	if (pass && gpu.side[k].depthWrite)
+		g_depth[i] = z;
+	g_stencil[i] = (uint8_t)((g_stencil[i] & ~wm) | (stencil_op(op, g_stencil[i], ref) & wm));
+	return pass;
+}
+
+typedef struct { float x, y, z, u, v, c[4]; } Vary;
 
 static float attr_comp(const uint8_t *p, SceGxmAttributeFormat f, int i)
 {
@@ -424,9 +517,11 @@ static void run_vertex(unsigned int index, Vary *out)
 	float px = reg[0], py = reg[1], pz = vp->gxp->kind == SH_COLOR_V ? reg[2] : 0.0f;
 	float cx = m[0] * px + m[4] * py + m[8] * pz + m[12];
 	float cy = m[1] * px + m[5] * py + m[9] * pz + m[13];
+	float cz = m[2] * px + m[6] * py + m[10] * pz + m[14];
 	float cw = m[3] * px + m[7] * py + m[11] * pz + m[15];
 	out->x = gpu.vx0 + gpu.vxs * cx / cw;
 	out->y = gpu.vy0 + gpu.vys * cy / cw;
+	out->z = gpu.vz0 + gpu.vzs * cz / cw;
 	if (vp->gxp->kind == SH_2D_V) {
 		out->u = reg[4];
 		out->v = reg[5];
@@ -553,7 +648,8 @@ static void raster(const Vary *a, const Vary *b, const Vary *c)
 			float w2 = 1.0f - w0 - w1;
 			if (w0 < 0 || w1 < 0 || w2 < 0)
 				continue;
-			shade(a, b, c, w0, w1, w2, x, y);
+			if (depth_stencil(area < 0, x, y, a->z * w0 + b->z * w1 + c->z * w2))
+				shade(a, b, c, w0, w1, w2, x, y);
 		}
 }
 

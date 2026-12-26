@@ -184,6 +184,7 @@ static int g_haveFrame;
 static uint8_t g_arena[1 << 16];
 static size_t g_arenaUsed;
 
+void vgxInitParamsDefault(vgxInitParams *p) { memset(p, 0, sizeof(*p)); }
 int vgxInit(const vgxInitParams *params) { (void)params; return 0; }
 void vgxFini(void) {}
 void vgxFinish(void) {}

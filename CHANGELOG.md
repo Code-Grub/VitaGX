@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Stencil: `vgxSetStencilTest`, `vgxSetStencilFunc` and `vgxSetStencilOp`,
+  for both faces or one, on the screen and on targets made with
+  `VGX_TARGET_DEPTH`. The stencil buffer starts every scene at 0.
+  New test pack `vgx_stencil.vpk` (VGXN00001), 13 of 13 on the Vita
+  (run 36).
+- Host tests: stencil state, scene clears on the real `vgx_core.c`, and the
+  stencil pack on the software GPU. `simflow_vcgflow` links again (it
+  lacked a stand-in for `vgxInitParamsDefault`).
+
 ## 0.1.0
 
 The first public version. Every item below passed on a PS Vita
@@ -88,4 +99,4 @@ examples and tests use shaders from vita2d (MIT), ClassiCube (BSD
 - vcg: half-precision maths, `sin`/`cos`/`tan`, run-time loop counts,
   arrays, textures in vertex shaders, `dual` instruction forms (LCD3x),
   and `discard` with a computed texture read in the same shader.
-- Library: stencil, mipmaps, compressed textures, MSAA, a sub-allocator.
+- Library: stencil (see Unreleased), mipmaps, compressed textures, MSAA, a sub-allocator.

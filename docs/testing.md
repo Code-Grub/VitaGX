@@ -22,6 +22,7 @@ unsafe homebrew turned on, and nothing else.
 | `vgx_sprite2d.vpk` | VGXD00001 | The 2D API (vgx2d): 20 self-checking tests in one app |
 | `vgx_vcgflow.vpk` | VGXF00001 | vcg milestone 4 (comparisons, branches, loops, discard, lighting maths, computed texture reads): 18 self-checking tests and 4 probes in one app |
 | `vgx_mathtest.vpk` | VGXM00001 | NEON maths (vgx_math.h): 18 self-checking tests of the C and NEON versions, then C against NEON timings |
+| `vgx_stencil.vpk` | VGXN00001 | Stencil: 13 self-checking tests in one app |
 | `vgx_bench.vpk` | VGXB00001 | Stage 3 bench, vgx build: frame times for 14 scenes |
 | `vgl_bench.vpk` | VGXB00002 | Stage 3 bench, vitaGL build: the same scenes through vitaGL, for comparison |
 
@@ -41,6 +42,47 @@ too: it should still pass 15 of 15.
 On Dec 22 (vcg milestone 3) every `.vpk` here had its icon rewritten
 without an embedded metadata block; the programs inside are unchanged, so
 nothing needs reinstalling.
+
+## Stencil test pack (VGXN00001): passed 13 of 13 in hardware run 36
+
+`tests/host` runs this same pack on a software GPU (`sim2d_stencil`).
+
+1. Install `vgx_stencil.vpk` in VitaShell and launch "vgx stencil tests".
+   It takes about 3 seconds.
+2. The result screen stays up until you press START. Results file:
+   `ux0:data/vgx/VGXN00001/results.txt`.
+
+| # | Name | What it checks | If it fails |
+|---|---|---|---|
+| 1 | MASK | REPLACE writes a mask, EQUAL draws only inside it | Stencil does not work at all; look here first |
+| 2 | TEST OFF | Test off: draws pass, stored values stay | |
+| 3 | MASKS | Write mask and compare mask | |
+| 4 | OPS | INCR, DECR, INVERT, ZERO, then both clamped and wrapped ends | The column number is the operation, in that order |
+| 5 | FUNCS | All 8 functions with ref 4, 5, 6 against stored 5 | LESS and GREATER swapped: GXM compares the other way round |
+| 6 | FAIL OPS | The stencil-fail and depth-fail operations | |
+| 7 | FACES | Front stores 1, back stores 2 | "FACES SWAPPED": `apply_stencil` hands GXM the faces the wrong way round (run 35). "BACK STATE IGNORED": two-sided mode is not on |
+| 8 | FACE DEPTH | Depth test and write on both faces while they differ | Back faces do not get the back depth state |
+| 9 | CLEAR | A frame that ends with the stencil test on, then a clear | The clear quad ran through the old stencil state |
+| 10 | NO LEAK | 120 frames, mask in every second one | "LEAKED n": the S8D24 surface's load and store flags in `init_depth`, not the state code |
+| 11 | OFFSCREEN | Stencil on a texture target, separate from the screen's | |
+| 12 | NO STENCIL | Target without a stencil buffer ignores the state | |
+| 13 | 2D MASK | A vgx2d rectangle through a mask | |
+
+### Hardware run 35 (Dec 26) and the fix for run 36
+
+11 of 13. Test 7 showed "FACES SWAPPED", and test 8 failed the way that
+swap predicts. GXM's front faces are the clockwise ones in NDC, so
+`apply_stencil` now gives GXM's front vgx's back state and the other way
+round. The software GPU was corrected to match, and then failed both tests
+the same way until the fix.
+
+### Hardware run 36 (Dec 26): 13 of 13
+
+Every scene now also writes stencil, back-face depth and two-sided state,
+so the stage 2 (15 of 15), render to texture (11 of 11) and 2D (20 of 20)
+packs ran again too. In both runs the stencil app ran from the installed
+title VGXR00001, since FTP cannot install a new title; its files are still
+under VGXN00001.
 
 ## Maths test pack (VGXM00001): passed 18 of 18 in hardware run 23
 
