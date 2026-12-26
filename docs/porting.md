@@ -194,6 +194,11 @@ The names match GL's: `GL_KEEP` is `SCE_GXM_STENCIL_OP_KEEP`,
 | `glBindFramebuffer(GL_FRAMEBUFFER, fb)` | `vgxFrameDrawOn(rt)` |
 | `glBindFramebuffer(GL_FRAMEBUFFER, 0)` | `vgxFrameDrawOn(vgxGetScreen())` |
 
+For edges smoothed with MSAA, set `multisample` in `vgxInitParams` where
+the vitaGL code passes `SCE_GXM_MULTISAMPLE_4X` to `vglInitExtended`; a
+texture target takes `VGX_TARGET_MSAA_4X` instead, whatever the screen's
+mode is.
+
 The texture must be `VGX_TEX_LINEAR` (VRAM is fastest). Each target is
 drawn on once per frame; draw the offscreen targets first, then the
 screen. Row 0 of the texture is the top of the image, unlike a GL
@@ -203,7 +208,7 @@ framebuffer, so drop any v-flip the GL code did when sampling it.
 ## Not in vgx yet
 
 PVRTC or palette textures, float render targets,
-MSAA, and more than one scene per target per frame. See "Limits and
+and more than one scene per target per frame. See "Limits and
 known gaps" in the README for the full list, including what `vcg` does
 not compile yet. If your port needs one of these, please open an issue.
 

@@ -46,9 +46,11 @@ void vgxi_DrawFini(void);
 /* A scene just began on t (after the clear): apply all state again. */
 void vgxi_StateBeginScene(vgxRenderTarget *t);
 void vgxi_StateEndScene(void);
-/* Fragment program variant of prog for blend (NULL = none), created on
- * first use. NULL when the variants are used up or creation fails. */
-SceGxmFragmentProgram *vgxi_ProgramFragment(vgxProgram *prog, const SceGxmBlendInfo *blend);
+/* Fragment program variant of prog for blend (NULL = none) and the MSAA
+ * mode of the target it is drawn on, created on first use. NULL when the
+ * variants are used up or creation fails. */
+SceGxmFragmentProgram *vgxi_ProgramFragment(vgxProgram *prog, const SceGxmBlendInfo *blend,
+                                            SceGxmMultisampleMode multisample);
 /* prog is going away: drop it from the draw state. */
 void vgxi_ProgramForget(const vgxProgram *prog);
 /* tex is going away: unbind it. */
@@ -88,6 +90,7 @@ void  vgxi_FrameCommit(const void *end);
 struct vgxRenderTarget {
 	SceGxmRenderTarget *gxmTarget;
 	unsigned int width, height;
+	SceGxmMultisampleMode multisample; /* its fragment programs match this */
 
 	/* Color buffers. The screen has VGX_DISPLAY_BUFFER_COUNT of them. */
 	unsigned int bufferCount;

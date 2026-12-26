@@ -290,11 +290,40 @@ vgxSetStencilTest(0);
 The mask shape is drawn in color too; to store only, give
 `vgxSetBlendInfo` a color mask of `SCE_GXM_COLOR_MASK_NONE`.
 
+MSAA, passed on hardware (run 44):
+
+- `multisample` in `vgxInitParams` sets the screen's mode for as long as
+  vgx runs. `VGX_TARGET_MSAA_2X` or `VGX_TARGET_MSAA_4X` sets a texture
+  target's; the modes don't depend on each other.
+- The GPU averages the samples itself as it writes the picture, so color
+  buffers and textures keep their size and there is nothing to resolve.
+  Depth and stencil are kept per sample: 4 MiB of RAM for a 960x544
+  target without MSAA, 8 MiB at 2X, 16 MiB at 4X.
+- It smooths the edges of triangles, where they cut through each other,
+  and the edges of a stencil mask. It doesn't smooth the inside of a
+  texture, or edges a shader makes with `discard`.
+- Sprites and text at whole pixels come out the same as without it.
+- GXM needs a fragment program made for the target's mode. vgx makes them
+  as they are needed. Fragment programs made with the raw shader patcher
+  must be given the mode of the target they draw on.
+- Time on the Vita for a 960x544 target: 1.9 ms cleared, and 2.1 ms at 2X
+  and 2.8 ms at 4X; with four blended layers over all of it 5.1, 5.4 and
+  6.3 ms.
+
+```c
+vgxInitParams params;
+vgxInitParamsDefault(&params);
+params.multisample = SCE_GXM_MULTISAMPLE_4X;    /* the screen */
+vgxInit(&params);
+
+vgxRenderTargetCreateFromTexture(&rt, &tex, VGX_TARGET_DEPTH | VGX_TARGET_MSAA_4X);
+```
+
 Not yet (stage 3 and later):
 
 - PVRTC and palette textures, uniform buffers other
   than the default, swizzled or tiled render targets, float render targets.
-- More than one scene on the same target per frame, MSAA, system-app mode.
+- More than one scene on the same target per frame, system-app mode.
 
 ## Shaders
 

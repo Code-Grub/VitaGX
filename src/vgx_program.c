@@ -159,7 +159,7 @@ int vgxProgramInit(vgxProgram *prog, const SceGxmProgram *vertex,
 
 	/* The unblended fragment variant up front, so shader problems show
 	 * here and not at the first draw. */
-	if (!vgxi_ProgramFragment(prog, NULL)) {
+	if (!vgxi_ProgramFragment(prog, NULL, SCE_GXM_MULTISAMPLE_NONE)) {
 		err = SCE_GXM_ERROR_INVALID_VALUE;
 		goto fail;
 	}
@@ -194,9 +194,12 @@ fail:
 	return err;
 }
 
-SceGxmFragmentProgram *vgxi_ProgramFragment(vgxProgram *prog, const SceGxmBlendInfo *blend)
+SceGxmFragmentProgram *vgxi_ProgramFragment(vgxProgram *prog, const SceGxmBlendInfo *blend,
+                                            SceGxmMultisampleMode multisample)
 {
 	for (unsigned int i = 0; i < prog->variantCount; i++) {
+		if (prog->variants[i].multisample != multisample)
+			continue;
 		if (!blend && !prog->variants[i].blended)
 			return prog->variants[i].program;
 		if (blend && prog->variants[i].blended &&
@@ -208,7 +211,7 @@ SceGxmFragmentProgram *vgxi_ProgramFragment(vgxProgram *prog, const SceGxmBlendI
 
 	SceGxmFragmentProgram *fp = NULL;
 	int err = sceGxmShaderPatcherCreateFragmentProgram(vgxGetShaderPatcher(),
-		prog->fragmentId, prog->outputFormat, SCE_GXM_MULTISAMPLE_NONE,
+		prog->fragmentId, prog->outputFormat, multisample,
 		blend, prog->vertexGxp, &fp);
 	if (err < 0)
 		return NULL;
@@ -216,6 +219,7 @@ SceGxmFragmentProgram *vgxi_ProgramFragment(vgxProgram *prog, const SceGxmBlendI
 	unsigned int n = prog->variantCount++;
 	memset(&prog->variants[n], 0, sizeof(prog->variants[n]));
 	prog->variants[n].program = fp;
+	prog->variants[n].multisample = multisample;
 	if (blend) {
 		prog->variants[n].blend = *blend;
 		prog->variants[n].blended = 1;

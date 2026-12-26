@@ -1,8 +1,9 @@
 /*
  * Host test of how a scene starts (src/vgx_core.c with the real draw
  * state): the stencil buffer's background value, and the state the clear
- * quad is drawn with after a scene that left the stencil test on. GXM is
- * a stand-in (standins.c and below).
+ * quad is drawn with after a scene that left the stencil test on. Also
+ * how MSAA targets are set up, and that every draw uses a fragment program
+ * made for its target's mode. GXM is a stand-in (standins.c and below).
  *
  * Copyright (c) 2026 the vgx contributors. zlib license, see LICENSE.
  */
@@ -35,21 +36,29 @@ static int g_dummy;
 static volatile unsigned int g_notification[4];
 static int g_backgroundStencil = -1;
 
+/* What the last target was made with. */
+static struct {
+	unsigned int mode, w, h;
+	SceGxmColorSurfaceScaleMode scale;
+	unsigned int colorW, colorH, depthStride;
+	size_t depthBytes;      /* the last vgxAlloc before the surface: stencil */
+} g_made;
+
 int sceGxmInitialize(const SceGxmInitializeParams *p) { (void)p; return 0; }
 int sceGxmTerminate(void) { return 0; }
 int sceGxmCreateContext(const SceGxmContextParams *p, SceGxmContext **c) { (void)p; *c = (SceGxmContext *)&g_dummy; return 0; }
 int sceGxmDestroyContext(SceGxmContext *c) { (void)c; return 0; }
 void sceGxmFinish(SceGxmContext *c) { (void)c; }
 volatile unsigned int *sceGxmGetNotificationRegion(void) { return g_notification; }
-int sceGxmCreateRenderTarget(const SceGxmRenderTargetParams *p, SceGxmRenderTarget **t) { (void)p; *t = (SceGxmRenderTarget *)&g_dummy; return 0; }
+int sceGxmCreateRenderTarget(const SceGxmRenderTargetParams *p, SceGxmRenderTarget **t) { g_made.mode = p->multisampleMode; g_made.w = p->width; g_made.h = p->height; *t = (SceGxmRenderTarget *)&g_dummy; return 0; }
 int sceGxmDestroyRenderTarget(SceGxmRenderTarget *t) { (void)t; return 0; }
 int sceGxmColorSurfaceInit(SceGxmColorSurface *s, SceGxmColorFormat f, SceGxmColorSurfaceType t,
 	SceGxmColorSurfaceScaleMode m, SceGxmOutputRegisterSize o, unsigned int w, unsigned int h,
 	unsigned int stride, void *d)
-{ (void)s; (void)f; (void)t; (void)m; (void)o; (void)w; (void)h; (void)stride; (void)d; return 0; }
+{ (void)s; (void)f; (void)t; (void)o; (void)stride; (void)d; g_made.scale = m; g_made.colorW = w; g_made.colorH = h; return 0; }
 int sceGxmDepthStencilSurfaceInit(SceGxmDepthStencilSurface *s, SceGxmDepthStencilFormat f,
 	SceGxmDepthStencilSurfaceType t, unsigned int stride, void *d, void *st)
-{ (void)s; (void)f; (void)t; (void)stride; (void)d; (void)st; return 0; }
+{ (void)s; (void)f; (void)t; (void)d; (void)st; g_made.depthStride = stride; g_made.depthBytes = g.allocSize; return 0; }
 int sceGxmDepthStencilSurfaceInitDisabled(SceGxmDepthStencilSurface *s) { (void)s; return 0; }
 void sceGxmDepthStencilSurfaceSetBackgroundDepth(SceGxmDepthStencilSurface *s, float v) { (void)s; (void)v; }
 void sceGxmDepthStencilSurfaceSetBackgroundStencil(SceGxmDepthStencilSurface *s, unsigned char v) { (void)s; g_backgroundStencil = v; }
@@ -89,6 +98,124 @@ static void on_draw(SceGxmPrimitiveType p, SceGxmIndexFormat f, const void *i, u
 {
 	(void)p; (void)f; (void)i; (void)n;
 	g_atDraw = g;
+}
+
+/* A one-attribute program for draws of our own. */
+static const SceGxmProgram g_drawV = { 0, 1, clearV };
+static const SceGxmProgram g_drawF = { 0, 0, NULL };
+static SceGxmMultisampleMode g_drawMode[16];
+static int g_draws;
+static void on_draw_mode(SceGxmPrimitiveType p, SceGxmIndexFormat f, const void *i, unsigned int n)
+{
+	(void)p; (void)f; (void)i; (void)n;
+	if (g_draws < 16)
+		g_drawMode[g_draws] = standin_fragment_mode(g.fragment);
+	g_draws++;
+}
+
+static void test_msaa(void)
+{
+	const SceGxmMultisampleMode NONE = SCE_GXM_MULTISAMPLE_NONE, X2 = SCE_GXM_MULTISAMPLE_2X, X4 = SCE_GXM_MULTISAMPLE_4X;
+	vgxInitParams ip;
+	vgxInitParamsDefault(&ip);
+	CHECK(ip.multisample == NONE);
+	ip.noSplash = 1;
+
+	/* A mode GXM doesn't have. */
+	ip.multisample = (SceGxmMultisampleMode)3;
+	CHECK(vgxInit(&ip) < 0);
+
+	/* The screen: the same pixels, more depth samples. */
+	ip.multisample = X2;
+	CHECK(vgxInit(&ip) == 0);
+	CHECK(g_made.mode == X2 && g_made.w == 960 && g_made.h == 544);
+	CHECK(g_made.scale == SCE_GXM_COLOR_SURFACE_SCALE_MSAA_DOWNSCALE);
+	CHECK(g_made.colorW == 960 && g_made.colorH == 544);
+	CHECK(g_made.depthStride == 960 && g_made.depthBytes == 960 * 544 * 4 * 2);
+	vgxFini();
+	ip.multisample = X4;
+	CHECK(vgxInit(&ip) == 0);
+	CHECK(g_made.mode == X4 && g_made.scale == SCE_GXM_COLOR_SURFACE_SCALE_MSAA_DOWNSCALE);
+	CHECK(g_made.depthStride == 1920 && g_made.depthBytes == 960 * 544 * 4 * 4);
+
+	/* Texture targets choose their own mode, whatever the screen's is. */
+	static uint32_t texels[104 * 50];
+	vgxTexture tex;
+	memset(&tex, 0, sizeof(tex));
+	tex.data = texels;
+	tex.width = 100;
+	tex.height = 50;
+	tex.bytesPerTexel = 4;
+	tex.stride = 416;
+	tex.format = SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR;
+	vgxRenderTarget *none = NULL, *two = NULL, *four = NULL, *bad = NULL;
+	CHECK(vgxRenderTargetCreateFromTexture(&none, &tex, VGX_TARGET_DEPTH) == 0);
+	CHECK(g_made.mode == NONE && g_made.scale == SCE_GXM_COLOR_SURFACE_SCALE_NONE);
+	CHECK(g_made.depthStride == 128 && g_made.depthBytes == 128 * 64 * 4);
+	CHECK(vgxRenderTargetCreateFromTexture(&two, &tex, VGX_TARGET_DEPTH | VGX_TARGET_MSAA_2X) == 0);
+	CHECK(g_made.mode == X2 && g_made.w == 100 && g_made.h == 50);
+	CHECK(g_made.scale == SCE_GXM_COLOR_SURFACE_SCALE_MSAA_DOWNSCALE);
+	CHECK(g_made.depthStride == 128 && g_made.depthBytes == 128 * 64 * 4 * 2);
+	CHECK(vgxRenderTargetCreateFromTexture(&four, &tex, VGX_TARGET_DEPTH | VGX_TARGET_MSAA_4X) == 0);
+	CHECK(g_made.mode == X4 && g_made.colorW == 100 && g_made.colorH == 50);
+	CHECK(g_made.depthStride == 256 && g_made.depthBytes == 128 * 64 * 4 * 4);
+	CHECK(vgxRenderTargetCreateFromTexture(&bad, &tex, VGX_TARGET_MSAA_2X | VGX_TARGET_MSAA_4X) == -1);
+	CHECK(bad == NULL);
+
+	/* One program on all of them in a frame: the clear and the draw each
+	 * use a fragment program for the target's mode. */
+	vgxVertexLayout l;
+	vgxProgram prog;
+	static float verts[6];
+	vgxVertexLayoutInit(&l);
+	vgxVertexLayoutAdd(&l, 0, "aPosition", SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, 0);
+	vgxVertexLayoutSetStride(&l, 0, 8);
+	CHECK(vgxProgramInit(&prog, &g_drawV, &g_drawF, &l) == 0);
+	standin_draw_hook = on_draw_mode;
+	vgxRenderTarget *order[4] = { none, two, four, vgxGetScreen() };
+	const SceGxmMultisampleMode want[4] = { NONE, X2, X4, X4 };
+	unsigned int variants = 0;
+	vgxBindProgram(&prog);
+	vgxBindVertexBuffer(0, verts);
+	for (int frame = 0; frame < 2; frame++) {
+		g_draws = 0;
+		vgxFrameBegin();
+		for (int i = 0; i < 4; i++) {
+			CHECK(vgxFrameDrawOn(order[i]) == 0);
+			CHECK(vgxDrawArrays(SCE_GXM_PRIMITIVE_TRIANGLES, 0, 3) == 0);
+		}
+		vgxFrameEnd();
+		CHECK(g_draws == 8);
+		for (int i = 0; i < 8; i++)
+			CHECK(g_drawMode[i] == want[i / 2]);
+		/* The second frame finds the ones the first made. */
+		if (frame == 0)
+			variants = prog.variantCount;
+		CHECK(prog.variantCount == variants);
+	}
+
+	/* Six blend settings, the most before MSAA, still fit in every mode. */
+	SceGxmBlendInfo blend;
+	memset(&blend, 0, sizeof(blend));
+	blend.colorMask = SCE_GXM_COLOR_MASK_ALL;
+	vgxFrameBegin();
+	for (int i = 0; i < 3; i++) {
+		CHECK(vgxFrameDrawOn(order[i]) == 0);
+		for (int b = 0; b < 6; b++) {
+			blend.colorSrc = (uint8_t)b;
+			vgxSetBlendInfo(b ? &blend : NULL);
+			CHECK(vgxDrawArrays(SCE_GXM_PRIMITIVE_TRIANGLES, 0, 3) == 0);
+			CHECK(standin_fragment_mode(g.fragment) == want[i]);
+		}
+	}
+	vgxFrameEnd();
+	vgxSetBlendInfo(NULL);
+
+	vgxProgramFini(&prog);
+	vgxRenderTargetDelete(none);
+	vgxRenderTargetDelete(two);
+	vgxRenderTargetDelete(four);
+	vgxFini();
 }
 
 int main(void)
@@ -144,6 +271,7 @@ int main(void)
 	vgxRenderTargetDelete(rt);
 
 	vgxFini();
+	test_msaa();
 	if (g_fail) {
 		printf("%d checks failed\n", g_fail);
 		return 1;

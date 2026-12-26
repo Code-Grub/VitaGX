@@ -61,6 +61,9 @@ typedef struct {
 
 #define STANDIN_DRAW_LOG 64
 
+/* The multisample mode a stand-in fragment program was made for. */
+SceGxmMultisampleMode standin_fragment_mode(const SceGxmFragmentProgram *p);
+
 /* The data pointer a stand-in sceGxmTextureInit* stored in a texture. */
 const void *standin_texture_data(const SceGxmTexture *t);
 

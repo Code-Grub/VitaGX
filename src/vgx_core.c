@@ -26,6 +26,9 @@ typedef struct {
 	float x, y;
 } vgxClearVertex;
 
+/* SCE_GXM_MULTISAMPLE_NONE, _2X and _4X are 0, 1 and 2. */
+#define MULTISAMPLE_MODES 3
+
 static struct {
 	int initialized;
 	volatile int vsync;
@@ -55,7 +58,7 @@ static struct {
 	SceGxmShaderPatcherId clearVertexId;
 	SceGxmShaderPatcherId clearFragmentId;
 	SceGxmVertexProgram *clearVertexProgram;
-	SceGxmFragmentProgram *clearFragmentProgram;
+	SceGxmFragmentProgram *clearFragmentProgram[MULTISAMPLE_MODES]; /* by target mode */
 	const SceGxmProgramParameter *clearColorParam;
 	vgxClearVertex *clearVertices;
 	uint16_t *clearIndices;
@@ -159,11 +162,16 @@ static int init_context(const vgxInitParams *p)
 	return sceGxmCreateContext(cp, &s.context);
 }
 
-/* Depth and stencil for t: tiled S8D24, one sample per pixel, in RAM. */
+/* Depth and stencil for t: tiled S8D24 in RAM, one value per sample: a
+ * pixel is 1 wide and 2 high with 2X MSAA, 2 by 2 with 4X. */
 static int init_depth(vgxRenderTarget *t)
 {
 	unsigned int alignedW = VGX_ALIGN(t->width, SCE_GXM_TILE_SIZEX);
 	unsigned int alignedH = VGX_ALIGN(t->height, SCE_GXM_TILE_SIZEY);
+	if (t->multisample != SCE_GXM_MULTISAMPLE_NONE)
+		alignedH *= 2;
+	if (t->multisample == SCE_GXM_MULTISAMPLE_4X)
+		alignedW *= 2;
 	unsigned int samples = alignedW * alignedH;
 
 	t->depthData = vgxAlloc(VGX_MEM_RAM, 4 * samples);
@@ -188,6 +196,14 @@ static int init_depth(vgxRenderTarget *t)
 	return 0;
 }
 
+/* With MSAA the GPU averages each pixel's samples as it writes a tile out,
+ * so color surfaces stay the size of the target. */
+static SceGxmColorSurfaceScaleMode color_scale(const vgxRenderTarget *t)
+{
+	return t->multisample == SCE_GXM_MULTISAMPLE_NONE ? SCE_GXM_COLOR_SURFACE_SCALE_NONE
+	                                                  : SCE_GXM_COLOR_SURFACE_SCALE_MSAA_DOWNSCALE;
+}
+
 static int create_gxm_target(vgxRenderTarget *t)
 {
 	SceGxmRenderTargetParams rtp;
@@ -197,13 +213,13 @@ static int create_gxm_target(vgxRenderTarget *t)
 	rtp.height = t->height;
 	/* vgx draws on each target at most once per frame. */
 	rtp.scenesPerFrame = 1;
-	rtp.multisampleMode = SCE_GXM_MULTISAMPLE_NONE;
-	rtp.multisampleLocations = 0;
+	rtp.multisampleMode = (uint16_t)t->multisample;
+	rtp.multisampleLocations = 0; /* the hardware's own */
 	rtp.driverMemBlock = -1;
 	return sceGxmCreateRenderTarget(&rtp, &t->gxmTarget);
 }
 
-static int init_screen(void)
+static int init_screen(SceGxmMultisampleMode multisample)
 {
 	vgxRenderTarget *t = &s.screen;
 	int err;
@@ -211,6 +227,7 @@ static int init_screen(void)
 	memset(t, 0, sizeof(*t));
 	t->width = VGX_SCREEN_WIDTH;
 	t->height = VGX_SCREEN_HEIGHT;
+	t->multisample = multisample;
 	t->bufferCount = VGX_DISPLAY_BUFFER_COUNT;
 	t->isDisplay = 1;
 	t->clearFlags = VGX_CLEAR_ALL;
@@ -237,7 +254,7 @@ static int init_screen(void)
 		err = sceGxmColorSurfaceInit(&t->colorSurface[i],
 			SCE_GXM_COLOR_FORMAT_A8B8G8R8,
 			SCE_GXM_COLOR_SURFACE_LINEAR,
-			SCE_GXM_COLOR_SURFACE_SCALE_NONE,
+			color_scale(t),
 			SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT,
 			t->width, t->height, VGX_SCREEN_STRIDE,
 			t->colorData[i]);
@@ -321,11 +338,13 @@ static int init_clear(void)
 	if (err < 0)
 		return err;
 
-	err = sceGxmShaderPatcherCreateFragmentProgram(s.patcher, s.clearFragmentId,
-		SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, SCE_GXM_MULTISAMPLE_NONE,
-		NULL, vgxp, &s.clearFragmentProgram);
-	if (err < 0)
-		return err;
+	for (int m = 0; m < MULTISAMPLE_MODES; m++) {
+		err = sceGxmShaderPatcherCreateFragmentProgram(s.patcher, s.clearFragmentId,
+			SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, (SceGxmMultisampleMode)m,
+			NULL, vgxp, &s.clearFragmentProgram[m]);
+		if (err < 0)
+			return err;
+	}
 
 	/* One full-screen quad. Vertex and index data share one RAM block. */
 	uint8_t *mem = vgxAlloc(VGX_MEM_RAM, 4 * sizeof(vgxClearVertex) + 6 * sizeof(uint16_t));
@@ -387,6 +406,9 @@ int vgxInit(const vgxInitParams *params)
 	if (!p.frameMemSize)
 		p.frameMemSize = 1024 * 1024;
 
+	if ((unsigned int)p.multisample > SCE_GXM_MULTISAMPLE_4X)
+		return SCE_GXM_ERROR_INVALID_VALUE;
+
 	s.vsync = p.vsync;
 
 	SceGxmInitializeParams ip;
@@ -404,7 +426,7 @@ int vgxInit(const vgxInitParams *params)
 	s.initialized = 1;
 
 	if ((err = init_context(&p)) < 0 ||
-	    (err = init_screen()) < 0 ||
+	    (err = init_screen(p.multisample)) < 0 ||
 	    (err = init_patcher(&p)) < 0 ||
 	    (err = init_clear()) < 0 ||
 	    (err = init_frame_mem(p.frameMemSize, p.frameMemory)) < 0 ||
@@ -457,8 +479,9 @@ void vgxFini(void)
 	if (s.patcher) {
 		if (s.clearVertexProgram)
 			sceGxmShaderPatcherReleaseVertexProgram(s.patcher, s.clearVertexProgram);
-		if (s.clearFragmentProgram)
-			sceGxmShaderPatcherReleaseFragmentProgram(s.patcher, s.clearFragmentProgram);
+		for (int m = 0; m < MULTISAMPLE_MODES; m++)
+			if (s.clearFragmentProgram[m])
+				sceGxmShaderPatcherReleaseFragmentProgram(s.patcher, s.clearFragmentProgram[m]);
 		if (s.clearVertexId)
 			vgxShaderUnregister(s.clearVertexId);
 		if (s.clearFragmentId)
@@ -588,7 +611,8 @@ int vgxRenderTargetCreateFromTexture(vgxRenderTarget **out, vgxTexture *tex,
 		*out = NULL;
 	if (!s.initialized || !out || !tex || !tex->data ||
 	    tex->layout != VGX_TEX_LINEAR || !tex->bytesPerTexel ||
-	    !color_format_for(tex->format, &cf))
+	    !color_format_for(tex->format, &cf) ||
+	    ((flags & VGX_TARGET_MSAA_2X) && (flags & VGX_TARGET_MSAA_4X)))
 		return -1;
 
 	vgxRenderTarget *t = calloc(1, sizeof(*t));
@@ -597,6 +621,9 @@ int vgxRenderTargetCreateFromTexture(vgxRenderTarget **out, vgxTexture *tex,
 
 	t->width = tex->width;
 	t->height = tex->height;
+	t->multisample = flags & VGX_TARGET_MSAA_4X ? SCE_GXM_MULTISAMPLE_4X
+	               : flags & VGX_TARGET_MSAA_2X ? SCE_GXM_MULTISAMPLE_2X
+	               : SCE_GXM_MULTISAMPLE_NONE;
 	t->bufferCount = 1;
 	t->texture = tex;
 	t->clearFlags = VGX_CLEAR_ALL;
@@ -611,7 +638,7 @@ int vgxRenderTargetCreateFromTexture(vgxRenderTarget **out, vgxTexture *tex,
 	 * vgx linear textures); the color surface writes them the same way. */
 	err = sceGxmColorSurfaceInit(&t->colorSurface[0], cf,
 		SCE_GXM_COLOR_SURFACE_LINEAR,
-		SCE_GXM_COLOR_SURFACE_SCALE_NONE,
+		color_scale(t),
 		SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT,
 		t->width, t->height, tex->stride / tex->bytesPerTexel,
 		tex->data);
@@ -717,7 +744,7 @@ static void clear_color(vgxRenderTarget *t)
 	};
 
 	sceGxmSetVertexProgram(ctx, s.clearVertexProgram);
-	sceGxmSetFragmentProgram(ctx, s.clearFragmentProgram);
+	sceGxmSetFragmentProgram(ctx, s.clearFragmentProgram[t->multisample]);
 
 	/* The clear quad must not touch depth. */
 	sceGxmSetFrontDepthFunc(ctx, SCE_GXM_DEPTH_FUNC_ALWAYS);

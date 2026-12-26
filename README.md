@@ -38,6 +38,9 @@ vgx sits on. License: zlib.
 - **Stencil:** test, masks and operations for both faces or each its own,
   on the screen and on texture targets with depth. 2D draws go through it
   too. Passed on a Vita (run 36).
+- **MSAA:** smooth edges at 2 or 4 samples per pixel, on the screen and on
+  texture targets, with depth and stencil per sample. Passed on a Vita
+  (run 44).
 - **Render to texture:** draw into a texture and use it in the same frame.
 - **Speed switches (hardware runs 25 and 26):** `vgxSetUniformSkip` (on
   by default) stops re-uploading shader values that didn't change, and
@@ -261,7 +264,7 @@ hand in gxptool's short form: `tools/gxptool/README.md`.
   coordinates. Shaders that need the hardware's `dual` instruction forms
   (the LCD3x shader, for one) don't compile yet.
 - **Library:** no PVRTC or palette textures,
-  float or tiled render targets, MSAA, or more than one scene per render
+  float or tiled render targets, or more than one scene per render
   target per frame. Scissor snaps to a 32 px grid, as GXM's region clip
   does.
 - **Porting:** no existing vitaGL homebrew has been ported yet. The bench

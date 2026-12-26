@@ -1,12 +1,13 @@
 /*
  * A small software stand-in for the Vita's GPU and vgx's core, so the 2D,
- * stencil, DXT and mipmap test packs (examples/sprite2d, stencil, dxt and
- * mipmap) can run on a PC with the real
+ * stencil, DXT, mipmap and MSAA test packs (examples/sprite2d, stencil,
+ * dxt, mipmap and msaa) can run on a PC with the real
  * vgx2d, draw, program and texture code. It rasterizes the triangles each
  * sceGxmDraw sends (pixel centres, alpha / add / multiply blending,
  * point and linear sampling with clamping, region clip rounded out to
  * 32 px as hardware runs 2 and 3 measured, depth and stencil tests) into a 960x544 frame buffer
- * and texture targets.
+ * and texture targets. MSAA targets keep 2 or 4 samples per pixel, each
+ * tested and blended on its own, and are averaged when the scene ends.
  *
  * DXT textures are decoded, and mip levels laid out, chosen and blended,
  * as the Vita does it (probed on hardware before runs 37 and 39).
@@ -134,6 +135,7 @@ struct SceGxmFragmentProgram {
 	const SceGxmProgram *gxp;
 	int blended;
 	SceGxmBlendInfo blend;
+	SceGxmMultisampleMode multisample;
 };
 
 int sceGxmShaderPatcherCreateVertexProgram(SceGxmShaderPatcher *sp, SceGxmShaderPatcherId id,
@@ -155,9 +157,10 @@ int sceGxmShaderPatcherCreateFragmentProgram(SceGxmShaderPatcher *sp, SceGxmShad
 	SceGxmOutputRegisterFormat f, SceGxmMultisampleMode m, const SceGxmBlendInfo *b,
 	const SceGxmProgram *v, SceGxmFragmentProgram **out)
 {
-	(void)sp; (void)f; (void)m; (void)v;
+	(void)sp; (void)f; (void)v;
 	SceGxmFragmentProgram *fp = calloc(1, sizeof(*fp));
 	fp->gxp = g_registered[(uintptr_t)id];
+	fp->multisample = m;
 	if (b) {
 		fp->blended = 1;
 		fp->blend = *b;
@@ -234,9 +237,15 @@ static int g_haveFrame;
 static vgxRenderTarget *g_cur;
 static uint8_t *g_curPix;
 static unsigned int g_curStride; /* bytes */
+/* With MSAA, draws go to g_sample instead of g_curPix, FB_W * 4 bytes per
+ * row; one plane per sample. */
+static int g_samples = 1;
+static uint8_t g_sample[4][FB_W * FB_H * 4];
 static uint32_t g_frameNo;
 static int g_inFrame;
 static void clear_depth_stencil(float depth);
+static void samples_load(void);
+static void samples_resolve(void);
 static uint8_t *g_pool;
 static size_t g_poolSize, g_poolUsed;
 static vgxRenderTarget *g_offscreen[8];
@@ -267,6 +276,8 @@ int vgxInit(const vgxInitParams *params)
 	g_screenT.height = FB_H;
 	g_screenT.isDisplay = 1;
 	g_screenT.hasDepth = 1;
+	g_screenT.multisample = params ? params->multisample : SCE_GXM_MULTISAMPLE_NONE;
+	g_screenT.lastFrame = 0;
 	return vgxi_DrawInit();
 }
 
@@ -274,6 +285,7 @@ void vgxFini(void)
 {
 	vgxi_DrawFini();
 	free(g_pool);
+	g_frameNo = 0;
 }
 
 vgxRenderTarget *vgxGetScreen(void) { return &g_screenT; }
@@ -289,7 +301,11 @@ void vgxRenderTargetSetClear(vgxRenderTarget *t, unsigned int flags, uint32_t co
 
 int vgxRenderTargetCreateFromTexture(vgxRenderTarget **out, vgxTexture *tex, unsigned int flags)
 {
+	if ((flags & VGX_TARGET_MSAA_2X) && (flags & VGX_TARGET_MSAA_4X))
+		return -1;
 	vgxRenderTarget *t = calloc(1, sizeof(*t));
+	t->multisample = flags & VGX_TARGET_MSAA_4X ? SCE_GXM_MULTISAMPLE_4X
+	               : flags & VGX_TARGET_MSAA_2X ? SCE_GXM_MULTISAMPLE_2X : SCE_GXM_MULTISAMPLE_NONE;
 	t->width = tex->width;
 	t->height = tex->height;
 	t->texture = tex;
@@ -327,6 +343,8 @@ static void end_scene(void)
 		return;
 	vgxi_FlushPending();
 	vgxi_StateEndScene();
+	if (g_samples > 1)
+		samples_resolve();
 	if (g_cur->isDisplay) {
 		g_back ^= 1;
 		g_haveFrame = 1;
@@ -352,11 +370,18 @@ int vgxFrameDrawOn(vgxRenderTarget *t)
 		g_curPix = t->texture->data;
 		g_curStride = t->texture->stride;
 	}
+	g_samples = 1 << t->multisample;
+	if (g_samples > 1)
+		samples_load();
 	if (t->clearFlags & VGX_CLEAR_COLOR) {
 		uint8_t c[4] = { t->clearColor >> 24, t->clearColor >> 16, t->clearColor >> 8, t->clearColor };
-		for (unsigned int y = 0; y < t->height; y++)
-			for (unsigned int x = 0; x < t->width; x++)
-				memcpy(g_curPix + y * g_curStride + x * 4, c, 4);
+		for (int k = 0; k < g_samples; k++) {
+			uint8_t *pix = g_samples > 1 ? g_sample[k] : g_curPix;
+			unsigned int stride = g_samples > 1 ? FB_W * 4 : g_curStride;
+			for (unsigned int y = 0; y < t->height; y++)
+				for (unsigned int x = 0; x < t->width; x++)
+					memcpy(pix + y * stride + x * 4, c, 4);
+		}
 	}
 	clear_depth_stencil(t->hasDepth ? t->clearDepth : 1.0f);
 	vgxi_StateBeginScene(t);
@@ -424,8 +449,8 @@ static struct {
 
 /* Of the open scene's target; cleared when the scene begins, as GXM does
  * from the surface's background values. */
-static float g_depth[FB_W * FB_H];
-static uint8_t g_stencil[FB_W * FB_H];
+static float g_depth[4][FB_W * FB_H];
+static uint8_t g_stencil[4][FB_W * FB_H];
 
 void sceGxmSetVertexProgram(SceGxmContext *c, const SceGxmVertexProgram *p) { (void)c; gpu.vp = p; }
 void sceGxmSetFragmentProgram(SceGxmContext *c, const SceGxmFragmentProgram *p) { (void)c; gpu.fp = p; }
@@ -474,9 +499,59 @@ void sceGxmSetRegionClip(SceGxmContext *c, SceGxmRegionClipMode m, unsigned int 
 
 static void clear_depth_stencil(float depth)
 {
-	for (int i = 0; i < FB_W * FB_H; i++)
-		g_depth[i] = depth;
-	memset(g_stencil, 0, sizeof(g_stencil));
+	for (int k = 0; k < g_samples; k++)
+		for (unsigned int y = 0; y < g_cur->height; y++) {
+			for (unsigned int x = 0; x < g_cur->width; x++)
+				g_depth[k][y * FB_W + x] = depth;
+			memset(g_stencil[k] + y * FB_W, 0, g_cur->width);
+		}
+}
+
+/* RGB565 targets are only modelled with MSAA. */
+static int is_565(void)
+{
+	return g_cur->texture && g_cur->texture->format == SCE_GXM_TEXTURE_FORMAT_U5U6U5_RGB;
+}
+
+/* Every sample starts as the pixel that was there. */
+static void samples_load(void)
+{
+	for (unsigned int y = 0; y < g_cur->height; y++)
+		for (unsigned int x = 0; x < g_cur->width; x++) {
+			uint8_t c[4];
+			if (is_565()) {
+				uint16_t v;
+				memcpy(&v, g_curPix + y * g_curStride + x * 2, 2);
+				c[0] = (uint8_t)((v >> 11) * 255 / 31);
+				c[1] = (uint8_t)((v >> 5 & 63) * 255 / 63);
+				c[2] = (uint8_t)((v & 31) * 255 / 31);
+				c[3] = 255;
+			} else {
+				memcpy(c, g_curPix + y * g_curStride + x * 4, 4);
+			}
+			for (int k = 0; k < g_samples; k++)
+				memcpy(g_sample[k] + (y * FB_W + x) * 4, c, 4);
+		}
+}
+
+static void samples_resolve(void)
+{
+	for (unsigned int y = 0; y < g_cur->height; y++)
+		for (unsigned int x = 0; x < g_cur->width; x++) {
+			unsigned int c[4] = { 0 };
+			for (int k = 0; k < g_samples; k++)
+				for (int i = 0; i < 4; i++)
+					c[i] += g_sample[k][(y * FB_W + x) * 4 + i];
+			for (int i = 0; i < 4; i++)
+				c[i] = (c[i] + g_samples / 2) / g_samples;
+			if (is_565()) {
+				uint16_t v = (uint16_t)((c[0] * 31 + 127) / 255 << 11 | (c[1] * 63 + 127) / 255 << 5 | (c[2] * 31 + 127) / 255);
+				memcpy(g_curPix + y * g_curStride + x * 2, &v, 2);
+			} else {
+				for (int i = 0; i < 4; i++)
+					g_curPix[y * g_curStride + x * 4 + i] = (uint8_t)c[i];
+			}
+		}
 }
 
 /* a func b, for the depth and stencil functions (same order in both). */
@@ -508,23 +583,25 @@ static unsigned int stencil_op(SceGxmStencilOp op, unsigned int v, unsigned int 
 	}
 }
 
-/* Stencil then depth test of one pixel, with their writes. 1 to draw it.
+/* Stencil then depth test of one sample, with their writes. 1 to draw it.
  * face is 0 for GXM's front (clockwise in NDC, hardware run 35), 1 for
  * back; GXM uses the front state for both unless two-sided mode is on. */
-static int depth_stencil(int face, int x, int y, float z)
+static int depth_stencil(int face, int sample, int x, int y, float z)
 {
+	float *depth = g_depth[sample];
+	uint8_t *stencil = g_stencil[sample];
 	int i = y * FB_W + x;
 	int k = gpu.twoSided ? face : 0;
 	uint8_t cm = gpu.side[k].compareMask, wm = gpu.side[k].writeMask, ref = gpu.side[k].ref;
-	int pass = compare((unsigned int)gpu.side[k].func >> 25, ref & cm, g_stencil[i] & cm);
+	int pass = compare((unsigned int)gpu.side[k].func >> 25, ref & cm, stencil[i] & cm);
 	SceGxmStencilOp op = gpu.side[k].fail;
 	if (pass) {
-		pass = compare((unsigned int)gpu.side[k].depthFunc >> 22, z, g_depth[i]);
+		pass = compare((unsigned int)gpu.side[k].depthFunc >> 22, z, depth[i]);
 		op = pass ? gpu.side[k].depthPass : gpu.side[k].depthFail;
 	}
 	if (pass && gpu.side[k].depthWrite)
-		g_depth[i] = z;
-	g_stencil[i] = (uint8_t)((g_stencil[i] & ~wm) | (stencil_op(op, g_stencil[i], ref) & wm));
+		depth[i] = z;
+	stencil[i] = (uint8_t)((stencil[i] & ~wm) | (stencil_op(op, stencil[i], ref) & wm));
 	return pass;
 }
 
@@ -760,23 +837,9 @@ static void uv_at(const Vary *a, const Vary *b, const Vary *c, float px, float p
 	*v = (a->v * w0 + b->v * w1 + c->v * w2) / (w0 + w1 + w2);
 }
 
-static void shade(const Vary *a, const Vary *b, const Vary *c, float w0, float w1, float w2, int px, int py)
+/* One sample or pixel: the shader's color over what is there. */
+static void blend(uint8_t *p, const float col[4])
 {
-	float col[4], s[4];
-	for (int i = 0; i < 4; i++)
-		col[i] = a->c[i] * w0 + b->c[i] * w1 + c->c[i] * w2;
-	if (gpu.fp->gxp->kind == SH_TEX_F)
-		memcpy(col, g_fub, sizeof(col));
-	if (gpu.fp->gxp->kind != SH_COLOR_F) {
-		float u, v, ux, vx, uy, vy, x = px + 0.5f + 1.3e-4f, y = py + 0.5f + 2.9e-4f;
-		uv_at(a, b, c, x, y, &u, &v);
-		uv_at(a, b, c, x + 1, y, &ux, &vx);
-		uv_at(a, b, c, x, y + 1, &uy, &vy);
-		sample(&gpu.tex[0], u, v, ux - u, vx - v, uy - u, vy - v, s);
-		for (int i = 0; i < 4; i++)
-			col[i] *= s[i];
-	}
-	uint8_t *p = g_curPix + (size_t)py * g_curStride + (size_t)px * 4;
 	float d[4];
 	for (int i = 0; i < 4; i++)
 		d[i] = p[i] / 255.0f;
@@ -797,6 +860,35 @@ static void shade(const Vary *a, const Vary *b, const Vary *c, float w0, float w
 		p[i] = (uint8_t)(v * 255.0f + 0.5f);
 	}
 }
+
+static void shade(const Vary *a, const Vary *b, const Vary *c, float w0, float w1, float w2, int px, int py, unsigned int samples)
+{
+	float col[4], s[4];
+	for (int i = 0; i < 4; i++)
+		col[i] = a->c[i] * w0 + b->c[i] * w1 + c->c[i] * w2;
+	if (gpu.fp->gxp->kind == SH_TEX_F)
+		memcpy(col, g_fub, sizeof(col));
+	if (gpu.fp->gxp->kind != SH_COLOR_F) {
+		float u, v, ux, vx, uy, vy, x = px + 0.5f + 1.3e-4f, y = py + 0.5f + 2.9e-4f;
+		uv_at(a, b, c, x, y, &u, &v);
+		uv_at(a, b, c, x + 1, y, &ux, &vx);
+		uv_at(a, b, c, x, y + 1, &uy, &vy);
+		sample(&gpu.tex[0], u, v, ux - u, vx - v, uy - u, vy - v, s);
+		for (int i = 0; i < 4; i++)
+			col[i] *= s[i];
+	}
+	for (int k = 0; k < g_samples; k++)
+		if (samples >> k & 1)
+			blend(g_samples > 1 ? g_sample[k] + ((size_t)py * FB_W + (size_t)px) * 4
+			                    : g_curPix + (size_t)py * g_curStride + (size_t)px * 4, col);
+}
+
+/* Where in a pixel the samples are: rotated grids. */
+static const float kSamplePos[3][4][2] = {
+	{ { 0.5f, 0.5f } },
+	{ { 0.25f, 0.25f }, { 0.75f, 0.75f } },
+	{ { 0.375f, 0.125f }, { 0.875f, 0.375f }, { 0.125f, 0.625f }, { 0.625f, 0.875f } },
+};
 
 static void raster(const Vary *a, const Vary *b, const Vary *c)
 {
@@ -821,14 +913,25 @@ static void raster(const Vary *a, const Vary *b, const Vary *c)
 		for (int x = x0; x < x1; x++) {
 			/* Pixel centres, nudged by a hair so a pixel on an edge
 			 * shared by two triangles is drawn by exactly one. */
+			unsigned int hit = 0;
+			for (int k = 0; k < g_samples; k++) {
+				const float *at = kSamplePos[g_cur->multisample][k];
+				float sx = x + at[0] + 1.3e-4f, sy = y + at[1] + 2.9e-4f;
+				float w0 = ((b->x - sx) * (c->y - sy) - (b->y - sy) * (c->x - sx)) / area;
+				float w1 = ((c->x - sx) * (a->y - sy) - (c->y - sy) * (a->x - sx)) / area;
+				float w2 = 1.0f - w0 - w1;
+				if (w0 < 0 || w1 < 0 || w2 < 0)
+					continue;
+				if (depth_stencil(area < 0, k, x, y, a->z * w0 + b->z * w1 + c->z * w2))
+					hit |= 1u << k;
+			}
+			if (!hit)
+				continue;
+			/* The shader runs once, for the middle of the pixel. */
 			float px = x + 0.5f + 1.3e-4f, py = y + 0.5f + 2.9e-4f;
 			float w0 = ((b->x - px) * (c->y - py) - (b->y - py) * (c->x - px)) / area;
 			float w1 = ((c->x - px) * (a->y - py) - (c->y - py) * (a->x - px)) / area;
-			float w2 = 1.0f - w0 - w1;
-			if (w0 < 0 || w1 < 0 || w2 < 0)
-				continue;
-			if (depth_stencil(area < 0, x, y, a->z * w0 + b->z * w1 + c->z * w2))
-				shade(a, b, c, w0, w1, w2, x, y);
+			shade(a, b, c, w0, w1, 1.0f - w0 - w1, x, y, hit);
 		}
 }
 
@@ -838,6 +941,12 @@ int sceGxmDraw(SceGxmContext *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat f
 	(void)ctx;
 	if (!g_cur || !gpu.vp || !gpu.fp)
 		return -1;
+	/* GXM needs the program made for the target's mode. */
+	if (gpu.fp->multisample != g_cur->multisample) {
+		printf("draw with a program for multisample mode %d on a target of mode %d\n",
+			(int)gpu.fp->multisample, (int)g_cur->multisample);
+		return -1;
+	}
 	unsigned int idx[3];
 	Vary v[3];
 	unsigned int step = prim == SCE_GXM_PRIMITIVE_TRIANGLES ? 3 : 1;
