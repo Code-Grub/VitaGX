@@ -385,12 +385,18 @@ typedef struct {
 	 * ones: 1, 1 and bytesPerTexel. */
 	unsigned int blockW, blockH, blockBytes;
 	unsigned int mipCount;          /* levels, 1 without mipmaps */
+	/* P4 and P8 formats: the texture's own palette and its colors, 16 or
+	 * 256. NULL and 0 for the others. P4 has bytesPerTexel 0, and blockW 2
+	 * and blockBytes 1 for its two texels per byte. */
+	uint32_t *palette;
+	unsigned int paletteSize;
 } vgxTexture;
 
 /* Allocate and set up a texture with one mip level, point filtered,
  * clamped. Supported formats: uncompressed ones of 1, 2, 4 or 8 bytes per
  * texel, such as SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR (bytes R G B A),
- * U5U6U5_RGB, U4U4U4U4_ABGR, U1U5U5U5_ABGR, U8_R111, U8U8_GRGR; and, with
+ * U5U6U5_RGB, U4U4U4U4_ABGR, U1U5U5U5_ABGR, U8_R111, U8U8_GRGR; P4_ABGR
+ * and P8_ABGR, with 16 or 256 colors (see vgxTextureUploadPalette); and, with
  * VGX_TEX_SWIZZLED, the compressed UBC1_ABGR (DXT1), UBC2_ABGR (DXT3) and
  * UBC3_ABGR (DXT5). Compressed textures can't be render targets, and at
  * sizes that aren't powers of two take the memory of the next ones.
@@ -416,7 +422,10 @@ void vgxTextureFree(vgxTexture *tex);
  * the source's bytes per row; 0 means width * bytesPerTexel. Reorders for
  * swizzled textures. The GPU must not be reading the texture.
  * For DXT formats: the blocks as a DDS file has them, rows of blocks from
- * top to bottom, with pitch the bytes per row of blocks (0 means packed). */
+ * top to bottom, with pitch the bytes per row of blocks (0 means packed).
+ * For P4: two texels per byte, the left one in the low 4 bits, and rows
+ * that start on a whole byte. BMP and PNG files have the two the other way
+ * round. */
 int vgxTextureUpload(vgxTexture *tex, const void *texels, unsigned int pitch);
 
 /* The same for one mip level; level 0 is what vgxTextureUpload fills. A
@@ -426,9 +435,28 @@ int vgxTextureUpload(vgxTexture *tex, const void *texels, unsigned int pitch);
 int vgxTextureUploadLevel(vgxTexture *tex, unsigned int level,
                           const void *texels, unsigned int pitch);
 
+/* Palette textures (P4 with 16 colors, P8 with 256): each texel is the
+ * number of a color. Every one has a palette of its own, all zeros at
+ * first. Copy count colors into it, starting at color first. For P4_ABGR
+ * and P8_ABGR a color is bytes R G B A, so 0xAABBGGRR. The GPU must not be
+ * using the texture, or it may show some new colors early; for colors that
+ * change every frame see vgxTextureUsePalette. Returns 0, or -1 for a
+ * texture without a palette or colors past its end. */
+int vgxTextureUploadPalette(vgxTexture *tex, unsigned int first,
+                            const uint32_t *colors, unsigned int count);
+
+/* Draw the texture with another palette from now on: 16 or 256 colors in
+ * GPU memory at an address that is a multiple of 64, such as another
+ * texture's palette, vgxAlloc's or vgxFrameAlloc(size, 64)'s. It is not
+ * copied, so it must stay there while the texture uses it. Draws made
+ * before keep their colors, so one frame can draw a sprite in many. NULL
+ * goes back to the texture's own. Returns 0 or a negative error. */
+int vgxTextureUsePalette(vgxTexture *tex, const void *palette);
+
 /* Fill levels 1 and up from level 0, each texel the average of the 2x2
  * above it. For U8U8U8U8, U8U8, U8, U5U6U5, U4U4U4U4 and U1U5U5U5
- * textures; DXT ones need their levels made beforehand and uploaded.
+ * textures; DXT and palette ones need their levels made beforehand and
+ * uploaded.
  * Runs on the CPU, so do it when loading (faster in VGX_MEM_RAM). The GPU
  * must not be using the texture. Returns 0, or -1 if the format can't. */
 int vgxTextureGenerateMips(vgxTexture *tex);

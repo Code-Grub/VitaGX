@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Palette textures: `SCE_GXM_TEXTURE_FORMAT_P4_ABGR` (16 colors) and
+  `P8_ABGR` (256) through `vgxTextureInit` and the upload functions,
+  linear or swizzled, with mipmaps. `vgxTextureUploadPalette` fills a
+  texture's palette, and `vgxTextureUsePalette` draws it with another.
+  `vgxTexture` gains `palette` and `paletteSize` at its end. New test pack
+  `vgx_palette.vpk` (VGXO00001), 9 of 9 on the Vita (run 47).
+
 ## 0.2.0
 
 Changes that may need an edit in your code:

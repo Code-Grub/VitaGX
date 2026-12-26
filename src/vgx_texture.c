@@ -12,6 +12,7 @@ static unsigned int bytes_per_texel(SceGxmTextureFormat format)
 	switch ((unsigned int)format & BASE_FORMAT_MASK) {
 	case SCE_GXM_TEXTURE_BASE_FORMAT_U8:
 	case SCE_GXM_TEXTURE_BASE_FORMAT_S8:
+	case SCE_GXM_TEXTURE_BASE_FORMAT_P8:
 		return 1;
 	case SCE_GXM_TEXTURE_BASE_FORMAT_U4U4U4U4:
 	case SCE_GXM_TEXTURE_BASE_FORMAT_U8U3U3U2:
@@ -41,8 +42,27 @@ static unsigned int bytes_per_texel(SceGxmTextureFormat format)
 	case SCE_GXM_TEXTURE_BASE_FORMAT_U32U32:
 		return 8;
 	default:
-		return 0; /* compressed (see block_bytes), palettes, YUV */
+		return 0; /* compressed (see block_bytes), P4, YUV */
 	}
+}
+
+/* Colors in the palette of a palette format, else 0. */
+static unsigned int palette_size(SceGxmTextureFormat format)
+{
+	switch ((unsigned int)format & BASE_FORMAT_MASK) {
+	case SCE_GXM_TEXTURE_BASE_FORMAT_P4:
+		return 16;
+	case SCE_GXM_TEXTURE_BASE_FORMAT_P8:
+		return 256;
+	default:
+		return 0;
+	}
+}
+
+/* Two texels per byte. */
+static int is_p4(const vgxTexture *tex)
+{
+	return tex->paletteSize == 16;
 }
 
 /* Bytes per 4x4 block of the compressed formats vgx handles, else 0. */
@@ -115,7 +135,7 @@ static unsigned int blocks(unsigned int texels, unsigned int blockDim)
 /* Bytes per row of a level of a linear texture. */
 static unsigned int level_stride(const vgxTexture *tex, unsigned int level)
 {
-	return VGX_ALIGN(level_dim(tex->width, level), 8) * tex->bytesPerTexel;
+	return VGX_ALIGN(level_dim(tex->width, level), 8) / tex->blockW * tex->blockBytes;
 }
 
 /* Memory a level takes. Each level has room for half the one before,
@@ -129,6 +149,9 @@ static size_t level_size(const vgxTexture *tex, unsigned int level)
 	unsigned int h = level_dim(next_pow2(tex->height), level);
 	if (tex->layout == VGX_TEX_LINEAR)
 		w = VGX_ALIGN(w, 8);
+	/* A swizzled P4 byte holds two texels one above the other. */
+	if (is_p4(tex))
+		return ((size_t)w * h + 1) / 2;
 	return (size_t)blocks(w, tex->blockW) * blocks(h, tex->blockH) * tex->blockBytes;
 }
 
@@ -156,8 +179,9 @@ int vgxTextureInitMips(vgxTexture *tex, unsigned int width, unsigned int height,
 
 	unsigned int bpt = bytes_per_texel(format);
 	unsigned int bb = bpt ? 0 : block_bytes(format);
+	unsigned int colors = palette_size(format);
 	int pow2 = is_pow2(width) && is_pow2(height);
-	if (!bpt && !bb)
+	if (!bpt && !bb && !colors)
 		return -1;
 	/* GXM refuses linear DXT textures (SCE_GXM_ERROR_UNSUPPORTED). */
 	if (bb ? layout != VGX_TEX_SWIZZLED : (layout == VGX_TEX_SWIZZLED && !pow2))
@@ -172,7 +196,11 @@ int vgxTextureInitMips(vgxTexture *tex, unsigned int width, unsigned int height,
 	tex->height = height;
 	tex->blockW = tex->blockH = bb ? 4 : 1;
 	tex->blockBytes = bb ? bb : bpt;
-
+	if (colors == 16) {
+		tex->blockW = 2;
+		tex->blockBytes = 1;
+	}
+	tex->paletteSize = colors;
 	tex->bytesPerTexel = bpt;
 	tex->format = format;
 	tex->layout = layout;
@@ -185,7 +213,12 @@ int vgxTextureInitMips(vgxTexture *tex, unsigned int width, unsigned int height,
 		size += level_size(tex, i);
 
 	tex->data = vgxAlloc(mem, size);
-	if (!tex->data) {
+	/* vgxAlloc's 64 byte alignment is SCE_GXM_PALETTE_ALIGNMENT. */
+	if (colors)
+		tex->palette = vgxAlloc(mem, colors * sizeof(uint32_t));
+	if (!tex->data || (colors && !tex->palette)) {
+		vgxFree(tex->data);
+		vgxFree(tex->palette);
 		memset(tex, 0, sizeof(*tex));
 		return SCE_GXM_ERROR_OUT_OF_MEMORY;
 	}
@@ -197,8 +230,11 @@ int vgxTextureInitMips(vgxTexture *tex, unsigned int width, unsigned int height,
 		: pow2
 		? sceGxmTextureInitSwizzled(&tex->gxm, tex->data, format, width, height, mips)
 		: sceGxmTextureInitSwizzledArbitrary(&tex->gxm, tex->data, format, width, height, mips);
+	if (err >= 0 && colors)
+		err = sceGxmTextureSetPalette(&tex->gxm, tex->palette);
 	if (err < 0) {
 		vgxFree(tex->data);
+		vgxFree(tex->palette);
 		memset(tex, 0, sizeof(*tex));
 		return err;
 	}
@@ -216,6 +252,7 @@ void vgxTextureFree(vgxTexture *tex)
 		return;
 	vgxi_TextureForget(tex);
 	vgxFree(tex->data);
+	vgxFree(tex->palette);
 	memset(tex, 0, sizeof(*tex));
 }
 
@@ -261,6 +298,18 @@ int vgxTextureUploadLevel(vgxTexture *tex, unsigned int level,
 		return 0;
 	}
 
+	if (is_p4(tex)) {
+		unsigned int tw = level_dim(tex->width, level);
+		for (unsigned int y = 0; y < h; y++)
+			for (unsigned int x = 0; x < tw; x++) {
+				unsigned int v = src[(size_t)y * pitch + x / 2] >> (x & 1) * 4 & 15;
+				size_t i = swizzle_index(x, y, tw, h);
+				uint8_t *p = dst + i / 2;
+				*p = i & 1 ? (uint8_t)((*p & 0x0F) | v << 4) : (uint8_t)((*p & 0xF0) | v);
+			}
+		return 0;
+	}
+
 	/* Swizzled: texels, or DXT blocks, laid out inside the next powers of
 	 * two of the level's own size. */
 	unsigned int across = next_pow2(w), down = next_pow2(h);
@@ -281,6 +330,27 @@ int vgxTextureUploadLevel(vgxTexture *tex, unsigned int level,
 int vgxTextureUpload(vgxTexture *tex, const void *texels, unsigned int pitch)
 {
 	return vgxTextureUploadLevel(tex, 0, texels, pitch);
+}
+
+int vgxTextureUploadPalette(vgxTexture *tex, unsigned int first,
+                            const uint32_t *colors, unsigned int count)
+{
+	if (!tex || !tex->palette || !colors || first > tex->paletteSize ||
+	    count > tex->paletteSize - first)
+		return -1;
+	memcpy(tex->palette + first, colors, count * sizeof(uint32_t));
+	return 0;
+}
+
+int vgxTextureUsePalette(vgxTexture *tex, const void *palette)
+{
+	if (!tex || !tex->palette)
+		return -1;
+	if ((uintptr_t)palette % SCE_GXM_PALETTE_ALIGNMENT)
+		return SCE_GXM_ERROR_INVALID_ALIGNMENT;
+	/* Waiting draws keep the palette they were made with. */
+	vgxi_FlushPending();
+	return sceGxmTextureSetPalette(&tex->gxm, palette ? palette : tex->palette);
 }
 
 /* Bits per channel, lowest first, of the formats vgxTextureGenerateMips

@@ -219,6 +219,39 @@ vgxTextureInit(&tex, 256, 256, SCE_GXM_TEXTURE_FORMAT_UBC3_ABGR,
 vgxTextureUpload(&tex, ddsPixels, 0);   /* the top mip level's blocks */
 ```
 
+Palette textures, passed on hardware (run 47):
+
+- `SCE_GXM_TEXTURE_FORMAT_P8_ABGR` has one byte per texel, the number of
+  one of 256 colors; `P4_ABGR` has 4 bits, for 16 colors. A 512x512
+  texture takes 1024 KiB as RGBA8, 257 KiB as P8 and 128 KiB as P4. The
+  Vita drew all three equally fast.
+- P4 rows start on a whole byte, and the left texel of a byte is its low 4
+  bits. Swizzled P4 needs sides that are powers of two, as other
+  uncompressed formats do.
+- Each texture has its own palette, `tex.palette`.
+  `vgxTextureUploadPalette` copies colors into it. `vgxTextureUsePalette`
+  draws the texture with other colors in GPU memory instead, without
+  copying them, and draws made earlier in the frame keep theirs.
+- Linear filtering mixes the colors, not the numbers: the picture is the
+  same as from an RGBA8 texture.
+- `vgxTextureGenerateMips` can't average palette textures. Make the levels
+  beforehand and use `vgxTextureUploadLevel`.
+
+```c
+vgxTexture tex;
+vgxTextureInit(&tex, 64, 64, SCE_GXM_TEXTURE_FORMAT_P4_ABGR, VGX_TEX_SWIZZLED, VGX_MEM_VRAM);
+vgxTextureUpload(&tex, texels, 0);
+vgxTextureUploadPalette(&tex, 0, colors, 16);
+
+/* the same sprite in the second player's colors: */
+uint32_t *blue = vgxAlloc(VGX_MEM_RAM, 16 * 4);     /* once */
+memcpy(blue, blueColors, 16 * 4);
+vgx2dDrawTexture(&tex, x1, y1, VGX2D_WHITE);
+vgxTextureUsePalette(&tex, blue);
+vgx2dDrawTexture(&tex, x2, y2, VGX2D_WHITE);
+vgxTextureUsePalette(&tex, NULL);                   /* its own again */
+```
+
 Mipmaps, passed on hardware (run 39):
 
 - `vgxTextureInitMips` is `vgxTextureInit` with a number of levels, or 0
@@ -321,7 +354,7 @@ vgxRenderTargetCreateFromTexture(&rt, &tex, VGX_TARGET_DEPTH | VGX_TARGET_MSAA_4
 
 Not yet (stage 3 and later):
 
-- PVRTC and palette textures, uniform buffers other
+- PVRTC textures, uniform buffers other
   than the default, swizzled or tiled render targets, float render targets.
 - More than one scene on the same target per frame, system-app mode.
 

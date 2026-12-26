@@ -167,6 +167,7 @@ int sceGxmTextureInitSwizzled(SceGxmTexture *t, const void *d, SceGxmTextureForm
 { (void)f; (void)w; (void)h; g.texMips = m; g.texInit = 'S'; return tex_init(t, d); }
 int sceGxmTextureInitSwizzledArbitrary(SceGxmTexture *t, const void *d, SceGxmTextureFormat f, unsigned int w, unsigned int h, unsigned int m)
 { (void)f; (void)w; (void)h; g.texMips = m; g.texInit = 'A'; return tex_init(t, d); }
+int sceGxmTextureSetPalette(SceGxmTexture *t, const void *p) { (void)t; g.palette = p; return 0; }
 int sceGxmTextureSetMinFilter(SceGxmTexture *t, SceGxmTextureFilter f) { (void)t; (void)f; return 0; }
 int sceGxmTextureSetMagFilter(SceGxmTexture *t, SceGxmTextureFilter f) { (void)t; (void)f; return 0; }
 int sceGxmTextureSetMipFilter(SceGxmTexture *t, SceGxmTextureMipFilter f) { t->generic.mip_filter = f != 0; return 0; }

@@ -30,6 +30,9 @@ vgx sits on. License: zlib.
   in between.
 - **Compressed textures:** DXT1, DXT3 and DXT5 at any size, uploaded as a
   DDS file stores them. Passed on a Vita (run 38).
+- **Palette textures:** 16 or 256 colors, at an eighth or a quarter of the
+  memory of RGBA8, and one texture can be drawn in many palettes. Passed
+  on a Vita (run 47).
 - **GPU memory:** small allocations share memory blocks, so a game can
   have thousands of small textures and buffers. Passed on a Vita (run 40).
 - **Mipmaps:** full or partial chains for every texture format, DXT
@@ -260,8 +263,7 @@ hand in gxptool's short form: `tools/gxptool/README.md`.
   `discard` in the same shader as a texture read at computed
   coordinates. Shaders that need the hardware's `dual` instruction forms
   (the LCD3x shader, for one) don't compile yet.
-- **Library:** no PVRTC or palette textures,
-  float or tiled render targets, or more than one scene per render
+- **Library:** no PVRTC textures, float or tiled render targets, or more than one scene per render
   target per frame. Scissor snaps to a 32 px grid, as GXM's region clip
   does.
 - **Porting:** no existing vitaGL homebrew has been ported yet. The bench
