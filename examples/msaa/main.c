@@ -652,7 +652,6 @@ static int start_up(SceGxmMultisampleMode screen)
 {
 	vgxInitParams p;
 	vgxInitParamsDefault(&p);
-	p.noSplash = 1; /* test pack: no start-up splash */
 	p.multisample = screen;
 	int err = vgxInit(&p);
 	results_line("vgxInit, screen %s: 0x%08X", kModeName[screen], (unsigned int)err);

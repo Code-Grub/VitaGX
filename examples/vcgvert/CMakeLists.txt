@@ -26,6 +26,7 @@ endforeach()
 add_executable(vgx_vcgvert main.c ${VCGVERT_EMBEDDED})
 target_compile_options(vgx_vcgvert PRIVATE -O2 -Wall -std=gnu11)
 target_link_libraries(vgx_vcgvert
+  vgx_testing
   vgx
   SceGxm_stub
   SceDisplay_stub

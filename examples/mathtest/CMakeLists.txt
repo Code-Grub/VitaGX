@@ -25,6 +25,7 @@ add_executable(vgx_mathtest main.c mathcheck.c ${MATHTEST_EMBEDDED})
 target_include_directories(vgx_mathtest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
 target_compile_options(vgx_mathtest PRIVATE -O2 -Wall -std=gnu11)
 target_link_libraries(vgx_mathtest
+  vgx_testing
   vgx
   SceGxm_stub
   SceDisplay_stub

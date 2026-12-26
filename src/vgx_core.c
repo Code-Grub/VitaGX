@@ -11,7 +11,6 @@
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
 #include "vgx_internal.h"
-#include "vgx_splash.h"
 #include "vgx_profile_internal.h"
 
 static void free_target(vgxRenderTarget *t);
@@ -433,14 +432,6 @@ int vgxInit(const vgxInitParams *params)
 	    (err = vgxi_DrawInit()) < 0) {
 		vgxFini();
 		return err;
-	}
-
-	if (!p.noSplash) {
-		/* A splash that fails shows nothing; the game carries on. */
-		vgxSplashRun(NULL);
-		vgxRenderTargetSetClear(vgxGetScreen(), VGX_CLEAR_ALL, 0x000000FF, 1.0f);
-		/* The game's frames count from 0, as without the splash. */
-		s.frameCount = 0;
 	}
 
 	return 0;

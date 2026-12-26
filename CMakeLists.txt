@@ -22,7 +22,7 @@ embed_binary(${CMAKE_CURRENT_SOURCE_DIR}/shaders/vgx_clear_f.gxp vgx_clear_f_gxp
 # vgx2d's shaders, built from shaders/vgx2d_*.cg by tools/vcg.
 embed_binary(${CMAKE_CURRENT_SOURCE_DIR}/shaders/vgx2d_v.gxp vgx2d_v_gxp ${CMAKE_CURRENT_BINARY_DIR}/vgx2d_v_gxp.c)
 embed_binary(${CMAKE_CURRENT_SOURCE_DIR}/shaders/vgx2d_f.gxp vgx2d_f_gxp ${CMAKE_CURRENT_BINARY_DIR}/vgx2d_f_gxp.c)
-# The optional splash screen's shaders, built from shaders/vgx_splash_*.cg by tools/vcg.
+# The optional splash's shaders, built from shaders/vgx_splash_*.cg by tools/vcg.
 embed_binary(${CMAKE_CURRENT_SOURCE_DIR}/shaders/vgx_splash_v.gxp vgx_splash_v_gxp ${CMAKE_CURRENT_BINARY_DIR}/vgx_splash_v_gxp.c)
 embed_binary(${CMAKE_CURRENT_SOURCE_DIR}/shaders/vgx_splash_f.gxp vgx_splash_f_gxp ${CMAKE_CURRENT_BINARY_DIR}/vgx_splash_f_gxp.c)
 
@@ -33,7 +33,6 @@ set(VGX_SOURCES
   src/vgx_texture.c
   src/vgx_draw.c
   src/vgx_profile.c
-  src/vgx_test.c
   src/vgx_2d.c
   src/vgx_font8x16.c
   src/vgx_math.c
@@ -57,8 +56,8 @@ if(VGX_PROFILE)
   target_compile_definitions(vgx PRIVATE VGX_PROFILE=1)
 endif()
 target_compile_options(vgx PRIVATE "$<$<COMPILE_LANGUAGE:C>:-O2;-Wall;-Wextra;-std=gnu11>")
-# What every game linking vgx needs: GXM, the display, the controller (the
-# start-up splash's skip buttons) and the maths library.
+# What games linking vgx need: GXM, the display, the controller (for the
+# optional splash's skip buttons) and the maths library.
 target_link_libraries(vgx INTERFACE SceGxm_stub SceDisplay_stub SceCtrl_stub m)
 
 # vgx with the profiler built in, for test packs that read its numbers.
@@ -71,10 +70,19 @@ if(VGX_BUILD_EXAMPLES)
   target_compile_definitions(vgx_prof PRIVATE VGX_PROFILE=1)
   target_compile_options(vgx_prof PRIVATE "$<$<COMPILE_LANGUAGE:C>:-O2;-Wall;-Wextra;-std=gnu11>")
   target_link_libraries(vgx_prof INTERFACE SceGxm_stub SceDisplay_stub SceCtrl_stub m)
+
+  # What the example apps log and save screenshots with. Not part of vgx and
+  # not installed. Link it before vgx or vgx_prof.
+  add_library(vgx_testing STATIC examples/common/vgx_test.c)
+  target_include_directories(vgx_testing
+    PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/examples/common ${CMAKE_CURRENT_SOURCE_DIR}/include
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_compile_options(vgx_testing PRIVATE -O2 -Wall -Wextra -std=gnu11)
 endif()
 
 install(TARGETS vgx ARCHIVE DESTINATION lib)
-install(FILES include/vgx.h include/vgx2d.h include/vgx_math.h include/vgx_splash.h include/vgx_test.h DESTINATION include)
+install(FILES include/vgx.h include/vgx2d.h include/vgx_math.h include/vgx_splash.h DESTINATION include)
 
 if(VGX_BUILD_EXAMPLES)
   add_subdirectory(examples/cube)

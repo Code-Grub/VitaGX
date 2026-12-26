@@ -18,6 +18,7 @@ endforeach()
 add_executable(vgx_mipmap main.c ${MIPMAP_EMBEDDED})
 target_compile_options(vgx_mipmap PRIVATE -O2 -Wall -std=gnu11)
 target_link_libraries(vgx_mipmap
+  vgx_testing
   vgx
   SceGxm_stub
   SceDisplay_stub

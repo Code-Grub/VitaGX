@@ -23,6 +23,7 @@ endforeach()
 add_executable(vgx_rtt main.c ${RTT_EMBEDDED})
 target_compile_options(vgx_rtt PRIVATE -O2 -Wall -std=gnu11)
 target_link_libraries(vgx_rtt
+  vgx_testing
   vgx
   SceGxm_stub
   SceDisplay_stub

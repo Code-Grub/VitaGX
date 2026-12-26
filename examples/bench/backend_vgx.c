@@ -71,7 +71,6 @@ int be_init(void)
 	vgxTestLog("vgx: init, ring buffers x%u, rings in %s, frame memory in %s, data in %s", g_ringScale,
 	           g_ringMem == VGX_MEM_VRAM ? "VRAM" : "RAM", g_frameMem == VGX_MEM_VRAM ? "VRAM" : "RAM",
 	           g_dataMem == VGX_MEM_VRAM ? "VRAM" : "RAM");
-	p.noSplash = 1; /* test pack: no start-up splash */
 	int err = vgxInit(&p);
 	if (err < 0) { log_err("vgxInit", err); return err; }
 	vgxSetVsync(0);

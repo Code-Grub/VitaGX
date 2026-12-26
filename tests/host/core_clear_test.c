@@ -85,7 +85,8 @@ void *vgxi_VertexUsseAlloc(size_t n, unsigned int *o) { *o = 0; return malloc(n)
 void vgxi_VertexUsseFree(void *p) { free(p); }
 void *vgxi_FragmentUsseAlloc(size_t n, unsigned int *o) { *o = 0; return malloc(n); }
 void vgxi_FragmentUsseFree(void *p) { free(p); }
-int vgxSplashRun(const vgxSplashParams *p) { (void)p; return 0; }
+static int g_splashRuns;
+int vgxSplashRun(const vgxSplashParams *p) { (void)p; g_splashRuns++; return 0; }
 
 /* ---------------------------------------------------------------- tests */
 
@@ -119,7 +120,6 @@ static void test_msaa(void)
 	vgxInitParams ip;
 	vgxInitParamsDefault(&ip);
 	CHECK(ip.multisample == NONE);
-	ip.noSplash = 1;
 
 	/* A mode GXM doesn't have. */
 	ip.multisample = (SceGxmMultisampleMode)3;
@@ -222,8 +222,9 @@ int main(void)
 {
 	vgxInitParams ip;
 	vgxInitParamsDefault(&ip);
-	ip.noSplash = 1;
 	CHECK(vgxInit(&ip) == 0);
+	/* The splash is only shown when the game asks for it. */
+	CHECK(g_splashRuns == 0 && vgxGetFrameCount() == 0);
 	standin_draw_hook = on_draw;
 
 	/* The screen's stencil starts every scene at 0. */

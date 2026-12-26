@@ -21,12 +21,16 @@ endforeach()
 add_executable(vgx_sprite2d main.c ${SPRITE2D_EMBEDDED})
 target_compile_options(vgx_sprite2d PRIVATE -O2 -Wall -std=gnu11)
 target_link_libraries(vgx_sprite2d
+  vgx_testing
   vgx
   SceGxm_stub
   SceDisplay_stub
   SceCtrl_stub
   m
 )
+# Without it this build's code ends 760 bytes before a 64 KiB boundary, too
+# close for vita-elf-create (see "If vita-elf-create fails" in the README).
+target_link_options(vgx_sprite2d PRIVATE -Wl,--gc-sections)
 
 vita_create_self(vgx_sprite2d.self vgx_sprite2d)
 vita_create_vpk(vgx_sprite2d.vpk ${VITA_TITLEID} vgx_sprite2d.self

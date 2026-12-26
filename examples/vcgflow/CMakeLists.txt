@@ -25,6 +25,7 @@ endforeach()
 add_executable(vgx_vcgflow main.c ${VCGFLOW_EMBEDDED})
 target_compile_options(vgx_vcgflow PRIVATE -O2 -Wall -std=gnu11)
 target_link_libraries(vgx_vcgflow
+  vgx_testing
   vgx
   SceGxm_stub
   SceDisplay_stub

@@ -49,10 +49,6 @@ what you ran into is very welcome.
 | `glGetError()` | each vgx call that can fail returns a negative error |
 | shutdown | `vgxFini()` |
 
-`vgxInit` shows the Vita GX start-up splash for about 3 seconds. Set
-`p.noSplash = 1` to leave it out (see `vgx_splash.h` to show it your own
-way).
-
 A frame looks like this:
 
 ```c

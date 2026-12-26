@@ -3,7 +3,8 @@
  * Copyright (c) 2026 the vgx contributors. zlib license, see LICENSE.
  *
  * Draws a cube with a different color on each face, spinning on two axes,
- * over a dark blue background, using the depth buffer. START quits.
+ * over a dark blue background, using the depth buffer. START quits. The
+ * Vita GX splash comes first.
  *
  * Relay runs: when the PC relay asks for a test run (see vgx_test.h), the
  * demo logs its setup, draws TEST_FRAMES frames, saves the last one as
@@ -17,6 +18,7 @@
 #include <psp2/ctrl.h>
 #include <psp2/kernel/processmgr.h>
 #include <vgx.h>
+#include <vgx_splash.h>
 #include <vgx_test.h>
 
 #ifndef CUBE_TITLEID
@@ -138,6 +140,8 @@ int main(void)
 	vgxTestLog("vgxInit: 0x%08X", (unsigned int)err);
 	if (err < 0)
 		goto exit;
+	vgxSplashRun(NULL);
+	const uint32_t splashFrames = vgxGetFrameCount();
 
 	SceGxmContext *ctx = vgxGetContext();
 	SceGxmShaderPatcher *patcher = vgxGetShaderPatcher();
@@ -242,7 +246,7 @@ int main(void)
 		vgxFrameEnd();
 		vgxTestFrame();
 
-		if (relay && vgxGetFrameCount() >= TEST_FRAMES) {
+		if (relay && vgxGetFrameCount() - splashFrames >= TEST_FRAMES) {
 			status = vgxTestScreenshot("frame") < 0 ? 2 : 0;
 			break;
 		}

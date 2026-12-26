@@ -2,7 +2,7 @@
 
 Every part of vgx was run on a real PS Vita before it was called done,
 and the whole release build ran once more before release (run 24, and
-again with the speed features and the default splash in run 33).
+again with the speed features and the splash in run 33).
 Test console: PS Vita, firmware 3.65 (HENkaku), apps installed with
 VitaShell. December 22 and 23, 2026. Each pack checks itself and writes
 `results.txt` to `ux0:data/vgx/<TITLEID>/`; how to run them and what each
@@ -12,26 +12,26 @@ test means is in `docs/testing.md`.
 
 | Pack | Title ID | Final result | Run |
 |---|---|---|---|
-| Cube demo (with the default splash) | VGXC00001 | runs at 60 fps | 1, 31, 33 |
+| Cube demo (with the splash) | VGXC00001 | runs at 60 fps | 1, 31, 33, 45 |
 | Cube demo, red/blue swap shader | VGXC00002 | pass | 1 |
-| Shader test pack (gxptool) | VGXT00001 | 18 of 18 | 9, 31, 33 |
-| Stage 2: buffers, textures, programs, state | VGXS00001 | 15 of 15 | 4, 16, 17, 31, 33, 36, 37, 39, 40, 44 |
-| Render to texture | VGXR00001 | 11 of 11 | 5, 16, 17, 31, 33, 36 to 42, 44 |
-| vcg fragment shaders | VGXV00001 | 18 of 18 | 8, 16, 17, 31, 33 |
-| vcg vertex shaders | VGXW00001 | 24 of 24 | 12, 16, 17, 31, 33, 41, 42 |
-| Bench, vgx | VGXB00001 | all 14 scenes | 14 to 17, 31, 33 |
+| Shader test pack (gxptool) | VGXT00001 | 18 of 18 | 9, 31, 33, 45 |
+| Stage 2: buffers, textures, programs, state | VGXS00001 | 15 of 15 | 4, 16, 17, 31, 33, 36, 37, 39, 40, 44, 45 |
+| Render to texture | VGXR00001 | 11 of 11 | 5, 16, 17, 31, 33, 36 to 42, 44, 45 |
+| vcg fragment shaders | VGXV00001 | 18 of 18 | 8, 16, 17, 31, 33, 45 |
+| vcg vertex shaders | VGXW00001 | 24 of 24 | 12, 16, 17, 31, 33, 41, 42, 45 |
+| Bench, vgx | VGXB00001 | all 14 scenes | 14 to 17, 31, 33, 46 |
 | Bench, vitaGL (comparison only) | VGXB00002 | all 7 scenes | 15 to 17, 31 |
-| 2D API (vgx2d) | VGXD00001 | 20 of 20 | 17, 31, 33, 36, 37, 39, 40, 44 |
-| vcg control flow and maths | VGXF00001 | 20 of 20 | 22, 31, 33, 41, 44 |
-| Maths (vgx_math, NEON) | VGXM00001 | 18 of 18 | 23, 31, 33 |
-| Speed features (batching, uniform skip) | VGXP00001 | 7 of 7 scenes | 25, 26, 31, 33 |
+| 2D API (vgx2d) | VGXD00001 | 20 of 20 | 17, 31, 33, 36, 37, 39, 40, 44, 45 |
+| vcg control flow and maths | VGXF00001 | 20 of 20 | 22, 31, 33, 41, 44, 45 |
+| Maths (vgx_math, NEON) | VGXM00001 | 18 of 18 | 23, 31, 33, 45 |
+| Speed features (batching, uniform skip) | VGXP00001 | 7 of 7 scenes | 25, 26, 31, 33, 46 |
 | Speed features with the profiler | VGXP00001 | 8 of 8 scenes | 25, 26, 31, 33 |
-| Start-up splash | VGXL00001 | 5 of 5 | 27, 31, 33 |
-| Stencil | VGXN00001 | 13 of 13 | 35, 36, 40, 44 |
-| MSAA | VGXE00001 | 14 of 14 | 43, 44 |
-| DXT textures | VGXU00001 | 15 of 15 | 37 to 40, 44 |
-| Mipmaps | VGXI00001 | 17 of 17 | 39, 40, 44 |
-| GPU memory | VGXA00001 | 6 of 6 | 40, 44 |
+| Start-up splash | VGXL00001 | 5 of 5 | 27, 31, 33, 45 |
+| Stencil | VGXN00001 | 13 of 13 | 35, 36, 40, 44, 45 |
+| MSAA | VGXE00001 | 14 of 14 | 43, 44, 45 |
+| DXT textures | VGXU00001 | 15 of 15 | 37 to 40, 44, 45 |
+| Mipmaps | VGXI00001 | 17 of 17 | 39, 40, 44, 45 |
+| GPU memory | VGXA00001 | 6 of 6 | 40, 44, 45 |
 
 ## Numbers worth knowing
 
@@ -168,3 +168,5 @@ up, each now handled in the code:
 | 42 | vcg vertex pack, smaller tiles; render to texture | 24 of 24, 11 of 11 |
 | 43 | MSAA pack | 14 of 14 |
 | 44 | MSAA, memory, mipmap, DXT, stencil, vcg control flow, render to texture, stage 2 and 2D packs; the splash with the screen at 4X | all pass: 14 of 14, 6 of 6, 17 of 17, 15 of 15, 13 of 13, 20 of 20, 11 of 11, 15 of 15, 20 of 20 |
+| 45 | the 0.2.0 build, with the splash only shown when asked for: the cube, the splash and every test pack | all pass, every test |
+| 46 | the 0.2.0 build: speed scenes, bench (vgx) | 7 of 7, all 14 scenes |

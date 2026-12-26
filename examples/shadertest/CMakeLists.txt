@@ -41,6 +41,7 @@ endforeach()
 add_executable(vgx_shadertest main.c ${SHADERTEST_EMBEDDED})
 target_compile_options(vgx_shadertest PRIVATE -O2 -Wall -std=gnu11)
 target_link_libraries(vgx_shadertest
+  vgx_testing
   vgx
   SceGxm_stub
   SceDisplay_stub

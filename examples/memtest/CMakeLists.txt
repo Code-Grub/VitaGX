@@ -8,6 +8,7 @@ set(VITA_VERSION  "01.00")
 add_executable(vgx_memtest main.c)
 target_compile_options(vgx_memtest PRIVATE -O2 -Wall -std=gnu11)
 target_link_libraries(vgx_memtest
+  vgx_testing
   vgx
   SceGxm_stub
   SceDisplay_stub

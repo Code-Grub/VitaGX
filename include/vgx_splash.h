@@ -3,22 +3,22 @@
  * spinning.
  * Copyright (c) 2026 the vgx contributors. zlib license, see LICENSE.
  *
- * On by default: vgxInit shows it with the default settings (about 3
- * seconds, X / O / START skip it) before it returns. To leave it out, or
- * to show it your own way, set noSplash in vgxInitParams:
+ * Off unless you call it, and a game that doesn't has none of it in its
+ * file. With the default settings (about 3 seconds, X / O / START skip it):
  *
- *   vgxInitParams ip;
- *   vgxInitParamsDefault(&ip);
- *   ip.noSplash = 1;
- *   vgxInit(&ip);
- *   vgxSplashParams sp;          // optional: your own style or length
+ *   vgxInit(NULL);
+ *   vgxSplashRun(NULL);
+ *
+ * or with your own style or length:
+ *
+ *   vgxSplashParams sp;
  *   vgxSplashParamsDefault(&sp);
  *   sp.style = VGX_SPLASH_SETTLE;
  *   vgxSplashRun(&sp);
  *   ... set your clear colour and state, then your own loop ...
  *
  * It reads the buttons with sceCtrlPeekBufferPositive (the controller's
- * sampling mode is put back afterwards), so every vgx game links
+ * sampling mode is put back afterwards), so a game that shows it links
  * SceCtrl_stub (most do already). It adds about 21 KiB of code and
  * data (the mesh is 15.5 KiB). While it runs it uses a 15.5 KiB
  * copy of the mesh in GPU memory and about 6 MiB of VRAM for anti-aliasing

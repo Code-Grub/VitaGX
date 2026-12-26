@@ -17,7 +17,7 @@ endforeach()
 # --- vgx build ---
 add_executable(vgx_bench bench.c backend_vgx.c ${BENCH_EMBEDDED})
 target_compile_options(vgx_bench PRIVATE -O2 -Wall -std=gnu11)
-target_link_libraries(vgx_bench vgx SceGxm_stub SceDisplay_stub SceCtrl_stub m)
+target_link_libraries(vgx_bench vgx_testing vgx SceGxm_stub SceDisplay_stub SceCtrl_stub m)
 vita_create_self(vgx_bench.self vgx_bench)
 vita_create_vpk(vgx_bench.vpk VGXB00001 vgx_bench.self
   VERSION "01.00"
