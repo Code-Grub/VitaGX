@@ -178,7 +178,7 @@ int sceGxmShaderPatcherReleaseFragmentProgram(SceGxmShaderPatcher *sp, SceGxmFra
 
 /* Size and stride by data pointer, recorded at init. */
 /* stride 0: in the Vita's swizzled order; blockBytes 4 for RGBA8 texels,
- * 8, 16 and 17 for DXT1, DXT3 and DXT5 blocks. Linear is RGBA8 only. */
+ * 1 and 2 for P8 and P4, 8, 16 and 17 for DXT1, DXT3 and DXT5 blocks. */
 static struct { const void *data; unsigned int w, h, stride, blockBytes; } g_texInfo[TEX_INFO];
 
 static void tex_record(const void *d, unsigned int w, unsigned int h, unsigned int stride, unsigned int blockBytes)
@@ -205,13 +205,35 @@ static int tex_init(SceGxmTexture *t, const void *d, unsigned int w, unsigned in
 }
 
 int sceGxmTextureInitLinear(SceGxmTexture *t, const void *d, SceGxmTextureFormat f, unsigned int w, unsigned int h, unsigned int m)
-{ (void)f; return tex_init(t, d, w, h, ((w + 7) & ~7u) * 4, 0, m); }
-/* Swizzled: RGBA8 and DXT. */
+{
+	unsigned int base = (unsigned int)f & 0x9F000000u, across = (w + 7) & ~7u;
+	return base == SCE_GXM_TEXTURE_BASE_FORMAT_P8 ? tex_init(t, d, w, h, across, 1, m)
+	     : base == SCE_GXM_TEXTURE_BASE_FORMAT_P4 ? tex_init(t, d, w, h, across / 2, 2, m)
+	     : tex_init(t, d, w, h, across * 4, 4, m);
+}
+/* Palettes by number; the number is kept in the texture's control word 1. */
+static const uint32_t *g_palettes[256];
+static unsigned int g_paletteCount;
+int sceGxmTextureSetPalette(SceGxmTexture *t, const void *p)
+{
+	unsigned int i = 0;
+	while (i < g_paletteCount && g_palettes[i] != p)
+		i++;
+	if (i == 256)
+		return -1;
+	if (i == g_paletteCount)
+		g_palettes[g_paletteCount++] = p;
+	memcpy((uint8_t *)t + 4, &i, 4);
+	return 0;
+}
+/* Swizzled: RGBA8, palettes and DXT. */
 int sceGxmTextureInitSwizzled(SceGxmTexture *t, const void *d, SceGxmTextureFormat f, unsigned int w, unsigned int h, unsigned int m)
 {
 	unsigned int base = (unsigned int)f & 0x9F000000u;
 	if (base == SCE_GXM_TEXTURE_BASE_FORMAT_U8U8U8U8)
 		return tex_init(t, d, w, h, 0, 4, m);
+	if (base == SCE_GXM_TEXTURE_BASE_FORMAT_P8 || base == SCE_GXM_TEXTURE_BASE_FORMAT_P4)
+		return tex_init(t, d, w, h, 0, base == SCE_GXM_TEXTURE_BASE_FORMAT_P8 ? 1 : 2, m);
 	if (base < SCE_GXM_TEXTURE_BASE_FORMAT_UBC1 || base > SCE_GXM_TEXTURE_BASE_FORMAT_UBC3)
 		return -1;
 	return tex_init(t, d, w, h, 0, base == SCE_GXM_TEXTURE_BASE_FORMAT_UBC1 ? 8 : base == SCE_GXM_TEXTURE_BASE_FORMAT_UBC2 ? 16 : 17, m);
@@ -255,6 +277,7 @@ SceGxmContext *vgxi_Context(void) { return (SceGxmContext *)&g_ctx_dummy; }
 SceGxmContext *vgxGetContext(void) { vgxi_FlushPending(); vgxi_StateInvalidate(); return vgxi_Context(); }
 SceGxmShaderPatcher *vgxGetShaderPatcher(void) { return (SceGxmShaderPatcher *)&g_patcher_dummy; }
 void vgxFinish(void) {}
+void vgxSetVsync(int enable) { (void)enable; }
 #ifndef SIM_REAL_MEM /* else src/vgx_mem.c on memblocks.c */
 void *vgxAlloc(vgxMemType type, size_t size) { (void)type; return calloc(1, size); }
 void vgxFree(void *p) { free(p); }
@@ -301,7 +324,7 @@ void vgxRenderTargetSetClear(vgxRenderTarget *t, unsigned int flags, uint32_t co
 
 int vgxRenderTargetCreateFromTexture(vgxRenderTarget **out, vgxTexture *tex, unsigned int flags)
 {
-	if ((flags & VGX_TARGET_MSAA_2X) && (flags & VGX_TARGET_MSAA_4X))
+	if (((flags & VGX_TARGET_MSAA_2X) && (flags & VGX_TARGET_MSAA_4X)) || tex->palette)
 		return -1;
 	vgxRenderTarget *t = calloc(1, sizeof(*t));
 	t->multisample = flags & VGX_TARGET_MSAA_4X ? SCE_GXM_MULTISAMPLE_4X
@@ -714,6 +737,15 @@ static int wrap(int v, unsigned int n, unsigned int mode)
 	return v < 0 ? 0 : v >= (int)n ? (int)n - 1 : v;
 }
 
+/* A palette texel, i texels into the memory. */
+static void palette_texel(const SceGxmTexture *t, const uint8_t *d, unsigned int kind, size_t i, float out[4])
+{
+	unsigned int p, v = kind == 1 ? d[i] : d[i / 2] >> (i & 1) * 4 & 15u;
+	memcpy(&p, (const uint8_t *)t + 4, 4);
+	for (int c = 0; c < 4; c++)
+		out[c] = (float)(g_palettes[p][v] >> c * 8 & 255) / 255.0f;
+}
+
 static void texel(const uint8_t *d, unsigned int stride, int x, int y, float out[4])
 {
 	const uint8_t *p = d + (size_t)y * stride + (size_t)x * 4;
@@ -736,13 +768,15 @@ static void level_sample(const SceGxmTexture *t, unsigned int level, int linear,
 		unsigned int pw = pow2_up(w) >> l, ph = pow2_up(h) >> l;
 		pw = pw ? pw : 1;
 		ph = ph ? ph : 1;
-		d += stride ? (pw < 8 ? 8 : pw) * ph * 4 : kind == 4 ? pw * ph * 4
+		unsigned int n = (stride && pw < 8 ? 8 : pw) * ph;
+		d += kind == 4 ? n * 4 : kind == 1 ? n : kind == 2 ? (n + 1) / 2
 			: ((pw + 3) / 4) * ((ph + 3) / 4) * (kind == 8 ? 8 : 16);
 	}
 	w = w >> level ? w >> level : 1;
 	h = h >> level ? h >> level : 1;
 	if (stride)
 		stride = ((w + 7) & ~7u) * 4;
+	int palette = kind == 1 || kind == 2;
 
 	float fx = u * w - (linear ? 0.5f : 0), fy = v * h - (linear ? 0.5f : 0);
 	int x0 = (int)floorf(fx), y0 = (int)floorf(fy);
@@ -751,7 +785,9 @@ static void level_sample(const SceGxmTexture *t, unsigned int level, int linear,
 	for (int k = 0; k < (linear ? 4 : 1); k++) {
 		int x = wrap(x0 + (k & 1), w, t->generic.uaddr_mode), y = wrap(y0 + (k >> 1), h, t->generic.vaddr_mode);
 		float s[4], f = (k & 1 ? ax : 1 - ax) * (k >> 1 ? ay : 1 - ay);
-		if (stride)
+		if (palette)
+			palette_texel(t, d, kind, stride ? (size_t)y * (stride / 4) + (size_t)x : morton(x, y, pow2_up(w), pow2_up(h)), s);
+		else if (stride)
 			texel(d, stride, x, y, s);
 		else if (kind == 4)
 			texel(d + morton(x, y, pow2_up(w), pow2_up(h)) * 4, 0, 0, 0, s);

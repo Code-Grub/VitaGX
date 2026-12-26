@@ -27,6 +27,7 @@ unsafe homebrew turned on, and nothing else.
 | `vgx_mipmap.vpk` | VGXI00001 | Mipmaps: 17 self-checking tests in one app |
 | `vgx_memtest.vpk` | VGXA00001 | GPU memory: 6 self-checking tests in one app |
 | `vgx_msaa.vpk` | VGXE00001 | MSAA: 14 self-checking tests in one app |
+| `vgx_palette.vpk` | VGXO00001 | Palette textures: 9 self-checking tests in one app |
 | `vgx_bench.vpk` | VGXB00001 | Stage 3 bench, vgx build: frame times for 14 scenes |
 | `vgl_bench.vpk` | VGXB00002 | Stage 3 bench, vitaGL build: the same scenes through vitaGL, for comparison |
 
@@ -46,6 +47,28 @@ too: it should still pass 15 of 15.
 On Dec 22 (vcg milestone 3) every `.vpk` here had its icon rewritten
 without an embedded metadata block; the programs inside are unchanged, so
 nothing needs reinstalling.
+
+## Palette texture test pack (VGXO00001): passed 9 of 9 in hardware run 47
+
+Install `vgx_palette.vpk` and launch "vgx palette tests". The result
+screen stays up until you press START, and shows one 16-color texture in
+four palettes. Results file: `ux0:data/vgx/VGXO00001/results.txt`.
+`tests/host` runs the same pack on a software GPU (`sim2d_palette`), and
+checks where texels go in memory (`texture`).
+
+| # | Name | What it checks |
+|---|---|---|
+| 1 | 256 COLORS | P8 at seven sizes, linear and swizzled, every pixel |
+| 2, 3 | 16 COLORS | P4 the same way, odd sizes and gaps between rows included; a wrong pixel is logged with the color it shows |
+| 4 | MIPMAPS | Every level of eight textures, each with its own texels |
+| 5 | FILTER | Linear filtering against an RGBA8 texture with the same picture |
+| 6 | PALETTE SWAP | One texture in five palettes and back to its own in one frame |
+| 7 | CHANGED COLORS | Part of a palette changed between frames |
+| 8 | MEMORY AND TIME | Memory of 512x512 in each format; the times are for the log |
+| 9 | REFUSED | Seven calls that must return an error |
+
+All 9 passed at the first run. The memory, mipmap, DXT, MSAA, render to
+texture, stage 2 and 2D packs passed again in run 48.
 
 ## MSAA test pack (VGXE00001): passed 14 of 14 in hardware run 44
 

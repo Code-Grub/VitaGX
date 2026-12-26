@@ -327,6 +327,95 @@ static void test_lod(void)
 	CHECK(vgxTextureSetLod(&t, SCE_GXM_TEXTURE_MIP_FILTER_ENABLED, 0) < 0);
 }
 
+#define P4 SCE_GXM_TEXTURE_FORMAT_P4_ABGR
+#define P8 SCE_GXM_TEXTURE_FORMAT_P8_ABGR
+
+static unsigned int nibble(const vgxTexture *t, unsigned int i)
+{
+	return ((const uint8_t *)t->data)[i / 2] >> (i & 1) * 4 & 15;
+}
+
+static void test_palette_texels(void)
+{
+	vgxTexture t;
+	/* 6x3 texels numbered from the top left, two per byte, low bits first. */
+	static const uint8_t src[9] = { 0x10, 0x32, 0x54, 0x76, 0x98, 0xBA, 0xDC, 0xFE, 0x10 };
+	CHECK(init(&t, 6, 3, P4, VGX_TEX_LINEAR) == 0);
+	CHECK(t.bytesPerTexel == 0 && t.blockW == 2 && t.blockH == 1 && t.blockBytes == 1);
+	CHECK(t.stride == 4 && t.paletteSize == 16);  /* rows of 8 texels */
+	CHECK(vgxTextureUpload(&t, src, 0) == 0);
+	for (unsigned int i = 0; i < 18; i++)
+		CHECK(nibble(&t, i / 6 * 8 + i % 6) == (i & 15));
+	vgxTextureFree(&t);
+
+	/* 5 wide: the last texel has a byte of its own. */
+	static const uint8_t odd[6] = { 0x10, 0x32, 0xF4, 0x65, 0x87, 0xF9 };
+	CHECK(init(&t, 5, 2, P4, VGX_TEX_LINEAR) == 0);
+	CHECK(vgxTextureUpload(&t, odd, 0) == 0);
+	for (unsigned int i = 0; i < 10; i++)
+		CHECK(nibble(&t, i / 5 * 8 + i % 5) == i);
+	vgxTextureFree(&t);
+
+	/* Swizzled 4x4: Morton order, y in bit 0, with and without a gap
+	 * between the source's rows. */
+	static const uint8_t sq[8] = { 0x10, 0x32, 0x54, 0x76, 0x98, 0xBA, 0xDC, 0xFE };
+	static const uint8_t gap[12] = { 0x10, 0x32, 0, 0x54, 0x76, 0, 0x98, 0xBA, 0, 0xDC, 0xFE, 0 };
+	static const uint8_t order[16] = { 0, 4, 1, 5, 8, 12, 9, 13, 2, 6, 3, 7, 10, 14, 11, 15 };
+	for (int k = 0; k < 2; k++) {
+		CHECK(init(&t, 4, 4, P4, VGX_TEX_SWIZZLED) == 0);
+		CHECK(vgxTextureUpload(&t, k ? gap : sq, k ? 3 : 0) == 0);
+		for (unsigned int i = 0; i < 16; i++)
+			CHECK(nibble(&t, i) == order[i]);
+		vgxTextureFree(&t);
+	}
+
+	/* P8 is like any other format of one byte per texel. */
+	CHECK(init(&t, 6, 3, P8, VGX_TEX_LINEAR) == 0);
+	CHECK(t.bytesPerTexel == 1 && t.blockW == 1 && t.stride == 8 && t.paletteSize == 256);
+	vgxTextureFree(&t);
+	CHECK(init(&t, 100, 52, P4, VGX_TEX_SWIZZLED) == -1);
+
+	/* Upload makes every level, into memory that is just large enough
+	 * (ASan watches): 1x4, 1x2 and 1x1 texels are 2, 1 and 1 bytes. */
+	static const uint8_t column[4] = { 1, 2, 3, 4 };
+	CHECK(vgxTextureInitMips(&t, 1, 4, P4, VGX_TEX_SWIZZLED, VGX_MEM_RAM, 0) == 0 && t.mipCount == 3);
+	for (unsigned int l = 0; l < 3; l++)
+		CHECK(vgxTextureUploadLevel(&t, l, column, 0) == 0);
+	static const uint8_t want[4] = { 0x21, 0x43, 0x21, 0x01 };
+	CHECK(memcmp(t.data, want, 4) == 0);
+	vgxTextureFree(&t);
+}
+
+static void test_palettes(void)
+{
+	static uint32_t c[300];
+	static _Alignas(64) uint32_t other[16];
+	vgxTexture t;
+	for (unsigned int i = 0; i < 300; i++)
+		c[i] = i * 0x01020304u + 1;
+	CHECK(init(&t, 8, 8, P8, VGX_TEX_SWIZZLED) == 0);
+	CHECK(t.palette && t.palette[0] == 0 && t.palette[255] == 0 && g.palette == t.palette);
+	CHECK(vgxTextureUploadPalette(&t, 0, c, 256) == 0 && memcmp(t.palette, c, 1024) == 0);
+	CHECK(vgxTextureUploadPalette(&t, 250, c, 6) == 0);
+	CHECK(t.palette[249] == c[249] && t.palette[250] == c[0] && t.palette[255] == c[5]);
+	CHECK(vgxTextureUploadPalette(&t, 250, c, 7) == -1);
+	CHECK(vgxTextureUploadPalette(&t, 257, c, 0) == -1);
+	CHECK(vgxTextureUploadPalette(&t, 4, c, 0xFFFFFFFFu) == -1);
+	CHECK(vgxTextureUploadPalette(&t, 0, NULL, 1) == -1);
+	CHECK(vgxTextureUsePalette(&t, other) == 0 && g.palette == other);
+	CHECK(vgxTextureUsePalette(&t, other + 1) < 0 && g.palette == other);
+	CHECK(vgxTextureUsePalette(&t, NULL) == 0 && g.palette == t.palette);
+	vgxTextureFree(&t);
+	CHECK(t.palette == NULL && t.paletteSize == 0);
+
+	CHECK(init(&t, 8, 8, RGBA8, VGX_TEX_SWIZZLED) == 0 && !t.palette && !t.paletteSize);
+	CHECK(vgxTextureUploadPalette(&t, 0, c, 1) == -1 && vgxTextureUsePalette(&t, other) == -1);
+	vgxTextureFree(&t);
+	CHECK(vgxTextureInitMips(&t, 8, 8, P8, VGX_TEX_SWIZZLED, VGX_MEM_RAM, 0) == 0);
+	CHECK(t.mipCount == 4 && vgxTextureGenerateMips(&t) == -1);
+	vgxTextureFree(&t);
+}
+
 int main(void)
 {
 	CHECK(vgxi_DrawInit() == 0);
@@ -339,6 +428,8 @@ int main(void)
 	test_mip_places();
 	test_generate();
 	test_lod();
+	test_palette_texels();
+	test_palettes();
 	vgxi_DrawFini();
 	if (g_fail) {
 		printf("%d checks failed\n", g_fail);

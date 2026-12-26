@@ -125,6 +125,19 @@ target_link_options(sim2d_msaa PRIVATE -fsanitize=address,undefined)
 target_link_libraries(sim2d_msaa m)
 add_test(NAME sim2d_msaa COMMAND sim2d_msaa)
 
+# The palette texture test pack (examples/palette/main.c) on the same
+# stand-in, with the real vgx_mem.c: palettes need its alignment.
+add_executable(sim2d_palette ${ROOT}/examples/palette/main.c sim2d.c memblocks.c
+  ${ROOT}/src/vgx_2d.c ${ROOT}/src/vgx_font8x16.c ${ROOT}/src/vgx_mem.c
+  ${ROOT}/src/vgx_draw.c ${ROOT}/src/vgx_program.c ${ROOT}/src/vgx_texture.c)
+target_include_directories(sim2d_palette PRIVATE
+  ${ROOT}/include ${ROOT}/src ${ROOT}/examples/common ${VITASDK}/arm-vita-eabi/include)
+target_compile_definitions(sim2d_palette PRIVATE SIM_REAL_MEM=1)
+target_compile_options(sim2d_palette PRIVATE -O2 -std=gnu11 -Wall -Wno-unused-parameter -fsanitize=address,undefined)
+target_link_options(sim2d_palette PRIVATE -fsanitize=address,undefined)
+target_link_libraries(sim2d_palette m)
+add_test(NAME sim2d_palette COMMAND sim2d_palette)
+
 # The memory test pack (examples/memtest/main.c) on the same stand-in, with
 # the real vgx_mem.c.
 add_executable(sim2d_memtest ${ROOT}/examples/memtest/main.c sim2d.c memblocks.c
