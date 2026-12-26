@@ -31,6 +31,16 @@ typedef struct {
 	const void *stream[VGX_MAX_STREAMS];
 	SceGxmTexture tex[VGX_MAX_TEXTURE_UNITS];
 	float vertexUniforms[64];
+	/* Per face, [0] front and [1] back, as last written. */
+	struct {
+		SceGxmStencilFunc func;
+		SceGxmStencilOp fail, depthFail, depthPass;
+		unsigned int compareMask, writeMask, ref;
+	} stencil[2];
+	SceGxmDepthFunc depthFunc[2];
+	SceGxmDepthWriteMode depthWrite[2];
+	SceGxmTwoSidedMode twoSided;
+	int setStencil;   /* stencil func calls, both faces */
 	int padOddArrays; /* stand-in layout: pad arrays of odd-sized vectors */
 
 	/* Every sceGxmDraw, in order (the first STANDIN_DRAW_LOG of them). */

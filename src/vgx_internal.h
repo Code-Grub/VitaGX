@@ -62,8 +62,8 @@ vgxRenderTarget *vgxi_DrawTarget(void);
  * NULL cancels. vgxi_FlushPending runs it now if set. */
 void vgxi_SetPending(void (*fn)(void));
 void vgxi_FlushPending(void);
-/* Bumped by every public state call (bind, blend, depth, cull, viewport,
- * scissor), so a caller can tell whether anyone changed state since it
+/* Bumped by every public state call (bind, blend, depth, stencil, cull,
+ * viewport, scissor), so a caller can tell whether anyone changed state since it
  * last looked. */
 unsigned int vgxi_StateSerial(void);
 

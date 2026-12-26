@@ -15,18 +15,19 @@ test means is in `docs/testing.md`.
 | Cube demo (with the default splash) | VGXC00001 | runs at 60 fps | 1, 31, 33 |
 | Cube demo, red/blue swap shader | VGXC00002 | pass | 1 |
 | Shader test pack (gxptool) | VGXT00001 | 18 of 18 | 9, 31, 33 |
-| Stage 2: buffers, textures, programs, state | VGXS00001 | 15 of 15 | 4, 16, 17, 31, 33 |
-| Render to texture | VGXR00001 | 11 of 11 | 5, 16, 17, 31, 33 |
+| Stage 2: buffers, textures, programs, state | VGXS00001 | 15 of 15 | 4, 16, 17, 31, 33, 36 |
+| Render to texture | VGXR00001 | 11 of 11 | 5, 16, 17, 31, 33, 36 |
 | vcg fragment shaders | VGXV00001 | 18 of 18 | 8, 16, 17, 31, 33 |
 | vcg vertex shaders | VGXW00001 | 23 of 23 | 12, 16, 17, 31, 33 |
 | Bench, vgx | VGXB00001 | all 14 scenes | 14 to 17, 31, 33 |
 | Bench, vitaGL (comparison only) | VGXB00002 | all 7 scenes | 15 to 17, 31 |
-| 2D API (vgx2d) | VGXD00001 | 20 of 20 | 17, 31, 33 |
+| 2D API (vgx2d) | VGXD00001 | 20 of 20 | 17, 31, 33, 36 |
 | vcg control flow and maths | VGXF00001 | 18 of 18 | 22, 31, 33 |
 | Maths (vgx_math, NEON) | VGXM00001 | 18 of 18 | 23, 31, 33 |
 | Speed features (batching, uniform skip) | VGXP00001 | 7 of 7 scenes | 25, 26, 31, 33 |
 | Speed features with the profiler | VGXP00001 | 8 of 8 scenes | 25, 26, 31, 33 |
 | Start-up splash | VGXL00001 | 5 of 5 | 27, 31, 33 |
+| Stencil | VGXN00001 | 13 of 13 | 35, 36 |
 
 ## Numbers worth knowing
 
@@ -71,6 +72,8 @@ up, each now handled in the code:
 - Vertex shaders must not use `i3` (runs 10 to 12).
 - Texture swizzle puts y in the lowest bit; `SCE_GXM_CULL_CW`/`CCW` name
   NDC winding (run 2).
+- In two-sided mode GXM's front faces are the clockwise ones in NDC, the
+  opposite of vgx's and GL's, so vgx hands it the two swapped (run 35).
 - GXM's scissor (region clip) snaps outward to a 32 px grid (run 3).
 - `sceGxmTextureSetMagFilter` returns success but leaves the mag filter
   bits alone, so vgx writes them itself (runs 3 and 4).
@@ -114,3 +117,5 @@ up, each now handled in the code:
 | 22 | vcg control flow pack | 18 of 18 |
 | 23 | maths pack | 18 of 18 |
 | 24 | release pass: all ten release apps from vgx-0.1.0 | every app passes, pictures identical to earlier runs; the bench passed on its one retry |
+| 35 | stencil pack | 11 of 13 (front and back faces swapped) |
+| 36 | stencil pack, render to texture, stage 2, 2D | all pass: 13 of 13, 11 of 11, 15 of 15, 20 of 20 |

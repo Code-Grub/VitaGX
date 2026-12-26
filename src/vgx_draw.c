@@ -2,8 +2,8 @@
  * vgx render state and draw calls.
  * Copyright (c) 2026 the vgx contributors. zlib license, see LICENSE.
  *
- * Fixed-function state (depth, cull, viewport, scissor) is kept here and
- * written to the GXM context when it changes during a scene, and all of it
+ * Fixed-function state (depth, stencil, cull, viewport, scissor) is kept
+ * here and written to the GXM context when it changes during a scene, and all of it
  * again when a scene begins (viewport and scissor reset to the whole
  * target first).
  *
@@ -48,6 +48,13 @@
 /* Sequential indices for vgxDrawArrays. */
 #define SEQ_INDEX_COUNT 65536
 
+/* Stencil state of one face. */
+typedef struct {
+	SceGxmStencilFunc func;
+	SceGxmStencilOp fail, depthFail, depthPass;
+	unsigned char ref, compareMask, writeMask;
+} StencilFace;
+
 static struct {
 	vgxRenderTarget *target;     /* open scene, or NULL */
 
@@ -61,6 +68,8 @@ static struct {
 	int depthTest;
 	SceGxmDepthFunc depthFunc;
 	int depthWrite;
+	int stencilTest;
+	StencilFace stencil[2];      /* front, back */
 	vgxCullMode cull;
 
 	int vpX, vpY;
@@ -193,11 +202,20 @@ void vgxInvalidateState(void)
 	vgxi_StateInvalidate();
 }
 
+/* Every fragment passes and the buffer is left alone. */
+static const StencilFace kStencilPass = {
+	SCE_GXM_STENCIL_FUNC_ALWAYS,
+	SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP,
+	0, 0xFF, 0xFF,
+};
+
 static void defaults(void)
 {
 	d.depthTest = 1;
 	d.depthFunc = SCE_GXM_DEPTH_FUNC_LESS_EQUAL;
 	d.depthWrite = 1;
+	d.stencilTest = 0;
+	d.stencil[0] = d.stencil[1] = kStencilPass;
 	d.cull = VGX_CULL_NONE;
 }
 
@@ -262,9 +280,42 @@ static void apply_depth(SceGxmContext *ctx)
 {
 	/* A target made without a depth buffer ignores the depth state. */
 	int has = d.target && d.target->hasDepth;
-	sceGxmSetFrontDepthFunc(ctx, has && d.depthTest ? d.depthFunc : SCE_GXM_DEPTH_FUNC_ALWAYS);
-	sceGxmSetFrontDepthWriteEnable(ctx, has && d.depthWrite ? SCE_GXM_DEPTH_WRITE_ENABLED
-	                                                        : SCE_GXM_DEPTH_WRITE_DISABLED);
+	SceGxmDepthFunc func = has && d.depthTest ? d.depthFunc : SCE_GXM_DEPTH_FUNC_ALWAYS;
+	SceGxmDepthWriteMode write = has && d.depthWrite ? SCE_GXM_DEPTH_WRITE_ENABLED
+	                                                 : SCE_GXM_DEPTH_WRITE_DISABLED;
+	sceGxmSetFrontDepthFunc(ctx, func);
+	sceGxmSetFrontDepthWriteEnable(ctx, write);
+	/* Read only in two-sided mode (see apply_stencil). */
+	sceGxmSetBackDepthFunc(ctx, func);
+	sceGxmSetBackDepthWriteEnable(ctx, write);
+}
+
+static int stencil_same(const StencilFace *a, const StencilFace *b)
+{
+	return a->func == b->func && a->fail == b->fail && a->depthFail == b->depthFail &&
+	       a->depthPass == b->depthPass && a->ref == b->ref &&
+	       a->compareMask == b->compareMask && a->writeMask == b->writeMask;
+}
+
+static void apply_stencil(SceGxmContext *ctx)
+{
+	/* A target made without a stencil buffer ignores the stencil state. */
+	int on = d.target && d.target->hasDepth && d.stencilTest;
+	/* GXM's front faces are the clockwise ones in NDC, vgx's back: with the
+	 * two passed straight through, hardware run 35 had them swapped. */
+	const StencilFace *f = on ? &d.stencil[1] : &kStencilPass;
+	const StencilFace *b = on ? &d.stencil[0] : &kStencilPass;
+
+	sceGxmSetFrontStencilFunc(ctx, f->func, f->fail, f->depthFail, f->depthPass,
+	                          f->compareMask, f->writeMask);
+	sceGxmSetFrontStencilRef(ctx, f->ref);
+	sceGxmSetBackStencilFunc(ctx, b->func, b->fail, b->depthFail, b->depthPass,
+	                         b->compareMask, b->writeMask);
+	sceGxmSetBackStencilRef(ctx, b->ref);
+	/* GXM uses the front state for every triangle unless two-sided mode is
+	 * on, so that is on only while the faces differ. */
+	sceGxmSetTwoSidedEnable(ctx, stencil_same(f, b) ? SCE_GXM_TWO_SIDED_DISABLED
+	                                                : SCE_GXM_TWO_SIDED_ENABLED);
 }
 
 static void apply_cull(SceGxmContext *ctx)
@@ -339,6 +390,7 @@ void vgxi_StateBeginScene(vgxRenderTarget *t)
 	d.scissor = 0;
 	apply_depth(ctx);
 	apply_cull(ctx);
+	apply_stencil(ctx);
 	apply_viewport(ctx);
 	apply_scissor(ctx);
 }
@@ -471,6 +523,67 @@ void vgxSetCullMode(vgxCullMode mode)
 	d.cull = mode;
 	if (d.target)
 		apply_cull(vgxi_Context());
+}
+
+void vgxSetStencilTest(int enable)
+{
+	if (d.stencilTest == (enable != 0)) {
+		state_change(0);
+		return;
+	}
+	STATE_CHANGE();
+	d.stencilTest = enable != 0;
+	if (d.target)
+		apply_stencil(vgxi_Context());
+}
+
+/* Take next as the stencil state of both faces, if it is a change. */
+static void set_stencil(const StencilFace next[2])
+{
+	if (stencil_same(&next[0], &d.stencil[0]) && stencil_same(&next[1], &d.stencil[1])) {
+		state_change(0);
+		return;
+	}
+	STATE_CHANGE();
+	d.stencil[0] = next[0];
+	d.stencil[1] = next[1];
+	if (d.target)
+		apply_stencil(vgxi_Context());
+}
+
+/* 1 when a call for face covers face i (0 front, 1 back). */
+static int face_covers(vgxFace face, int i)
+{
+	return face == VGX_FACE_BOTH || face == (i ? VGX_FACE_BACK : VGX_FACE_FRONT);
+}
+
+void vgxSetStencilFunc(vgxFace face, SceGxmStencilFunc func, unsigned int ref,
+                       unsigned int compareMask, unsigned int writeMask)
+{
+	StencilFace next[2] = { d.stencil[0], d.stencil[1] };
+	for (int i = 0; i < 2; i++) {
+		if (!face_covers(face, i))
+			continue;
+		next[i].func = func;
+		next[i].ref = (unsigned char)ref;
+		next[i].compareMask = (unsigned char)compareMask;
+		next[i].writeMask = (unsigned char)writeMask;
+	}
+	set_stencil(next);
+}
+
+void vgxSetStencilOp(vgxFace face, SceGxmStencilOp stencilFail,
+                     SceGxmStencilOp depthFail, SceGxmStencilOp depthPass)
+{
+	StencilFace next[2] = { d.stencil[0], d.stencil[1] };
+	for (int i = 0; i < 2; i++) {
+		if (!face_covers(face, i))
+			continue;
+		next[i].fail = stencilFail;
+		next[i].depthFail = depthFail;
+		next[i].depthPass = depthPass;
+	}
+	set_stencil(next);
 }
 
 void vgxSetViewport(int x, int y, unsigned int w, unsigned int h)
@@ -949,6 +1062,8 @@ struct vgxiSavedState {
 	SceGxmBlendInfo blend;
 	int depthTest, depthWrite;
 	SceGxmDepthFunc depthFunc;
+	int stencilTest;
+	StencilFace stencil[2];
 	vgxCullMode cull;
 	int vpX, vpY;
 	unsigned int vpW, vpH;
@@ -970,6 +1085,8 @@ vgxiSavedState *vgxi_StateSave(void)
 	saved.depthTest = d.depthTest;
 	saved.depthWrite = d.depthWrite;
 	saved.depthFunc = d.depthFunc;
+	saved.stencilTest = d.stencilTest;
+	memcpy(saved.stencil, d.stencil, sizeof(saved.stencil));
 	saved.cull = d.cull;
 	saved.vpX = d.vpX;
 	saved.vpY = d.vpY;
@@ -980,7 +1097,8 @@ vgxiSavedState *vgxi_StateSave(void)
 	saved.scY = d.scY;
 	saved.scW = d.scW;
 	saved.scH = d.scH;
-	/* The overlay draws on the whole screen. */
+	/* The overlay draws on the whole screen, whatever the stencil holds. */
+	vgxSetStencilTest(0);
 	vgxSetViewport(0, 0, 0, 0);
 	vgxSetScissor(0, 0, 0, 0, 0);
 	return &saved;
@@ -998,6 +1116,8 @@ void vgxi_StateRestore(vgxiSavedState *st)
 	d.depthTest = st->depthTest;
 	d.depthWrite = st->depthWrite;
 	d.depthFunc = st->depthFunc;
+	d.stencilTest = st->stencilTest;
+	memcpy(d.stencil, st->stencil, sizeof(d.stencil));
 	d.cull = st->cull;
 	d.vpX = st->vpX;
 	d.vpY = st->vpY;
@@ -1015,6 +1135,7 @@ void vgxi_StateRestore(vgxiSavedState *st)
 		SceGxmContext *ctx = vgxi_Context();
 		apply_depth(ctx);
 		apply_cull(ctx);
+		apply_stencil(ctx);
 		apply_viewport(ctx);
 		apply_scissor(ctx);
 	}
