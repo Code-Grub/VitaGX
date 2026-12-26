@@ -18,9 +18,9 @@ unsafe homebrew turned on, and nothing else.
 | `vgx_stage2.vpk` | VGXS00001 | The stage 2 drawing API: 15 self-checking tests in one app |
 | `vgx_rtt.vpk` | VGXR00001 | Render to texture (offscreen targets): 11 self-checking tests in one app |
 | `vgx_vcgtest.vpk` | VGXV00001 | The vcg shader compiler: 18 self-checking tests and a run 6 replay probe in one app |
-| `vgx_vcgvert.vpk` | VGXW00001 | vcg vertex shaders (milestone 3): 23 self-checking tests and 7 probes in one app |
+| `vgx_vcgvert.vpk` | VGXW00001 | vcg vertex shaders (milestone 3): 24 self-checking tests and 7 probes in one app |
 | `vgx_sprite2d.vpk` | VGXD00001 | The 2D API (vgx2d): 20 self-checking tests in one app |
-| `vgx_vcgflow.vpk` | VGXF00001 | vcg milestone 4 (comparisons, branches, loops, discard, lighting maths, computed texture reads): 18 self-checking tests and 4 probes in one app |
+| `vgx_vcgflow.vpk` | VGXF00001 | vcg milestone 4 (comparisons, branches, loops, discard, lighting maths, computed texture reads, sin and cos): 20 self-checking tests and 3 probes in one app |
 | `vgx_mathtest.vpk` | VGXM00001 | NEON maths (vgx_math.h): 18 self-checking tests of the C and NEON versions, then C against NEON timings |
 | `vgx_stencil.vpk` | VGXN00001 | Stencil: 13 self-checking tests in one app |
 | `vgx_dxt.vpk` | VGXU00001 | DXT1, DXT3 and DXT5 textures: 15 self-checking tests in one app |
@@ -273,7 +273,15 @@ versions passed the same checks in run 23 and gave the same bits as NEON,
 so this needs no rerun; the rebuilt pack's DISPATCH note now reads
 `PUBLIC = neon, c for mul_vec4 and quat_mul`.
 
-## vcg M4 test pack (VGXF00001): passed 18 of 18 in hardware run 22
+## vcg M4 test pack (VGXF00001): passed 20 of 20 in hardware run 41
+
+Run 41 (Dec 26) added two tests after the probes: SIN COS TAN draws `sin`
+and `cos` from -10 to 10 radians and `tan` from -0.7 to 0.7, and TRIG ERROR
+draws three formulas that should come to 0, times 2000, so that an error of
+0.000006 fails. The vertex pack (VGXW00001) got TRIG, its test 31, in the
+same run, and smaller tiles in run 42 to make room for it. The apps ran from
+the installed title VGXR00001. The rest of this section is about the 18
+tests before those.
 
 Fragment shaders built by vcg milestone 4. New title, so install
 `vgx_vcgflow.vpk` by hand once in VitaShell; after that the relay can run

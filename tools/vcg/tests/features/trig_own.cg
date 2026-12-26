@@ -1,0 +1,10 @@
+// a shader's own sin goes before vcg's
+float sin(float x)
+{
+	return x * 0.25;
+}
+
+float4 main(float4 a : TEXCOORD0) : COLOR
+{
+	return float4(sin(a.x), a.yzw);
+}

@@ -35,6 +35,7 @@
  *   ux0:data/vgx/VGXW00001/results.txt  every launch
  *   ux0:data/vgx/VGXW00001/log.txt      relay runs (see vgx_test.h)
  */
+#include <math.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <string.h>
@@ -65,6 +66,7 @@ SHADER(imgui_v) SHADER(lcd3x_v) SHADER(sharp_bilinear_simple_v) SHADER(sharp_bil
 SHADER(fxaa_v) SHADER(xbr_2x_fast_v) SHADER(xbr_2x_noblend_v)
 /* vcg: extra vertex shaders */
 SHADER(x_layout_v) SHADER(x_consts_v) SHADER(x_mulmv_v) SHADER(x_math_v) SHADER(x_sub_v)
+SHADER(x_trig_v)
 /* Hardware run 10 probes (see the probe tests below): test 22's shader as
  * run 10 had it, and hand-written short-form shaders that take its steps
  * apart */
@@ -213,7 +215,7 @@ struct Test {
 };
 
 #define TILE_W 128
-#define TILE_H 64
+#define TILE_H 48
 
 /* The transform every matrix shader gets, as row-vector math
  * (out = (x, y, z, 1) * M, M[row][col]): out.x = 0.5y + 0.1,
@@ -372,6 +374,17 @@ static void ex_math(const Test *t, float u, float v, float sx, float sy, float o
 	mix(c, 1.0f / k[0], k[1] / k[2], o);
 }
 
+/* x_trig: color (sin A.x, cos A.y, sin color.x, tan A.z), texcoord
+ * (cos color.y, sin(color.z + A.w)), all halved plus 0.5 */
+static void ex_trig(const Test *t, float u, float v, float sx, float sy, float o[4])
+{
+	(void)u; (void)v; (void)sx; (void)sy;
+	const float *a = U(t, 0), *k = t->color;
+	float c[4];
+	set4(c, sinf(a[0]) * 0.5f + 0.5f, cosf(a[1]) * 0.5f + 0.5f, sinf(k[0]) * 0.5f + 0.5f, tanf(a[2]) * 0.5f + 0.5f);
+	mix(c, cosf(k[1]) * 0.5f + 0.5f, sinf(k[2] + a[3]) * 0.5f + 0.5f, o);
+}
+
 /* x_sub: color = A - color, texcoord = 1 - tc */
 static void ex_sub(const Test *t, float u, float v, float sx, float sy, float o[4])
 {
@@ -526,6 +539,9 @@ static Test kTests[] = {
 	{ "FRC I1", "probe: test 27's steps with i1 in place of i3: (frac, uB.w * 3 / 4, 3 / 4, uB.w)",
 	  p_frc_i1_v_gxp, f_col_gxp, "aPosition", NULL, NULL, 3, "wvp", MAT_VM,
 	  { 0 }, { { "uB", VS, 4, { 0.1f, 0.5f, 0.25f, 0.95f } } }, ex_frc_lit, 0, 1 },
+	{ "TRIG", "vcg: sin, cos and tan of uniforms and of an attribute + f_mix",
+	  x_trig_v_gxp, f_mix_gxp, "aPosition", "aColor", NULL, 3, "wvp", MAT_VM,
+	  { 7.5f, -4.0f, 1.25f, 1.0f }, { { "uA", VS, 4, { -2.0f, 11.0f, 0.6f, 20.0f } } }, ex_trig },
 };
 #define TEST_COUNT ((int)(sizeof(kTests) / sizeof(kTests[0])))
 
@@ -671,7 +687,7 @@ static int check(Test *t)
 	return t->bad == 0;
 }
 
-/* Result screen: 6 tiles across, 5 rows. Under each tile: the number and
+/* Result screen: 6 tiles across, 6 rows. Under each tile: the number and
  * name (2x), then PASS/FAIL (2x) and a note (1x) on one line. */
 static void draw_labels(void)
 {
@@ -723,7 +739,7 @@ int main(void)
 
 	for (int i = 0; i < TEST_COUNT; i++) {
 		kTests[i].x = 16 + (i % 6) * 156;
-		kTests[i].y = 32 + (i / 6) * 96;
+		kTests[i].y = 32 + (i / 6) * 84;
 	}
 
 	vgxRenderTarget *screen = vgxGetScreen();

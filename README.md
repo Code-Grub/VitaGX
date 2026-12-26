@@ -124,7 +124,7 @@ No Vita needed. Each runs with `ctest`:
 | Suite | Tests | What it checks |
 |---|---|---|
 | `tools/gxptool` | 70 | assembling, disassembling and evaluating shaders |
-| `tools/vcg` | 288 | compiling, comparing with Sony output, running shaders |
+| `tools/vcg` | 303 | compiling, comparing with Sony output, running shaders |
 | `tests/host` | 15 | the draw path, batching, vgx2d and test packs against a stand-in GXM |
 
 ```sh
@@ -246,8 +246,8 @@ What vcg understands:
 - **Built-ins:** `tex2D` (also at computed coordinates), `mul`, `dot`,
   `cross`, `min`, `max`, `clamp`, `saturate`, `lerp`, `step`,
   `smoothstep`, `abs`, `sign`, `frac`, `floor`, `ceil`, `rcp`, `rsqrt`,
-  `sqrt`, `exp`, `exp2`, `log`, `log2`, `pow`, `normalize`, `length`,
-  `distance`, `reflect`, `any`, `all`.
+  `sqrt`, `exp`, `exp2`, `log`, `log2`, `pow`, `sin`, `cos`, `tan`,
+  `normalize`, `length`, `distance`, `reflect`, `any`, `all`.
 
 Anything outside that gives a clear error, not wrong code. The full
 language, and how it compiles: `tools/vcg/README.md`. Writing shaders by
@@ -255,8 +255,7 @@ hand in gxptool's short form: `tools/gxptool/README.md`.
 
 ## Limits and known gaps
 
-- **vcg:** no half-precision maths (computed as float), no `sin`, `cos`
-  or `tan`, no loops whose count is only known at run time, no arrays or
+- **vcg:** no half-precision maths (computed as float), no loops whose count is only known at run time, no arrays or
   indexing by a computed value, no textures in vertex shaders, and no
   `discard` in the same shader as a texture read at computed
   coordinates. Shaders that need the hardware's `dual` instruction forms

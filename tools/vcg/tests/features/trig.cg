@@ -1,0 +1,9 @@
+// sin, cos and tan of varyings, uniforms and constants
+float4 main(float4 a : TEXCOORD0, float4 b : TEXCOORD1, uniform float4 u) : COLOR
+{
+	float2 s = sin(a.xy * 6.0);
+	float3 c = cos(float3(b.x * 6.0, u.x, -a.z));
+	float t = tan(b.y * 0.5);
+	float k = sin(1.0) + cos(0.0) + tan(0.5);
+	return float4(s.x, s.y + c.x, c.y - c.z, t + k);
+}

@@ -16,13 +16,13 @@ test means is in `docs/testing.md`.
 | Cube demo, red/blue swap shader | VGXC00002 | pass | 1 |
 | Shader test pack (gxptool) | VGXT00001 | 18 of 18 | 9, 31, 33 |
 | Stage 2: buffers, textures, programs, state | VGXS00001 | 15 of 15 | 4, 16, 17, 31, 33, 36, 37, 39, 40 |
-| Render to texture | VGXR00001 | 11 of 11 | 5, 16, 17, 31, 33, 36 to 40 |
+| Render to texture | VGXR00001 | 11 of 11 | 5, 16, 17, 31, 33, 36 to 41 |
 | vcg fragment shaders | VGXV00001 | 18 of 18 | 8, 16, 17, 31, 33 |
-| vcg vertex shaders | VGXW00001 | 23 of 23 | 12, 16, 17, 31, 33 |
+| vcg vertex shaders | VGXW00001 | 24 of 24 | 12, 16, 17, 31, 33, 41, 42 |
 | Bench, vgx | VGXB00001 | all 14 scenes | 14 to 17, 31, 33 |
 | Bench, vitaGL (comparison only) | VGXB00002 | all 7 scenes | 15 to 17, 31 |
 | 2D API (vgx2d) | VGXD00001 | 20 of 20 | 17, 31, 33, 36, 37, 39, 40 |
-| vcg control flow and maths | VGXF00001 | 18 of 18 | 22, 31, 33 |
+| vcg control flow and maths | VGXF00001 | 20 of 20 | 22, 31, 33, 41 |
 | Maths (vgx_math, NEON) | VGXM00001 | 18 of 18 | 23, 31, 33 |
 | Speed features (batching, uniform skip) | VGXP00001 | 7 of 7 scenes | 25, 26, 31, 33 |
 | Speed features with the profiler | VGXP00001 | 8 of 8 scenes | 25, 26, 31, 33 |
@@ -83,6 +83,9 @@ up, each now handled in the code:
 - DXT3 and DXT5 blocks with color0 <= color1 are decoded in DXT1's
   three-color mode, though both formats always mean four colors. vgx turns
   such blocks round as it uploads them.
+- vcg's `sin` and `cos` keep sin2 + cos2 = 1 and the double angle formulas
+  to about 0.000006 from -6 to 7 radians, the finest the test can see (run
+  41).
 - Allocating and freeing a 1 MiB kernel block with its GPU mapping takes
   about 18 ms; a 256-byte part of a shared one about 8 us (run 40).
 - Textures and render targets work at any 64-byte step in a block, and the
@@ -155,3 +158,5 @@ up, each now handled in the code:
 | 38 | DXT pack with an RGBA8 control, render to texture | 15 of 15, 11 of 11 |
 | 39 | mipmap pack, DXT, render to texture, stage 2, 2D | all pass: 17 of 17, 15 of 15, 11 of 11, 15 of 15, 20 of 20 |
 | 40 | memory pack, mipmaps, DXT, stencil, render to texture, stage 2, 2D | all pass: 6 of 6, 17 of 17, 15 of 15, 13 of 13, 11 of 11, 15 of 15, 20 of 20 |
+| 41 | vcg control flow and vertex packs with `sin`, `cos`, `tan`; render to texture | all pass: 20 of 20, 24 of 24, 11 of 11 |
+| 42 | vcg vertex pack, smaller tiles | 24 of 24 |

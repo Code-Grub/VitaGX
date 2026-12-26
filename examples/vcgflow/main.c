@@ -20,7 +20,8 @@
  * second control: ClassiCube's Sony-compiled textured_alpha_none_f
  * (BSD 3-clause), which discards; test 10 is vcg's build of the same Cg.
  * The vertex shader is the vcg test pack's (shaders/vcgtest_v.gxs, by
- * hand): it passes the color and the texcoord through. See docs/testing.md.
+ * hand): it passes the color and the texcoord through. The two tests after
+ * the probes, sin, cos and tan, came later. See docs/testing.md.
  *
  * Each result is written before the next test starts, so a GPU hang still
  * leaves the earlier results and names the test that hung:
@@ -64,7 +65,7 @@ static const uint8_t kClear[4] = { 0x20, 0x20, 0x28, 0xFF };
 SHADER(vcgtest_v) SHADER(texture_f) SHADER(textured_alpha_none_f)
 SHADER(f_compare) SHADER(f_logic) SHADER(f_ifelse) SHADER(f_loop) SHADER(f_discard)
 SHADER(f_discard2) SHADER(cc_alpha_f) SHADER(f_expolog) SHADER(f_vector) SHADER(f_deptex)
-SHADER(f_spill) SHADER(f_lit) SHADER(f_lanes)
+SHADER(f_spill) SHADER(f_lit) SHADER(f_lanes) SHADER(f_trig) SHADER(f_trigfine)
 SHADER(p_discard_cfirst_f) SHADER(p_sony_ctl2_f) SHADER(p_sony_ctl6_f)
 
 /* ---- results file (every launch) ---------------------------------- */
@@ -341,6 +342,19 @@ static void ex_expolog(const Test *t, float u, float v, float o[4])
 	set4(o, 0.5f / sqrtf(x + 0.25f), expf(-2.0f * y), logf(1.0f + 1.5f * x) * 0.8f, powf(y, U(t, 0)[0]));
 }
 
+static void ex_trig(const Test *t, float u, float v, float o[4])
+{
+	float x = (u - 0.5f) * U(t, 0)[0], y = (v - 0.5f) * U(t, 0)[0];
+	set4(o, sinf(x) * 0.5f + 0.5f, cosf(y) * 0.5f + 0.5f, tanf((u - 0.5f) * 1.4f) * 0.25f + 0.5f,
+		sinf(x + y) * 0.5f + 0.5f);
+}
+
+static void ex_trigfine(const Test *t, float u, float v, float o[4])
+{
+	(void)t; (void)u; (void)v;
+	set4(o, 0.5f, 0.5f, 0.5f, 0.5f);
+}
+
 static void ex_vector(const Test *t, float u, float v, float o[4])
 {
 	float n[3] = { u - 0.5f, v - 0.5f, U(t, 0)[0] };
@@ -442,6 +456,10 @@ static Test kTests[] = {
 	  p_sony_ctl2_f_gxp, { 1.0f, 0.9f, 0.8f, 0.6f }, { { NULL } }, "tex", ex_ccalpha, 1, 0, 0, 1 },
 	{ "SONY CTL SA6", "probe: test 9's shader with its constant block at sa6 and kill u27_0=0x206",
 	  p_sony_ctl6_f_gxp, { 1.0f, 0.9f, 0.8f, 0.6f }, { { NULL } }, "tex", ex_ccalpha, 1, 0, 0, 1 },
+	{ "SIN COS TAN", "vcg: sin and cos from -10 to 10 radians, tan from -0.7 to 0.7, sin(x + y)",
+	  f_trig_gxp, { 1, 1, 1, 1 }, { { "u", 4, { 20.0f, 0.0f, 0.0f, 0.0f } } }, NULL, ex_trig },
+	{ "TRIG ERROR", "vcg: sin2 + cos2 - 1 and both double angle formulas, times 2000 (one step is 0.000002)",
+	  f_trigfine_gxp, { 1, 1, 1, 1 }, { { "u", 4, { 12.0f, 2000.0f, 0.0f, 0.0f } } }, NULL, ex_trigfine },
 };
 #define TEST_COUNT ((int)(sizeof(kTests) / sizeof(kTests[0])))
 
