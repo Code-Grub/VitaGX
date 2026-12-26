@@ -96,6 +96,17 @@ target_link_options(sim2d_dxt PRIVATE -fsanitize=address,undefined)
 target_link_libraries(sim2d_dxt m)
 add_test(NAME sim2d_dxt COMMAND sim2d_dxt)
 
+# The mipmap test pack (examples/mipmap/main.c) on the same stand-in.
+add_executable(sim2d_mipmap ${ROOT}/examples/mipmap/main.c sim2d.c
+  ${ROOT}/src/vgx_2d.c ${ROOT}/src/vgx_font8x16.c
+  ${ROOT}/src/vgx_draw.c ${ROOT}/src/vgx_program.c ${ROOT}/src/vgx_texture.c)
+target_include_directories(sim2d_mipmap PRIVATE
+  ${ROOT}/include ${ROOT}/src ${VITASDK}/arm-vita-eabi/include)
+target_compile_options(sim2d_mipmap PRIVATE -std=gnu11 -Wall -Wno-unused-parameter -fsanitize=address,undefined)
+target_link_options(sim2d_mipmap PRIVATE -fsanitize=address,undefined)
+target_link_libraries(sim2d_mipmap m)
+add_test(NAME sim2d_mipmap COMMAND sim2d_mipmap)
+
 # The vcg M4 test pack (examples/vcgflow/main.c) with its real shaders run
 # per pixel on gxptool's host evaluator (simflow.c): checks the pack's own
 # expectations against the compiled shaders.

@@ -1,7 +1,8 @@
 /*
  * Host test of vgx's texture memory (src/vgx_texture.c): how much is
  * allocated, and where vgxTextureUpload puts texels and DXT blocks. The
- * block order expected here is the one measured on the Vita. ASan catches
+ * block order and mip level places expected here are the ones measured on
+ * the Vita. ASan catches
  * writes past an allocation.
  *
  * Copyright (c) 2026 the vgx contributors. zlib license, see LICENSE.
@@ -171,6 +172,161 @@ static void test_color_order(void)
 	CHECK(memcmp(got, less, 8) == 0);
 }
 
+static size_t mip_size(unsigned int w, unsigned int h, SceGxmTextureFormat f, vgxTexLayout l,
+                       unsigned int n, unsigned int count)
+{
+	vgxTexture t;
+	g.allocSize = 0;
+	CHECK(vgxTextureInitMips(&t, w, h, f, l, VGX_MEM_RAM, n) == 0);
+	CHECK(t.mipCount == count && g.texMips == count);
+	vgxTextureFree(&t);
+	return g.allocSize;
+}
+
+static void test_mip_sizes(void)
+{
+	vgxTexture t;
+	CHECK(mip_size(64, 64, RGBA8, VGX_TEX_SWIZZLED, 0, 7) == 5461 * 4);
+	CHECK(mip_size(64, 64, RGBA8, VGX_TEX_SWIZZLED, 3, 3) == (4096 + 1024 + 256) * 4);
+	/* Linear rows are at least 8 texels. */
+	CHECK(mip_size(16, 8, RGBA8, VGX_TEX_LINEAR, 0, 5) == (128 + 32 + 16 + 8 + 8) * 4);
+	/* Never less than a block per level. */
+	CHECK(mip_size(8, 8, DXT1, VGX_TEX_SWIZZLED, 0, 4) == (4 + 1 + 1 + 1) * 8);
+	/* Other sizes: every level's memory is half the next powers of two. */
+	CHECK(mip_size(100, 52, RGBA8, VGX_TEX_LINEAR, 2, 2) == (128 * 64 + 64 * 32) * 4);
+	CHECK(mip_size(60, 36, DXT5, VGX_TEX_SWIZZLED, 0, 6) == (256 + 64 + 16 + 4 + 1 + 1) * 16);
+
+	/* One level: as vgxTextureInit, no padding. */
+	CHECK(vgxTextureInitMips(&t, 100, 52, RGBA8, VGX_TEX_LINEAR, VGX_MEM_RAM, 1) == 0);
+	CHECK(t.mipCount == 1 && g.allocSize == 104 * 52 * 4);
+	vgxTextureFree(&t);
+	CHECK(init(&t, 100, 52, RGBA8, VGX_TEX_LINEAR) == 0 && t.mipCount == 1);
+	CHECK(g.texMips == 0 && g.allocSize == 104 * 52 * 4 && !t.gxm.generic.mip_filter);
+	CHECK(vgxTextureUploadLevel(&t, 1, &t, 0) < 0);
+	vgxTextureFree(&t);
+	CHECK(vgxTextureInitMips(&t, 64, 16, RGBA8, VGX_TEX_LINEAR, VGX_MEM_RAM, 8) == -1);
+	CHECK(vgxTextureInitMips(&t, 100, 52, RGBA8, VGX_TEX_SWIZZLED, VGX_MEM_RAM, 0) == -1);
+}
+
+/* Upload every level with texel (or block) (x, y) numbered l, y, x, 0 and
+ * check slot `at` of memory, counted in texels or blocks, for each. */
+typedef struct { unsigned int at; uint8_t l, y, x; } Place;
+
+static void check_places(unsigned int w, unsigned int h, SceGxmTextureFormat f, vgxTexLayout l,
+                         unsigned int extra, const Place *p, int n)
+{
+	static uint8_t src[256 * 128 * 4];
+	vgxTexture t;
+	CHECK(vgxTextureInitMips(&t, w, h, f, l, VGX_MEM_RAM, 0) == 0);
+	if (!t.data)
+		return;
+	memset(t.data, 0xEE, g.allocSize);
+	for (unsigned int lv = 0; lv < t.mipCount; lv++) {
+		unsigned int lw = w >> lv ? w >> lv : 1, lh = h >> lv ? h >> lv : 1;
+		unsigned int bw = (lw + t.blockW - 1) / t.blockW, bh = (lh + t.blockH - 1) / t.blockH;
+		unsigned int pitch = (bw + extra) * t.blockBytes;
+		for (unsigned int y = 0; y < bh; y++)
+			for (unsigned int x = 0; x < bw; x++) {
+				uint8_t *q = src + y * pitch + x * t.blockBytes;
+				memset(q, 0, t.blockBytes);
+				q[0] = (uint8_t)lv; q[1] = (uint8_t)y; q[2] = (uint8_t)x;
+			}
+		CHECK(vgxTextureUploadLevel(&t, lv, src, extra ? pitch : 0) == 0);
+	}
+	for (int i = 0; i < n; i++) {
+		const uint8_t *q = (const uint8_t *)t.data + (size_t)p[i].at * t.blockBytes;
+		if (q[0] != p[i].l || q[1] != p[i].y || q[2] != p[i].x) {
+			printf("FAIL %ux%u slot %u: level %u (%u,%u), want level %u (%u,%u)\n", w, h, p[i].at,
+				q[0], q[2], q[1], p[i].l, p[i].x, p[i].y);
+			g_fail++;
+		}
+	}
+	CHECK(vgxTextureUploadLevel(&t, t.mipCount, src, 0) == -1);
+	vgxTextureFree(&t);
+}
+
+/* Places read off the Vita by the mip probe before hardware run 39. */
+static void test_mip_places(void)
+{
+	static const Place swz[] = { { 1, 0, 1, 0 }, { 1024, 1, 0, 0 }, { 1025, 1, 1, 0 }, { 1026, 1, 0, 1 },
+		{ 1088, 1, 0, 8 }, { 1360, 4, 0, 0 }, { 1361, 4, 0, 1 }, { 1364, 5, 0, 0 }, { 1366, 6, 0, 0 } };
+	check_places(64, 16, RGBA8, VGX_TEX_SWIZZLED, 0, swz, 9);
+	check_places(64, 16, RGBA8, VGX_TEX_SWIZZLED, 5, swz, 9);
+	/* Rows as long as the level's own width needs, levels where the
+	 * powers of two put them. */
+	static const Place lin[] = { { 104, 0, 1, 0 }, { 8192, 1, 0, 0 }, { 8248, 1, 1, 0 }, { 10240, 2, 0, 0 },
+		{ 10272, 2, 1, 0 }, { 10752, 3, 0, 0 }, { 10768, 3, 1, 0 }, { 10880, 4, 0, 0 }, { 10888, 4, 1, 0 },
+		{ 10912, 5, 0, 0 }, { 10915, 0xEE, 0xEE, 0xEE }, { 10928, 6, 0, 0 } };
+	check_places(100, 52, RGBA8, VGX_TEX_LINEAR, 0, lin, 12);
+	check_places(100, 52, RGBA8, VGX_TEX_LINEAR, 3, lin, 12);
+	static const Place dxt[] = { { 256, 1, 0, 0 }, { 257, 1, 1, 0 }, { 258, 1, 0, 1 }, { 320, 2, 0, 0 },
+		{ 336, 3, 0, 0 }, { 337, 3, 0, 1 }, { 340, 4, 0, 0 }, { 341, 5, 0, 0 } };
+	check_places(60, 36, DXT1, VGX_TEX_SWIZZLED, 0, dxt, 8);
+	static const Place thin[] = { { 128, 1, 0, 0 }, { 129, 1, 1, 0 }, { 136, 1, 8, 0 }, { 160, 2, 0, 0 } };
+	check_places(9, 70, DXT1, VGX_TEX_SWIZZLED, 0, thin, 4);
+}
+
+static void generate(SceGxmTextureFormat f, vgxTexLayout l, unsigned int w, unsigned int h,
+                     const void *px, unsigned int at, const void *want, size_t n)
+{
+	vgxTexture t;
+	CHECK(vgxTextureInitMips(&t, w, h, f, l, VGX_MEM_RAM, 0) == 0);
+	if (!t.data)
+		return;
+	CHECK(vgxTextureUpload(&t, px, 0) == 0);
+	CHECK(vgxTextureGenerateMips(&t) == 0);
+	CHECK(memcmp((const uint8_t *)t.data + at, want, n) == 0);
+	vgxTextureFree(&t);
+}
+
+static void test_generate(void)
+{
+	/* 2x2: the average of the four, each channel rounded to nearest. */
+	static const uint8_t rgba[16] = { 0, 10, 255, 1, 4, 20, 255, 1, 8, 30, 255, 0, 12, 41, 255, 0 };
+	static const uint8_t avg[4] = { 6, 25, 255, 1 };
+	generate(RGBA8, VGX_TEX_SWIZZLED, 2, 2, rgba, 16, avg, 4);
+	/* 4x1 stays one row: pairs, then the pair of those. */
+	static const uint8_t row[4] = { 10, 20, 30, 50 }, half[3] = { 15, 40, 28 };
+	generate(SCE_GXM_TEXTURE_FORMAT_U8_R111, VGX_TEX_SWIZZLED, 4, 1, row, 4, half, 3);
+	/* Packed channels don't spill into each other. */
+	static const uint16_t p565[4] = { 0xF800, 0xF800, 0x07E0, 0x001F }, a565[1] = { 0x8208 };
+	generate(SCE_GXM_TEXTURE_FORMAT_U5U6U5_RGB, VGX_TEX_SWIZZLED, 2, 2, p565, 8, a565, 2);
+	static const uint16_t p4[4] = { 0xF000, 0xF00F, 0x0F0F, 0x0000 }, a4[1] = { 0x8408 };
+	generate(SCE_GXM_TEXTURE_FORMAT_U4U4U4U4_ABGR, VGX_TEX_SWIZZLED, 2, 2, p4, 8, a4, 2);
+	static const uint16_t p1[4] = { 0x8000, 0xFC00, 0x001F, 0x001F }, a1[1] = { 0xA010 };
+	generate(SCE_GXM_TEXTURE_FORMAT_U1U5U5U5_ABGR, VGX_TEX_SWIZZLED, 2, 2, p1, 8, a1, 2);
+	/* Linear, 6x2: level 1 is 3x1, after 8x2 padded texels. */
+	static const uint8_t wide[24] = { 1,0, 1,0, 5,0, 5,0, 9,0, 9,0, 3,0, 3,0, 7,0, 7,0, 11,0, 11,0 };
+	static const uint8_t wideHalf[6] = { 2, 0, 6, 0, 10, 0 };
+	generate(SCE_GXM_TEXTURE_FORMAT_U8U8_GRGR, VGX_TEX_LINEAR, 6, 2, wide, 32, wideHalf, 6);
+
+	vgxTexture t;
+	CHECK(vgxTextureInitMips(&t, 8, 8, DXT1, VGX_TEX_SWIZZLED, VGX_MEM_RAM, 0) == 0);
+	CHECK(vgxTextureGenerateMips(&t) == -1);
+	vgxTextureFree(&t);
+	CHECK(vgxTextureInitMips(&t, 8, 8, SCE_GXM_TEXTURE_FORMAT_F32_R, VGX_TEX_SWIZZLED, VGX_MEM_RAM, 0) == 0);
+	CHECK(vgxTextureGenerateMips(&t) == -1);
+	vgxTextureFree(&t);
+}
+
+static void test_lod(void)
+{
+	vgxTexture t;
+	CHECK(vgxTextureInitMips(&t, 8, 8, RGBA8, VGX_TEX_SWIZZLED, VGX_MEM_RAM, 0) == 0);
+	CHECK(t.gxm.generic.mip_filter == 1);
+	static const struct { float bias; unsigned int field; } k[] = {
+		{ 0, 31 }, { 1, 39 }, { -1, 23 }, { 0.125f, 32 }, { -0.35f, 28 }, { 4, 63 }, { 9, 63 }, { -3.875f, 0 }, { -50, 0 },
+	};
+	for (int i = 0; i < 9; i++) {
+		CHECK(vgxTextureSetLod(&t, SCE_GXM_TEXTURE_MIP_FILTER_DISABLED, k[i].bias) == 0);
+		CHECK(t.gxm.generic.lod_bias == k[i].field);
+	}
+	CHECK(t.gxm.generic.mip_filter == 0);
+	CHECK(vgxTextureSetLod(&t, SCE_GXM_TEXTURE_MIP_FILTER_ENABLED, 0) == 0 && t.gxm.generic.mip_filter == 1);
+	vgxTextureFree(&t);
+	CHECK(vgxTextureSetLod(&t, SCE_GXM_TEXTURE_MIP_FILTER_ENABLED, 0) < 0);
+}
+
 int main(void)
 {
 	CHECK(vgxi_DrawInit() == 0);
@@ -179,6 +335,10 @@ int main(void)
 	test_refused();
 	test_block_order();
 	test_color_order();
+	test_mip_sizes();
+	test_mip_places();
+	test_generate();
+	test_lod();
 	vgxi_DrawFini();
 	if (g_fail) {
 		printf("%d checks failed\n", g_fail);

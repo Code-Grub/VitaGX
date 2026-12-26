@@ -206,6 +206,45 @@ vgxTextureInit(&tex, 256, 256, SCE_GXM_TEXTURE_FORMAT_UBC3_ABGR,
 vgxTextureUpload(&tex, ddsPixels, 0);   /* the top mip level's blocks */
 ```
 
+Mipmaps, passed on hardware (run 39):
+
+- `vgxTextureInitMips` is `vgxTextureInit` with a number of levels, or 0
+  for all of them down to 1x1. It works for every format and layout
+  `vgxTextureInit` takes. A full chain costs a third more memory at powers
+  of two; other sizes take the memory of the next powers of two.
+- `vgxTextureUploadLevel` fills one level. `vgxTextureGenerateMips` makes
+  levels 1 and up from level 0 by averaging 2x2 texels, on the CPU, for
+  the 8, 565, 4444 and 1555 formats. DXT levels must be made beforehand;
+  a DDS file usually has them, one after another. At an odd size the last
+  row or column of a level doesn't count towards the next.
+- `vgxTextureSetLod` picks between blending the two nearest levels (the
+  default) and taking the nearest, and adds a bias to the level. With a
+  linear min filter, blending is trilinear filtering.
+- The GPU picks levels as if each side were the nearest power of two. A
+  100x52 texture drawn at its own size is already a third of the way to
+  level 1; `vgxTextureSetLod(&tex, filter, log2f(100 / 128.0f))` puts that
+  right. Powers of two need nothing.
+- A linear texture with mipmaps can be a render target, which draws on
+  level 0. The other levels don't follow by themselves.
+
+```c
+vgxTexture tex;
+vgxTextureInitMips(&tex, 256, 256, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR,
+                   VGX_TEX_SWIZZLED, VGX_MEM_RAM, 0);
+vgxTextureUpload(&tex, pixels, 0);
+vgxTextureGenerateMips(&tex);
+vgxTextureSetFilter(&tex, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+
+/* or with ready-made DXT5 levels, straight from a DDS file: */
+vgxTextureInitMips(&tex, w, h, SCE_GXM_TEXTURE_FORMAT_UBC3_ABGR,
+                   VGX_TEX_SWIZZLED, VGX_MEM_VRAM, 0);
+for (unsigned int l = 0; l < tex.mipCount; l++) {
+	unsigned int lw = w >> l ? w >> l : 1, lh = h >> l ? h >> l : 1;
+	vgxTextureUploadLevel(&tex, l, blocks, 0);
+	blocks += (lw + 3) / 4 * ((lh + 3) / 4) * tex.blockBytes;
+}
+```
+
 Stencil, passed on hardware (run 36):
 
 - `vgxSetStencilTest` turns the test on; `vgxSetStencilFunc` sets the
@@ -240,7 +279,7 @@ The mask shape is drawn in color too; to store only, give
 
 Not yet (stage 3 and later):
 
-- Mipmaps, PVRTC and palette textures, uniform buffers other
+- PVRTC and palette textures, uniform buffers other
   than the default, swizzled or tiled render targets, float render targets.
 - A sub-allocator. Each `vgxAlloc` is its own kernel block for now, rounded
   to 4 KiB (RAM) or 256 KiB (CDRAM).

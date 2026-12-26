@@ -12,7 +12,11 @@
   `vgxTextureUpload`, at any size. `vgxTexture` gains `blockW`, `blockH`
   and `blockBytes` at its end. New test pack `vgx_dxt.vpk` (VGXU00001),
   15 of 15 on the Vita (run 38).
-- Host tests: texture memory and block order, the DXT pack, stencil state, scene clears on the real `vgx_core.c`, and the
+- Mipmaps: `vgxTextureInitMips`, `vgxTextureUploadLevel`,
+  `vgxTextureGenerateMips` and `vgxTextureSetLod`, for uncompressed and
+  DXT textures. `vgxTexture` gains `mipCount` at its end. New test pack
+  `vgx_mipmap.vpk` (VGXI00001), 17 of 17 on the Vita (run 39).
+- Host tests: texture memory, block order and mip levels, the DXT and mipmap packs, stencil state, scene clears on the real `vgx_core.c`, and the
   stencil pack on the software GPU. `simflow_vcgflow` links again (it
   lacked a stand-in for `vgxInitParamsDefault`).
 
@@ -104,4 +108,4 @@ examples and tests use shaders from vita2d (MIT), ClassiCube (BSD
 - vcg: half-precision maths, `sin`/`cos`/`tan`, run-time loop counts,
   arrays, textures in vertex shaders, `dual` instruction forms (LCD3x),
   and `discard` with a computed texture read in the same shader.
-- Library: stencil (see Unreleased), mipmaps, compressed textures (see Unreleased), MSAA, a sub-allocator.
+- Library: stencil (see Unreleased), mipmaps (see Unreleased), compressed textures (see Unreleased), MSAA, a sub-allocator.
