@@ -129,10 +129,15 @@ Render to texture (stage 3, passed on hardware in run 5):
   RGBA4444 or RGBA5551). `VGX_TARGET_DEPTH` adds a depth and stencil
   buffer; without it the depth test is off on that target.
   `vgxRenderTargetDelete` frees it.
-- A frame can draw on several targets, each once: `vgxFrameDrawOn` ends
-  the open scene and starts one on the next target, and a scene samples
-  what the frame's earlier scenes drew. Drawing on a target twice in a frame
-  returns `VGX_ERROR_TARGET_USED`.
+- A frame can draw on several targets: `vgxFrameDrawOn` ends the open
+  scene and starts one on the next target, and a scene samples what the
+  frame's earlier scenes drew.
+- It can come back to a target it has drawn on, the screen included (run
+  50). That is a new scene, which clears the target as
+  `vgxRenderTargetSetClear` says; set `VGX_CLEAR_DEPTH` alone before it to
+  go on with the picture. Depth and stencil always start over.
+- Every scene costs time, however small: 24 on 96x64 textures and one on
+  the screen took 17 to 20 ms a frame.
 - Viewport and scissor reset to the whole target on every
   `vgxFrameDrawOn`; other state carries over. Row 0 of the texture is the
   top, so it samples upright with v = 0 at the top.
@@ -356,7 +361,7 @@ Not yet (stage 3 and later):
 
 - PVRTC textures, uniform buffers other
   than the default, swizzled or tiled render targets, float render targets.
-- More than one scene on the same target per frame, system-app mode.
+- System-app mode.
 
 ## Shaders
 

@@ -51,6 +51,7 @@ static struct {
 
 	vgxRenderTarget *drawTarget; /* target of the open scene, or NULL */
 	int inFrame;
+	int screenDrawn;             /* this frame has drawn on the screen */
 	uint32_t frameCount;
 
 	/* Built-in clear pass. */
@@ -210,7 +211,7 @@ static int create_gxm_target(vgxRenderTarget *t)
 	rtp.flags = 0;
 	rtp.width = t->width;
 	rtp.height = t->height;
-	/* vgx draws on each target at most once per frame. */
+	/* What GXM plans for; a frame can have more. */
 	rtp.scenesPerFrame = 1;
 	rtp.multisampleMode = (uint16_t)t->multisample;
 	rtp.multisampleLocations = 0; /* the hardware's own */
@@ -820,9 +821,7 @@ void vgxi_FrameCommit(const void *end)
 		s.frameMemUsed = (size_t)(e - base);
 }
 
-/* End the open scene. A screen scene is queued for display right away;
- * the display waits on its sync object, so scenes after it do not delay
- * or disturb it. */
+/* End the open scene. */
 static void end_scene(void)
 {
 	vgxRenderTarget *t = s.drawTarget;
@@ -844,21 +843,26 @@ static void end_scene(void)
 	s.slotSerial[s.frameSlot] = done.value;
 	sceGxmEndScene(s.context, NULL, &done);
 
-	if (t->isDisplay) {
-		unsigned int back = s.backIndex;
-		sceGxmPadHeartbeat(&t->colorSurface[back], t->syncObject[back]);
-
-		vgxDisplayData data;
-		data.address = t->colorData[back];
-		sceGxmDisplayQueueAddEntry(t->syncObject[s.frontIndex],
-		                           t->syncObject[back], &data);
-
-		s.frontIndex = back;
-		s.backIndex = (back + 1) % t->bufferCount;
-		s.frameCount++;
-	}
-
 	s.drawTarget = NULL;
+}
+
+/* Queue the screen's back buffer for display. The display waits for the
+ * scenes drawn on it, through its sync object, and not for others. */
+static void show_screen(void)
+{
+	vgxRenderTarget *t = &s.screen;
+	unsigned int back = s.backIndex;
+	sceGxmPadHeartbeat(&t->colorSurface[back], t->syncObject[back]);
+
+	vgxDisplayData data;
+	data.address = t->colorData[back];
+	sceGxmDisplayQueueAddEntry(t->syncObject[s.frontIndex],
+	                           t->syncObject[back], &data);
+
+	s.frontIndex = back;
+	s.backIndex = (back + 1) % t->bufferCount;
+	s.frameCount++;
+	s.screenDrawn = 0;
 }
 
 int vgxFrameDrawOn(vgxRenderTarget *t)
@@ -869,10 +873,6 @@ int vgxFrameDrawOn(vgxRenderTarget *t)
 		return -1;
 	if (t == s.drawTarget)
 		return 0;
-	/* s.frameIndex is this frame's number (from 1) after vgxFrameBegin. */
-	if (t->lastFrame == s.frameIndex)
-		return VGX_ERROR_TARGET_USED;
-
 	end_scene();
 
 	unsigned int i = t->isDisplay ? s.backIndex : 0;
@@ -884,7 +884,8 @@ int vgxFrameDrawOn(vgxRenderTarget *t)
 		return err;
 
 	s.drawTarget = t;
-	t->lastFrame = s.frameIndex;
+	if (t->isDisplay)
+		s.screenDrawn = 1;
 	set_default_state(t);
 
 	if (t->clearFlags & VGX_CLEAR_COLOR)
@@ -903,6 +904,9 @@ void vgxFrameEnd(void)
 	vgxi_ProfFrameEnd(s.drawTarget && s.drawTarget->isDisplay, (unsigned int)s.frameMemUsed);
 #endif
 	end_scene();
+	/* Only now: the frame may have come back to the screen. */
+	if (s.screenDrawn)
+		show_screen();
 	s.inFrame = 0;
 }
 

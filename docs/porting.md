@@ -196,16 +196,18 @@ the vitaGL code passes `SCE_GXM_MULTISAMPLE_4X` to `vglInitExtended`; a
 texture target takes `VGX_TARGET_MSAA_4X` instead, whatever the screen's
 mode is.
 
-The texture must be `VGX_TEX_LINEAR` (VRAM is fastest). Each target is
-drawn on once per frame; draw the offscreen targets first, then the
-screen. Row 0 of the texture is the top of the image, unlike a GL
+The texture must be `VGX_TEX_LINEAR` (VRAM is fastest). A frame can
+switch targets as often as it needs, but every switch costs GPU time (about
+0.8 ms on the Vita), and depth and stencil start over, so group the draws
+of a target. Coming back to a target clears it again; call
+`vgxRenderTargetSetClear(rt, VGX_CLEAR_DEPTH, 0, 1.0f)` before that to go
+on with its picture. Row 0 of the texture is the top of the image, unlike a GL
 framebuffer, so drop any v-flip the GL code did when sampling it.
 `docs/details.md` has a full example.
 
 ## Not in vgx yet
 
-PVRTC textures, float render targets,
-and more than one scene per target per frame. See "Limits and
+PVRTC textures and float render targets. See "Limits and
 known gaps" in the README for the full list, including what `vcg` does
 not compile yet. If your port needs one of these, please open an issue.
 

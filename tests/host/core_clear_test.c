@@ -3,7 +3,8 @@
  * state): the stencil buffer's background value, and the state the clear
  * quad is drawn with after a scene that left the stencil test on. Also
  * how MSAA targets are set up, and that every draw uses a fragment program
- * made for its target's mode. GXM is a stand-in (standins.c and below).
+ * made for its target's mode; and several scenes on one target in a frame.
+ * GXM is a stand-in (standins.c and below).
  *
  * Copyright (c) 2026 the vgx contributors. zlib license, see LICENSE.
  */
@@ -35,6 +36,10 @@ const SceGxmProgram vgx_clear_f_gxp[1] = { { 4, 1, clearF } };
 static int g_dummy;
 static volatile unsigned int g_notification[4];
 static int g_backgroundStencil = -1;
+
+/* Every scene begun, and how many times the screen was handed over. */
+static const void *g_sceneSurface[16];
+static int g_scenes, g_flips;
 
 /* What the last target was made with. */
 static struct {
@@ -72,11 +77,11 @@ int sceGxmProgramCheck(const SceGxmProgram *p) { (void)p; return 0; }
 int sceGxmBeginScene(SceGxmContext *c, unsigned int flags, const SceGxmRenderTarget *t,
 	const SceGxmValidRegion *r, SceGxmSyncObject *vs, SceGxmSyncObject *fs,
 	const SceGxmColorSurface *cs, const SceGxmDepthStencilSurface *ds)
-{ (void)c; (void)flags; (void)t; (void)r; (void)vs; (void)fs; (void)cs; (void)ds; return 0; }
+{ (void)c; (void)flags; (void)t; (void)r; (void)vs; (void)fs; (void)ds; if (g_scenes < 16) g_sceneSurface[g_scenes] = cs; g_scenes++; return 0; }
 int sceGxmEndScene(SceGxmContext *c, const SceGxmNotification *v, const SceGxmNotification *f)
 { (void)c; (void)v; *f->address = f->value; return 0; }
 int sceGxmPadHeartbeat(const SceGxmColorSurface *s, SceGxmSyncObject *o) { (void)s; (void)o; return 0; }
-int sceGxmDisplayQueueAddEntry(SceGxmSyncObject *o, SceGxmSyncObject *n, const void *d) { (void)o; (void)n; (void)d; return 0; }
+int sceGxmDisplayQueueAddEntry(SceGxmSyncObject *o, SceGxmSyncObject *n, const void *d) { (void)o; (void)n; (void)d; g_flips++; return 0; }
 int sceGxmDisplayQueueFinish(void) { return 0; }
 int sceDisplaySetFrameBuf(const SceDisplayFrameBuf *fb, SceDisplaySetBufSync s) { (void)fb; (void)s; return 0; }
 int sceDisplayWaitVblankStart(void) { return 0; }
@@ -218,6 +223,57 @@ static void test_msaa(void)
 	vgxFini();
 }
 
+/* Screen, texture, screen, texture in one frame: every scene starts, and
+ * the screen is shown once, when the frame ends. */
+static void test_scenes(void)
+{
+	vgxInitParams ip;
+	vgxInitParamsDefault(&ip);
+	CHECK(vgxInit(&ip) == 0);
+	static uint32_t texels[64 * 64];
+	vgxTexture tex;
+	memset(&tex, 0, sizeof(tex));
+	tex.data = texels;
+	tex.width = tex.height = 64;
+	tex.bytesPerTexel = 4;
+	tex.stride = 256;
+	tex.format = SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR;
+	vgxRenderTarget *rt = NULL, *screen = vgxGetScreen();
+	CHECK(vgxRenderTargetCreateFromTexture(&rt, &tex, 0) == 0);
+	const void *first = NULL;
+	for (int frame = 0; frame < 3; frame++) {
+		g_scenes = g_flips = 0;
+		standins_reset_counts();
+		vgxRenderTargetSetClear(screen, VGX_CLEAR_ALL, 0x000000FF, 1.0f);
+		vgxFrameBegin();
+		CHECK(vgxFrameDrawOn(screen) == 0 && g.draw == 1);
+		CHECK(vgxFrameDrawOn(screen) == 0 && g_scenes == 1);  /* already open */
+		CHECK(vgxFrameDrawOn(rt) == 0 && g.draw == 2);
+		CHECK(g_flips == 0);
+		/* Back to the screen, to go on with its picture: no clear. */
+		vgxRenderTargetSetClear(screen, VGX_CLEAR_DEPTH, 0, 1.0f);
+		CHECK(vgxFrameDrawOn(screen) == 0 && g.draw == 2);
+		CHECK(vgxFrameDrawOn(rt) == 0 && g.draw == 3);
+		CHECK(g_flips == 0 && vgxGetFrameCount() == (uint32_t)frame);
+		vgxFrameEnd();
+		CHECK(g_scenes == 4 && g_flips == 1 && vgxGetFrameCount() == (uint32_t)frame + 1);
+		/* The same buffer for both, and the other one next frame. */
+		CHECK(g_sceneSurface[0] == g_sceneSurface[2] && g_sceneSurface[1] == g_sceneSurface[3]);
+		CHECK(frame != 1 || g_sceneSurface[0] != first);
+		CHECK(frame != 2 || g_sceneSurface[0] == first);
+		if (frame == 0)
+			first = g_sceneSurface[0];
+	}
+	/* A frame that never draws on the screen shows nothing. */
+	g_flips = 0;
+	vgxFrameBegin();
+	CHECK(vgxFrameDrawOn(rt) == 0);
+	vgxFrameEnd();
+	CHECK(g_flips == 0 && vgxGetFrameCount() == 3);
+	vgxRenderTargetDelete(rt);
+	vgxFini();
+}
+
 int main(void)
 {
 	vgxInitParams ip;
@@ -273,6 +329,7 @@ int main(void)
 
 	vgxFini();
 	test_msaa();
+	test_scenes();
 	if (g_fail) {
 		printf("%d checks failed\n", g_fail);
 		return 1;

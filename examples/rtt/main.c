@@ -681,12 +681,11 @@ static int t565_check(Test *t)
 /* ---- 9: limits and errors ------------------------------------------------ */
 
 /* API checks, logged one by one: bad textures refused, the same target
- * twice in a row allowed, a target drawn twice in a frame refused, a
- * target sampling its own texture refused, and the screen scene still open
- * after a refused switch (the tile shows the target's texture). */
+ * twice in a row allowed, and a target sampling its own texture refused
+ * (the tile shows the target's texture). */
 static vgxTexture g_limTex, g_limSwz, g_limR8;
 static vgxRenderTarget *g_lim;
-static int g_limDouble = 99, g_limSelf = 99, g_limAgain = 99;
+static int g_limDouble = 99, g_limSelf = 99;
 
 static void lim_off(Test *t, int f)
 {
@@ -700,8 +699,6 @@ static void lim_off(Test *t, int f)
 
 static void lim_on(Test *t, int f)
 {
-	g_limAgain = vgxFrameDrawOn(g_lim);
-	reset_state();
 	draw_tex_quad(&g_limTex, t->x + 32, t->y + 16, 64, 64);
 }
 
@@ -716,17 +713,14 @@ static int lim_check(Test *t)
 	scr = vgxGetScreen() == g_screen ? 0 : -1;
 
 	results_line("  swizzled texture %d (want -1), U8 texture %d (want -1)", swz, r8);
-	results_line("  same target twice in a row %d (want 0), drawn again later 0x%08X (want FFFFFFFE)",
-		g_limDouble, (unsigned int)g_limAgain);
+	results_line("  same target twice in a row %d (want 0)", g_limDouble);
 	results_line("  sampling its own texture %d (want -1)", g_limSelf);
-	if (swz != -1 || r8 != -1 || g_limDouble != 0 || g_limAgain != VGX_ERROR_TARGET_USED ||
+	if (swz != -1 || r8 != -1 || g_limDouble != 0 ||
 	    g_limSelf != -1 || scr != 0) {
 		t->bad++;
-		sceClibSnprintf(t->note, sizeof(t->note), "CODES %d%d%d%d%d", swz, r8, g_limDouble,
-			g_limAgain, g_limSelf);
+		sceClibSnprintf(t->note, sizeof(t->note), "CODES %d%d%d%d", swz, r8, g_limDouble, g_limSelf);
 	}
-	/* Green texels (the refused draw left them alone), and the screen scene
-	 * stayed open after the refused switch. */
+	/* Green texels: the refused draw left them alone. */
 	expect_tex(t, &g_limTex, 8, 8, kGreen, "texel");
 	expect(t, 64, 48, kGreen, "screen");
 	return done(t);
@@ -815,6 +809,137 @@ static int big_check(Test *t)
 	return done(t);
 }
 
+/* ---- 12: one target drawn on twice, sampled after each ------------------ */
+
+/* A is red, B takes it on the left; A is cleared to green in the same
+ * frame, and B, not cleared the second time, takes that on the right. */
+static vgxTexture g_twiceATex, g_twiceBTex;
+static vgxRenderTarget *g_twiceA, *g_twiceB;
+
+static void twice_off(Test *t, int f)
+{
+	vgxRenderTargetSetClear(g_twiceA, VGX_CLEAR_ALL, rgba32(kRed), 1.0f);
+	draw_on(g_twiceA);
+	vgxRenderTargetSetClear(g_twiceB, VGX_CLEAR_ALL, rgba32(kGray), 1.0f);
+	draw_on(g_twiceB);
+	draw_tex_quad(&g_twiceATex, 0, 0, 24, 64);
+	vgxRenderTargetSetClear(g_twiceA, VGX_CLEAR_ALL, rgba32(kGreen), 1.0f);
+	draw_on(g_twiceA);
+	vgxRenderTargetSetClear(g_twiceB, VGX_CLEAR_DEPTH, 0, 1.0f);
+	draw_on(g_twiceB);
+	draw_tex_quad(&g_twiceATex, 40, 0, 24, 64);
+}
+
+static void twice_on(Test *t, int f)
+{
+	draw_tex_quad(&g_twiceBTex, t->x + 32, t->y + 16, 64, 64);
+}
+
+static int twice_check(Test *t)
+{
+	expect_tex(t, &g_twiceATex, 16, 16, kGreen, "A at the end");
+	int ok = expect_tex(t, &g_twiceBTex, 12, 32, kRed, "B left");
+	ok &= expect_tex(t, &g_twiceBTex, 52, 32, kGreen, "B right");
+	expect_tex(t, &g_twiceBTex, 32, 32, kGray, "B middle");
+	if (!ok)
+		sceClibSnprintf(t->note, sizeof(t->note), "WRONG ORDER");
+	expect(t, 44, 48, kRed, "left");
+	expect(t, 64, 48, kGray, "middle");
+	expect(t, 84, 48, kGreen, "right");
+	return done(t);
+}
+
+/* ---- 13: away from the screen and back ----------------------------------- */
+
+/* The screen gets a yellow half; then a target is drawn and the screen
+ * gets it on the other half. Both must be there, in every frame. */
+static vgxTexture g_backTex;
+static vgxRenderTarget *g_back;
+static uint32_t g_backCount;
+
+static void back_on(Test *t, int f)
+{
+	if (f == 0)
+		g_backCount = vgxGetFrameCount();
+	draw_color_quad(t->x, t->y, 64, 96, 0, kYellow);
+}
+
+static void back_after(Test *t, int f)
+{
+	vgxRenderTargetSetClear(g_back, VGX_CLEAR_ALL, rgba32(f & 1 ? kBlue : kMagenta), 1.0f);
+	draw_on(g_back);
+	vgxRenderTargetSetClear(g_screen, VGX_CLEAR_DEPTH, 0, 1.0f);
+	draw_on(g_screen);
+	vgxRenderTargetSetClear(g_screen, VGX_CLEAR_ALL, 0x202028FF, 1.0f);
+	draw_tex_quad(&g_backTex, t->x + 64, t->y, 64, 96);
+}
+
+static int back_check(Test *t)
+{
+	uint32_t shown = vgxGetFrameCount() - g_backCount;
+	if (!expect(t, 32, 48, kYellow, "first scene"))
+		sceClibSnprintf(t->note, sizeof(t->note), "FIRST SCENE LOST");
+	expect(t, 96, 48, (t->frames - 1) & 1 ? kBlue : kMagenta, "second scene");
+	if (shown != (uint32_t)t->frames) {
+		results_line("  %u pictures shown in %d frames", (unsigned int)shown, t->frames);
+		t->bad++;
+	}
+	return done(t);
+}
+
+/* ---- 14: two targets taking turns --------------------------------------- */
+
+/* 24 passes a frame, 12 on each target: each copies the other texture and
+ * adds a bar, so every bar is there only if every pass saw the one before
+ * it finished. */
+#define PASSES 24
+static vgxTexture g_turnTex[2];
+static vgxRenderTarget *g_turn[2];
+static SceInt64 g_turnStart, g_turnEnd;
+
+static void bar_color(int i, int f, uint8_t c[4])
+{
+	c[0] = (uint8_t)(20 + i * 9);
+	c[1] = (uint8_t)(250 - i * 7);
+	c[2] = (uint8_t)(f * 20);
+	c[3] = 255;
+}
+
+static void turns_off(Test *t, int f)
+{
+	if (f == 1)
+		g_turnStart = sceKernelGetProcessTimeWide();
+	for (int i = 0; i < PASSES; i++) {
+		uint8_t c[4];
+		vgxRenderTargetSetClear(g_turn[i & 1], VGX_CLEAR_ALL, rgba32(kBlack), 1.0f);
+		draw_on(g_turn[i & 1]);
+		if (i)
+			draw_tex_quad(&g_turnTex[~i & 1], 0, 0, 96, 64);
+		bar_color(i, f, c);
+		draw_color_quad((float)i * 4, 0, 4, 64, 0, c);
+	}
+}
+
+static void turns_on(Test *t, int f)
+{
+	draw_tex_quad(&g_turnTex[(PASSES - 1) & 1], t->x + 16, t->y + 16, 96, 64);
+	if (f == t->frames - 1)
+		g_turnEnd = sceKernelGetProcessTimeWide();
+}
+
+static int turns_check(Test *t)
+{
+	for (int i = 0; i < PASSES; i++) {
+		uint8_t c[4];
+		bar_color(i, t->frames - 1, c);
+		expect_tex(t, &g_turnTex[(PASSES - 1) & 1], i * 4 + 1, 32, c, "bar");
+		expect(t, 16 + i * 4 + 1, 48, c, "bar");
+	}
+	results_line("  %d passes and the screen: %d us per frame (vsync on, 16667 = 60 fps)", PASSES,
+		(int)((g_turnEnd - g_turnStart) / (t->frames - 2)));
+	return done(t);
+}
+
 static Test kTests[] = {
 	{ "BASIC", "64x64 RGBA8 target with depth: clear, two quads, drawn 1:1",
 	  basic_off, basic_on, NULL, basic_check },
@@ -832,12 +957,18 @@ static Test kTests[] = {
 	  NULL, late_on, late_after, late_check, 3 },
 	{ "RGB565", "64x32 U5U6U5_RGB target",
 	  t565_off, t565_on, NULL, t565_check },
-	{ "LIMITS", "refused textures, same target twice, own texture, screen stays open",
+	{ "LIMITS", "refused textures, the open target again, own texture",
 	  lim_off, lim_on, NULL, lim_check },
 	{ "STATE RESET", "viewport and scissor start over on a new target",
 	  state_off, state_on, NULL, state_check },
 	{ "BIG TARGET", "960x544 target shrunk into the tile, 20 frames timed",
 	  big_off, big_on, NULL, big_check, 20 },
+	{ "TWICE", "a target drawn on twice in a frame, sampled after each",
+	  twice_off, twice_on, NULL, twice_check, 2 },
+	{ "AND BACK", "screen, target, screen again, 5 frames",
+	  NULL, back_on, back_after, back_check, 5 },
+	{ "24 PASSES", "two targets taking turns, each pass adding a bar, 12 frames",
+	  turns_off, turns_on, NULL, turns_check, 12 },
 };
 #define TEST_COUNT ((int)(sizeof(kTests) / sizeof(kTests[0])))
 
@@ -894,6 +1025,11 @@ static int setup_targets(void)
 	TRY(make_target(&g_limTex, &g_lim, 32, 32, RGBA8, VGX_MEM_VRAM, 0, "limits"));
 	TRY(make_target(&g_stateTex, &g_state, 64, 64, RGBA8, VGX_MEM_VRAM, 0, "state reset"));
 	TRY(make_target(&g_bigTex, &g_big, 960, 544, RGBA8, VGX_MEM_VRAM, VGX_TARGET_DEPTH, "big"));
+	TRY(make_target(&g_twiceATex, &g_twiceA, 32, 32, RGBA8, VGX_MEM_VRAM, 0, "twice A"));
+	TRY(make_target(&g_twiceBTex, &g_twiceB, 64, 64, RGBA8, VGX_MEM_VRAM, 0, "twice B"));
+	TRY(make_target(&g_backTex, &g_back, 32, 32, RGBA8, VGX_MEM_VRAM, 0, "and back"));
+	TRY(make_target(&g_turnTex[0], &g_turn[0], 96, 64, RGBA8, VGX_MEM_VRAM, 0, "turn 0"));
+	TRY(make_target(&g_turnTex[1], &g_turn[1], 96, 64, RGBA8, VGX_MEM_VRAM, 0, "turn 1"));
 	vgxTextureSetFilter(&g_bigTex, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
 
 	/* Textures for the refused cases. */
@@ -1019,6 +1155,8 @@ int main(void)
 		if (kTests[i].onscreen && kTests[i].onscreen != lim_on)
 			kTests[i].onscreen(&kTests[i], (kTests[i].frames ? kTests[i].frames : 1) - 1);
 	}
+	/* Test 13's other half: away from the screen and back once more. */
+	back_after(&kTests[12], kTests[12].frames - 1);
 	/* Test 9's tile: its texture as left by its test (lim_on would switch). */
 	reset_state();
 	draw_tex_quad(&g_limTex, kTests[8].x + 32, kTests[8].y + 16, 64, 64);
@@ -1064,6 +1202,11 @@ fini:
 	free_target(g_state, &g_stateTex);
 	free_target(g_big, &g_bigTex);
 	free_target(g_565, &g_565Tex);
+	free_target(g_twiceA, &g_twiceATex);
+	free_target(g_twiceB, &g_twiceBTex);
+	free_target(g_back, &g_backTex);
+	free_target(g_turn[0], &g_turnTex[0]);
+	free_target(g_turn[1], &g_turnTex[1]);
 	vgxTextureFree(&g_limSwz);
 	vgxTextureFree(&g_limR8);
 	vgxProgramFini(&g_color);

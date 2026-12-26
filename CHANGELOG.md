@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- A frame can draw on the same target more than once, the screen included:
+  `vgxFrameDrawOn` no longer returns `VGX_ERROR_TARGET_USED`. Coming back
+  to a target clears it again unless `vgxRenderTargetSetClear` says not
+  to; depth and stencil always start over. The screen's picture is queued
+  for display by `vgxFrameEnd`, not when its scene ends. Three tests more
+  in `vgx_rtt.vpk`, 14 of 14 on the Vita (runs 49 and 50).
 - Palette textures: `SCE_GXM_TEXTURE_FORMAT_P4_ABGR` (16 colors) and
   `P8_ABGR` (256) through `vgxTextureInit` and the upload functions,
   linear or swizzled, with mipmaps. `vgxTextureUploadPalette` fills a
