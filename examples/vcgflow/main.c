@@ -21,7 +21,9 @@
  * (BSD 3-clause), which discards; test 10 is vcg's build of the same Cg.
  * The vertex shader is the vcg test pack's (shaders/vcgtest_v.gxs, by
  * hand): it passes the color and the texcoord through. The two tests after
- * the probes, sin, cos and tan, came later. See docs/testing.md.
+ * the probes, sin, cos and tan, came later. The last one reads 16 textures
+ * at once, and first checks that vgx refuses the draw with one of them
+ * missing (that crashed the whole Vita). See docs/testing.md.
  *
  * Each result is written before the next test starts, so a GPU hang still
  * leaves the earlier results and names the test that hung:
@@ -65,7 +67,7 @@ static const uint8_t kClear[4] = { 0x20, 0x20, 0x28, 0xFF };
 SHADER(vcgtest_v) SHADER(texture_f) SHADER(textured_alpha_none_f)
 SHADER(f_compare) SHADER(f_logic) SHADER(f_ifelse) SHADER(f_loop) SHADER(f_discard)
 SHADER(f_discard2) SHADER(cc_alpha_f) SHADER(f_expolog) SHADER(f_vector) SHADER(f_deptex)
-SHADER(f_spill) SHADER(f_lit) SHADER(f_lanes) SHADER(f_trig) SHADER(f_trigfine)
+SHADER(f_spill) SHADER(f_lit) SHADER(f_lanes) SHADER(f_trig) SHADER(f_trigfine) SHADER(f_units)
 SHADER(p_discard_cfirst_f) SHADER(p_sony_ctl2_f) SHADER(p_sony_ctl6_f)
 
 /* ---- results file (every launch) ---------------------------------- */
@@ -182,7 +184,7 @@ struct Test {
 	const unsigned char *fs;
 	float color[4];        /* vertex color, the same at every corner */
 	UniformSet uni[3];     /* fragment uniforms, found by name */
-	const char *sampler;   /* bound to texture A */
+	const char *sampler;   /* bound to texture A; "t0": t0 to t15 to g_units */
 	/* The pixel at texcoord (u, v): out = color 0..1, or out[0] = DISCARDED
 	 * (must keep the clear color) or SKIP (too close to an edge to say). */
 	void (*expect)(const Test *t, float u, float v, float out[4]);
@@ -222,6 +224,16 @@ static void sample(float u, float v, float o[4])
 	texelA(x, y, b);
 	for (int i = 0; i < 4; i++)
 		o[i] = b[i] / 255.0f;
+}
+
+/* 16 textures of one color each. */
+#define UNITS 16
+static vgxTexture g_units[UNITS];
+static int g_unitsMissing; /* 1: leave the last one out */
+
+static void unit_color(int i, uint8_t o[4])
+{
+	o[0] = 20 + 15 * i; o[1] = (i & 3) * 80 + 10; o[2] = 250 - (i >> 2) * 70; o[3] = 255 - 9 * i;
 }
 
 static const float *U(const Test *t, int k) { return t->uni[k].v; }
@@ -355,6 +367,19 @@ static void ex_trigfine(const Test *t, float u, float v, float o[4])
 	set4(o, 0.5f, 0.5f, 0.5f, 0.5f);
 }
 
+static void ex_units(const Test *t, float u, float v, float o[4])
+{
+	(void)v;
+	set4(o, 0, 0, 0, 0);
+	for (int i = 0; i < UNITS; i++) {
+		uint8_t c[4];
+		float w = clampf(1.0f - fabsf(u * UNITS - 0.5f - i), 0, 1);
+		unit_color(i, c);
+		for (int k = 0; k < 4; k++)
+			o[k] += c[k] / 255.0f * w * t->color[k];
+	}
+}
+
 static void ex_vector(const Test *t, float u, float v, float o[4])
 {
 	float n[3] = { u - 0.5f, v - 0.5f, U(t, 0)[0] };
@@ -460,6 +485,8 @@ static Test kTests[] = {
 	  f_trig_gxp, { 1, 1, 1, 1 }, { { "u", 4, { 20.0f, 0.0f, 0.0f, 0.0f } } }, NULL, ex_trig },
 	{ "TRIG ERROR", "vcg: sin2 + cos2 - 1 and both double angle formulas, times 2000 (one step is 0.000002)",
 	  f_trigfine_gxp, { 1, 1, 1, 1 }, { { "u", 4, { 12.0f, 2000.0f, 0.0f, 0.0f } } }, NULL, ex_trigfine },
+	{ "16 TEXTURES", "vcg: 16 textures read by one shader; vgx refuses the draw while one is missing",
+	  f_units_gxp, { 1, 1, 1, 1 }, { { NULL } }, "t0", ex_units },
 };
 #define TEST_COUNT ((int)(sizeof(kTests) / sizeof(kTests[0])))
 
@@ -510,6 +537,16 @@ static int setup_texture(void)
 		for (int x = 0; x < 4; x++)
 			texelA(x, y, a + (y * 4 + x) * 4);
 	vgxTextureUpload(&g_texA, a, 0);
+	for (int i = 0; i < UNITS; i++) {
+		err = vgxTextureInit(&g_units[i], 4, 4, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, VGX_TEX_LINEAR, VGX_MEM_RAM);
+		if (err < 0) {
+			results_line("texture %d: 0x%08X", i, (unsigned int)err);
+			return err;
+		}
+		for (int k = 0; k < 16; k++)
+			unit_color(i, a + k * 4);
+		vgxTextureUpload(&g_units[i], a, 0);
+	}
 	return 0;
 }
 
@@ -517,10 +554,10 @@ static int setup_texture(void)
 
 /* Draw a quad with the test's color, uniforms and texture over (x, y, w, h)
  * in pixels, uv 0..1 across it. */
-static void draw_quad(Test *t, int x, int y, int w, int h)
+static int draw_quad(Test *t, int x, int y, int w, int h)
 {
 	if (!t->ready)
-		return;
+		return -1;
 	vgxSetBlendMode(VGX_BLEND_NONE);
 	vgxSetDepthTest(0, SCE_GXM_DEPTH_FUNC_ALWAYS);
 	vgxSetDepthWrite(0);
@@ -532,7 +569,7 @@ static void draw_quad(Test *t, int x, int y, int w, int h)
 
 	Vertex *v = vgxFrameAlloc(4 * sizeof(Vertex), 16);
 	if (!v)
-		return;
+		return -1;
 	const float px[4] = { x, x + w, x, x + w };
 	const float py[4] = { y, y, y + h, y + h };
 	const float pu[4] = { 0, 1, 0, 1 }, pv[4] = { 0, 0, 1, 1 };
@@ -544,10 +581,17 @@ static void draw_quad(Test *t, int x, int y, int w, int h)
 		v[i].u = pu[i]; v[i].v = pv[i];
 	}
 	vgxBindProgram(&t->prog);
-	if (t->sampler)
+	if (t->sampler && !strcmp(t->sampler, "t0")) {
+		for (int i = 0; i < UNITS - g_unitsMissing; i++) {
+			char name[8];
+			sceClibSnprintf(name, sizeof(name), "t%d", i);
+			vgxBindTexture((unsigned int)vgxProgramGetSampler(&t->prog, name), &g_units[i]);
+		}
+	} else if (t->sampler) {
 		vgxBindTexture(vgxProgramGetSampler(&t->prog, t->sampler), &g_texA);
+	}
 	vgxBindVertexBuffer(0, v);
-	vgxDrawArrays(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, 0, 4);
+	return vgxDrawArrays(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, 0, 4);
 }
 
 static uint8_t to_byte(float f)
@@ -608,6 +652,22 @@ static void run_test(Test *t, vgxRenderTarget *screen)
 {
 	int repeats = t->full ? REPEATS_FULL : REPEATS, logged = 0;
 	uint8_t first[4] = { 0 };
+	if (t->expect == ex_units) {
+		vgxFrameBegin();
+		vgxFrameDrawOn(screen);
+		g_unitsMissing = 1;
+		int err = draw_quad(t, t->x, t->y, TILE_W, TILE_H);
+		g_unitsMissing = 0;
+		vgxFrameEnd();
+		vgxFinish();
+		results_line("  one texture missing: the draw returned %d", err);
+		if (err != -1) {
+			t->bad++;
+			sceClibSnprintf(t->note, sizeof(t->note), "NOT REFUSED");
+			t->ran = 1;
+			return;
+		}
+	}
 	for (int r = 0; r < repeats; r++) {
 		vgxFrameBegin();
 		vgxFrameDrawOn(screen);

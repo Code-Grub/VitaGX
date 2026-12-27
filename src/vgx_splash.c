@@ -11,7 +11,7 @@
 #include <psp2/ctrl.h>
 #include <psp2/kernel/processmgr.h>
 
-#include "vgx.h"
+#include "vgx_internal.h"
 #include "vgx_splash.h"
 #include "vgx_splash_mesh.h"
 
@@ -287,6 +287,6 @@ int vgxSplashRun(const vgxSplashParams *params)
 	vgxProgramFini(&prog);
 	ss_free(&ss);
 	vgxBufferFree(&mesh);
-	vgxInvalidateState(); /* forget the freed program and buffer */
+	vgxi_StateReset(); /* forget the freed program and buffer */
 	return skippedAt >= 0.0f ? 1 : 0;
 }

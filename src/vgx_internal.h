@@ -41,6 +41,11 @@ SceGxmContext *vgxi_Context(void);
 /* Drawing state (vgx_draw.c). */
 /* Forget what the last draw wrote, so the next draw writes it all. */
 void vgxi_StateInvalidate(void);
+/* The same, sending a held draw first. */
+void vgxi_StateReset(void);
+/* The same, when the program may change GXM's state with raw calls: from
+ * then on it may also set textures that vgx knows nothing about. */
+void vgxi_StateRaw(void);
 int  vgxi_DrawInit(void);
 void vgxi_DrawFini(void);
 /* A scene just began on t (after the clear): apply all state again. */

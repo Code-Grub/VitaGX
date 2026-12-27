@@ -414,7 +414,10 @@ versions passed the same checks in run 23 and gave the same bits as NEON,
 so this needs no rerun; the rebuilt pack's DISPATCH note now reads
 `PUBLIC = neon, c for mul_vec4 and quat_mul`.
 
-## vcg M4 test pack (VGXF00001): passed 20 of 20 in hardware run 41
+## vcg M4 test pack (VGXF00001): passed 21 of 21 in hardware run 88
+
+Run 88 (Dec 27) added 16 TEXTURES: one shader reads 16 textures, after a draw
+with one of them missing, which vgx must refuse.
 
 Run 41 (Dec 26) added two tests after the probes: SIN COS TAN draws `sin`
 and `cos` from -10 to 10 radians and `tan` from -0.7 to 0.7, and TRIG ERROR

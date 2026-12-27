@@ -524,8 +524,7 @@ SceGxmContext *vgxGetContext(void)
 	/* Waiting 2D sprites go first, then the caller may set programs,
 	 * streams or textures with raw GXM calls, so the next vgx draw writes
 	 * all of them again. */
-	vgxi_FlushPending();
-	vgxi_StateInvalidate();
+	vgxi_StateRaw();
 	return s.context;
 }
 
