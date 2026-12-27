@@ -37,9 +37,9 @@ typedef struct {
 
 typedef struct { char name[NAMEL], pname[NAMEL]; int comps, type, semantic, semantic_index; } attrib;
 typedef struct { char name[NAMEL], pname[NAMEL]; int comps, array, align, offset, words, stride; } uniform;
-typedef struct { char name[NAMEL]; int unit, dependent, fetched, semantic, fmt; } sampler; /* fmt: 1 read as f32, 2 as f16 */
+typedef struct { char name[NAMEL], pname[NAMEL]; int unit, dependent, fetched, semantic, fmt; } sampler; /* fmt: 1 read as f32, 2 as f16 */
 typedef struct { char name[NAMEL]; uint32_t w[4]; int n, offset; } literal;
-typedef struct { int kind, index, comps, reg; char name[NAMEL]; } voutput; /* kind 0 position 1 color0 2 texcoord 3 psize */
+typedef struct { int kind, index, comps, reg; char name[NAMEL]; } voutput; /* kind 0 position 1 color0 2 texcoord 3 psize 4 clip */
 typedef struct {
 	int iter, comps;            /* iterated varying code (-1 none), component count */
 	char name[NAMEL];
@@ -400,10 +400,11 @@ static int parse(const char *text, decl *d, char *err, size_t errlen)
 			if (d->ns == 16)
 				BAD("at most 16 samplers");
 			if (w.n < 1)
-				BAD(".sampler NAME [unit=N] [dependent] [semantic=N]");
+				BAD(".sampler NAME [unit=N] [dependent] [semantic=N] [name=NAME]");
 			w.used[0] = 1;
 			snprintf(sm->name, NAMEL, "%s", w.w[0]);
-			const char *un = kv(&w, "unit"), *se = kv(&w, "semantic");
+			const char *un = kv(&w, "unit"), *se = kv(&w, "semantic"), *pn = kv(&w, "name");
+			snprintf(sm->pname, NAMEL, "%s", pn ? pn : sm->name);
 			sm->unit = d->ns;
 			if (un && (num(un, &sm->unit) || sm->unit < 0 || sm->unit > 15))
 				BAD("bad texture unit");
@@ -443,7 +444,7 @@ static int parse(const char *text, decl *d, char *err, size_t errlen)
 		} else if (strcmp(dir, "output") == 0 && !d->fragment) {
 			voutput *o = &d->vo[d->nvo];
 			if (d->nvo == MAXN || w.n < 1)
-				BAD(".output position|color0|texcoordN|psize [COMPONENTS] [name=NAME]");
+				BAD(".output position|color0|texcoordN|psize|clipN [COMPONENTS] [name=NAME]");
 			w.used[0] = 1;
 			const char *v = w.w[0];
 			o->comps = 4;
@@ -455,9 +456,11 @@ static int parse(const char *text, decl *d, char *err, size_t errlen)
 				o->kind = 3, o->comps = 1;
 			else if (strncmp(v, "texcoord", 8) == 0 && isdigit((unsigned char)v[8]) && !v[9])
 				o->kind = 2, o->index = v[8] - '0', o->comps = 2;
+			else if (strncmp(v, "clip", 4) == 0 && v[4] >= '0' && v[4] <= '7' && !v[5])
+				o->kind = 4, o->index = v[4] - '0', o->comps = 1;
 			else
-				BAD("vertex outputs supported so far: position, color0, texcoord0-9, psize "
-				    "(no sample shows where fog, color1 or clip planes go)");
+				BAD("vertex outputs supported so far: position, color0, texcoord0-9, psize, clip0-7 "
+				    "(no sample shows where fog or color1 go)");
 			if (w.n > 1 && isdigit((unsigned char)w.w[1][0])) {
 				w.used[1] = 1;
 				if (num(w.w[1], &o->comps))
@@ -467,6 +470,8 @@ static int parse(const char *text, decl *d, char *err, size_t errlen)
 				BAD("%s has 4 components", v);
 			if (o->kind == 3 && o->comps != 1)
 				BAD("psize has 1 component");
+			if (o->kind == 4 && o->comps != 1)
+				BAD("%s has 1 component", v);
 			if (o->kind == 2 && o->comps != 2 && o->comps != 4)
 				BAD("texcoord outputs: 2 or 4 components (the samples show no other count)");
 			const char *nm = kv(&w, "name");
@@ -584,7 +589,7 @@ typedef struct {
 	uint32_t hdr[H_FIELD_COUNT];
 	int sa_u, sa_c, size_u, size_c;  /* containers 14 and 19 */
 	int dep[16], ndep;               /* the dependent samplers, in order */
-	int lit_base;                    /* first literal word in the constant block */
+	int dep_base;                    /* where their state starts in the constant block */
 	int pa_decl, texunit[2];
 	uint32_t outputs1, outputs2;
 	uint64_t attrib_mask;
@@ -615,14 +620,21 @@ static int do_layout(decl *d, layout *L, char *err, size_t errlen)
 	L->size_u = u;
 
 	/* constant block: container 19 after the uniforms, starting on an even
-	 * register. Dependent sampler state first (4 words), then literals. */
-	int c = 0;
+	 * register. Dependent sampler state first (4 words), then literals. A
+	 * kill's control word comes before both: its literal takes the first 4
+	 * words (Sony's compiler does the same, hardware run 63). */
+	int c = 0, first = 0;
+	if (d->kill_control && d->nl && d->l[0].n <= 4)
+		first = c = 4;
 	for (int i = 0; i < d->ns; i++) {
 		if (!d->s[i].dependent)
 			continue;
 		L->dep[L->ndep++] = i;
 		c += 4;
 	}
+	L->dep_base = first;
+	if (first && !L->ndep)
+		c = first = 0; /* just literals: one after the other */
 	L->sa_c = align(L->size_u, 2);
 	L->sa_u = 0;
 	if (d->kill_control) {
@@ -637,13 +649,13 @@ static int do_layout(decl *d, layout *L, char *err, size_t errlen)
 		else
 			L->sa_c = 0;
 	}
-	L->lit_base = c;
 	for (int i = 0; i < d->nl; i++) {
 		literal *l = &d->l[i];
 		if (l->n > 1)
 			c = align(c, 2);
-		l->offset = c;
-		c += l->n;
+		l->offset = first && i == 0 ? 0 : c;
+		if (!first || i)
+			c += l->n;
 		if (add_sym(d, l->name, B_SA, L->sa_c + l->offset, 1, l->n, 0, err, errlen))
 			return -1;
 	}
@@ -656,7 +668,7 @@ static int do_layout(decl *d, layout *L, char *err, size_t errlen)
 		if (add_sym(d, d->u[i].name, B_SA, L->sa_u + d->u[i].offset, d->u[i].stride, d->u[i].words, 0, err, errlen))
 			return -1;
 	for (int i = 0; i < L->ndep; i++)
-	    if (add_sym(d, d->s[L->dep[i]].name, B_SA, L->sa_c + 4 * i, 4, 4, 0, err, errlen))
+	    if (add_sym(d, d->s[L->dep[i]].name, B_SA, L->sa_c + L->dep_base + 4 * i, 4, 4, 0, err, errlen))
 		return -1;
 	/* scratch: right after the constant block (classicube's fog shaders put
 	 * the value their secondary program computes there) */
@@ -685,13 +697,14 @@ static int do_layout(decl *d, layout *L, char *err, size_t errlen)
 		for (int i = 0; i < d->na; i++)
 			L->attrib_mask |= (uint64_t)((1u << d->a[i].comps) - 1) << (4 * i);
 		L->pa_decl = 4 * d->na;
-		/* outputs: position, color0, texcoords by index, psize */
+		/* outputs: position, color0, texcoords by index, psize, clip distances
+		 * by index */
 		int have_pos = 0, reg = 0;
-		for (int pass = 0; pass < 4; pass++)
-			for (int k = (pass == 2 ? 0 : 0); k < (pass == 2 ? 10 : 1); k++)
+		for (int pass = 0; pass < 5; pass++)
+			for (int k = 0; k < (pass == 2 || pass == 4 ? 10 : 1); k++)
 				for (int i = 0; i < d->nvo; i++) {
 					voutput *o = &d->vo[i];
-					if (o->kind != pass || (pass == 2 && o->index != k))
+					if (o->kind != pass || ((pass == 2 || pass == 4) && o->index != k))
 						continue;
 					o->reg = reg;
 					reg += o->comps;
@@ -701,6 +714,8 @@ static int do_layout(decl *d, layout *L, char *err, size_t errlen)
 						L->outputs1 |= 0x800;
 					if (pass == 3)
 						L->outputs1 |= 0x100;
+					if (pass == 4)
+						L->outputs1 |= 1u << o->index;
 					if (pass == 2)
 						L->outputs2 |= (o->comps == 2 ? 1u : 7u) << (3 * o->index);
 					if (add_sym(d, o->name, B_O, o->reg, 1, o->comps, 0, err, errlen))
@@ -1154,7 +1169,7 @@ static int emit(decl *d, layout *L, uint32_t bguid, uint32_t sguid, sbuf *b, cha
 	for (int i = 0; i < L->ndep; i++)
 		for (int k = 0; k < 4; k++)
 			sb_add(b, ".dep_sampler layout_offset=%d sa_offset=%d\t; %s state\n", 4 * d->s[L->dep[i]].unit + k,
-			       4 * i + k, d->s[L->dep[i]].name);
+			       L->dep_base + 4 * i + k, d->s[L->dep[i]].name);
 	if (L->size_u)
 		sb_add(b, ".container index=14 src_offset=0 base_sa_offset=%d size_in_f32=%d\t; default uniforms\n", L->sa_u,
 		       L->size_u);
@@ -1177,7 +1192,7 @@ static int emit(decl *d, layout *L, uint32_t bguid, uint32_t sguid, sbuf *b, cha
 		int sem = s->semantic >= 0 ? s->semantic : s->fmt;
 		sb_add(b, ".param \"%s\" category=sampler type=f32 components=4 container=0 semantic=%d semantic_index=0 "
 		          "array_size=1 resource_index=%d\t; semantic: formats it is read in, 1 f32, 2 f16, 3 both (fits all 17 samples)\n",
-		       s->name, sem, s->unit);
+		       s->pname, sem, s->unit);
 	}
 
 	const char *tq = ov_get(d, "texture_query");

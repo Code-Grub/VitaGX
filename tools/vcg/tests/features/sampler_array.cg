@@ -1,0 +1,16 @@
+// an array of textures passed on one by one, a projected read, and inputs
+// whose names say how they are interpolated
+float4 blend(sampler2D tex, float2 at, float4 before, float4 with)
+{
+	float4 c = tex2D(tex, at);
+	c.rgb = lerp(before.rgb, with.rgb, c.rgb);
+	return c;
+}
+
+float4 main(float2 uv : TEXCOORD0_HALF, float3 far : TEXCOORD1_CENTROID, float4 c : COLOR0_CENTROID,
+            uniform sampler2D tex[2], uniform float4 env[2]) : COLOR
+{
+	float4 r = blend(tex[0], uv, c, env[0]);
+	r = blend(tex[1], uv, r, env[1]);
+	return r + tex2Dproj(tex[0], far + 1.0) * 0.5;
+}

@@ -1,0 +1,13 @@
+// clip distances: an array of them and one of its own; the GPU cuts away
+// what lies where one of them is negative
+void main(float4 pos, float2 out vAt : TEXCOORD0, float4 out vPosition : POSITION,
+          float out vClip[2] : CLP0, float out vLast : CLP5, float out psize : PSIZE,
+          uniform float4 planes[2], uniform float4x4 wvp)
+{
+	for (short i = 0; i < 2; i++)
+		vClip[i] = dot(pos, planes[i]);
+	vLast = pos.x + 0.5;
+	vAt = pos.xy;
+	psize = 2.0;
+	vPosition = mul(wvp, pos);
+}

@@ -178,6 +178,9 @@ static int reg_parse(const char *s, int cls, int width, int dbl, unsigned *sel, 
 					return fail(err, errlen, "%s: this operand takes even register numbers only", s);
 				num /= 2;
 			}
+			if (num >= (1u << width) && !strcmp(b, "sa"))
+				return fail(err, errlen, "%s: uniforms and constants past the first %u words can't be read", s,
+				            (1u << width) * (dbl ? 2 : 1));
 			if (num >= (1u << width))
 				return fail(err, errlen, "%s: register number too large for this field", s);
 			if (strcmp(b, "r") == 0 && num >= base)

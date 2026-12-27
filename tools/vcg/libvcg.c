@@ -50,6 +50,8 @@ static uint8_t *build(const char *source, const vcgOptions *o, size_t *size)
 	go.entry = o->entry;
 	go.source_name = base;
 	go.stage = o->stage;
+	go.params = o->params;
+	go.params_size = o->paramsSize;
 	if (vcg_compile(name, text, &pp, &go, &gxs, g_msg, sizeof(g_msg)))
 		return NULL;
 	char err[300], what[600];
@@ -103,6 +105,8 @@ int vcgCompile(const char *source, const vcgOptions *options, void **gxp, size_t
 	vcg_warnings_to(NULL, 0);
 	if (log && logSize)
 		snprintf(log, logSize, "%s%s%s", g_msg, g_msg[0] && g_warnings[0] ? "\n" : "", g_warnings);
+	if (!keep && options && options->params && options->paramsSize)
+		options->params[0] = 0;
 	*gxp = keep;
 	return keep ? 0 : -1;
 }

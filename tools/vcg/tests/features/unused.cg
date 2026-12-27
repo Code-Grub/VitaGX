@@ -1,0 +1,15 @@
+// functions nothing calls may hold what vcg can't do: a translator puts the
+// same helpers in front of every shader
+inline float unpack(float v)
+{
+	int bits = bit_cast<int>(v);
+	int e = (bits >> 23) & 0xFF;
+	if ((e == 0) || (e == 255))
+		return float(bit_cast<short2>(v).y + (bit_cast<unsigned short2>(v).x * (1.0f / 65536.0f)));
+	return v;
+}
+inline float4 around(samplerCUBE x, float3 at, float b) { return texCUBEbias(x, float4(at, b)); }
+inline bool2 no(bool2 a) { return bool2(!a.x, !a.y); }
+inline int4 times(int4 a, int b) { return a * b; }
+inline float2x2 turned(float s, float2x2 m) { return m * s; }
+float4 main(float4 v : TEXCOORD0) : COLOR { return v; }

@@ -280,6 +280,10 @@ static long eprim(int depth)
 		ep++;
 		return -eprim(depth + 1);
 	}
+	if (*ep == '~') {
+		ep++;
+		return ~eprim(depth + 1);
+	}
 	if (isdigit((unsigned char)*ep)) {
 		long v = strtol(ep, (char **)&ep, 0);
 		while (*ep == 'u' || *ep == 'U' || *ep == 'l' || *ep == 'L')
@@ -351,29 +355,60 @@ static long eadd(int d)
 	}
 }
 
-static long erel(int d)
+static long eshift(int d)
 {
 	long v = eadd(d);
 	for (;;) {
 		eskip();
-		if (ep[0] == '<' && ep[1] == '=') { ep += 2; v = v <= eadd(d); }
-		else if (ep[0] == '>' && ep[1] == '=') { ep += 2; v = v >= eadd(d); }
-		else if (ep[0] == '<') { ep++; v = v < eadd(d); }
-		else if (ep[0] == '>') { ep++; v = v > eadd(d); }
-		else if (ep[0] == '=' && ep[1] == '=') { ep += 2; v = v == eadd(d); }
-		else if (ep[0] == '!' && ep[1] == '=') { ep += 2; v = v != eadd(d); }
+		int left = ep[0] == '<' && ep[1] == '<';
+		if (!left && !(ep[0] == '>' && ep[1] == '>'))
+			return v;
+		ep += 2;
+		long n = eadd(d);
+		if (n < 0 || n > 31)
+			vcg_error(eloc, "#if: shift by %ld", n);
+		v = left ? (long)((unsigned long)v << n) : v >> n;
+	}
+}
+static long erel(int d)
+{
+	long v = eshift(d);
+	for (;;) {
+		eskip();
+		if (ep[0] == '<' && ep[1] == '=') { ep += 2; v = v <= eshift(d); }
+		else if (ep[0] == '>' && ep[1] == '=') { ep += 2; v = v >= eshift(d); }
+		else if (ep[0] == '<') { ep++; v = v < eshift(d); }
+		else if (ep[0] == '>') { ep++; v = v > eshift(d); }
+		else if (ep[0] == '=' && ep[1] == '=') { ep += 2; v = v == eshift(d); }
+		else if (ep[0] == '!' && ep[1] == '=') { ep += 2; v = v != eshift(d); }
 		else return v;
 	}
 }
 
+/* & before ^ before |, all after comparisons, as in C */
+static long ebits(int d, int level)
+{
+	static const char op[] = "|^&";
+	if (level == 3)
+		return erel(d);
+	long v = ebits(d, level + 1);
+	for (;;) {
+		eskip();
+		if (ep[0] != op[level] || ep[1] == op[level])
+			return v;
+		ep++;
+		long r = ebits(d, level + 1);
+		v = level == 0 ? v | r : level == 1 ? v ^ r : v & r;
+	}
+}
 static long eand(int d)
 {
-	long v = erel(d);
+	long v = ebits(d, 0);
 	for (;;) {
 		eskip();
 		if (ep[0] == '&' && ep[1] == '&') {
 			ep += 2;
-			long r = erel(d);
+			long r = ebits(d, 0);
 			v = v && r;
 		} else
 			return v;
@@ -604,32 +639,54 @@ static int expanding(const char *name)
 }
 
 /* Substitute arguments into a function-like macro body. */
+/* The body with the arguments in place, as written: TWICE(a + b) of e * 2 is
+ * a + b * 2, as in C. a ## b makes one name of two. */
 static char *subst(macro *m, char **args)
 {
 	size_t cap = strlen(m->body) + 1;
-	for (int i = 0; i < m->nparams; i++)
-		cap += strlen(args[i]) * 8 + 2;
-	char *o = vcg_alloc(cap * 2), *w = o;
+	for (const char *s = m->body; *s; s++)
+		for (int i = 0; i < m->nparams; i++)
+			if (*s == m->params[i][0])
+				cap += strlen(args[i]) + 2;
+	char *o = vcg_alloc(cap + 1), *w = o;
 	const char *s = m->body;
+	int paste = 0; /* after ## */
 	while (*s) {
+		if (s[0] == '#' && s[1] == '#') {
+			while (w > o && (w[-1] == ' ' || w[-1] == '\t'))
+				w--;
+			s += 2;
+			s += strspn(s, " \t");
+			paste = 1;
+			continue;
+		}
 		if (is_id0((unsigned char)*s)) {
 			char id[64];
-			int n = 0;
+			int n = 0, k = -1;
 			while (is_id((unsigned char)*s) && n < 63)
 				id[n++] = *s++;
 			id[n] = 0;
-			int k = -1;
 			for (int i = 0; i < m->nparams; i++)
 				if (strcmp(m->params[i], id) == 0)
 					k = i;
-			if (k >= 0) {
-				w += sprintf(w, "(%s)", args[k]);
-			} else {
-				strcpy(w, id);
-				w += strlen(id);
-			}
+			const char *a = k < 0 ? id : args[k];
+			a += strspn(a, " \t\r\n");
+			size_t l = strlen(a);
+			while (l && strchr(" \t\r\n", a[l - 1]))
+				l--;
+			/* spaces keep an argument from joining its neighbors */
+			if (k >= 0 && !paste)
+				*w++ = ' ';
+			memcpy(w, a, l);
+			w += l;
+			if (k >= 0 && !(s[strspn(s, " \t")] == '#' && s[strspn(s, " \t") + 1] == '#'))
+				*w++ = ' ';
+		} else if (paste && is_id((unsigned char)*s)) {
+			*w++ = *s++; /* TEXCOORD ## 0 */
+			continue;
 		} else
 			*w++ = *s++;
+		paste = 0;
 	}
 	*w = 0;
 	return o;

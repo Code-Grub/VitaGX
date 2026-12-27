@@ -369,8 +369,8 @@ vgx works with precompiled `.gxp` blobs, so apps need nothing extra on the
 Vita. `tools/vcg` (below) is an open offline compiler in progress; until it
 has passed on hardware, the early examples use vita2d's compiled shaders (the library's own
 shaders are all built by vcg). Runtime compiling
-(vitashark plus `libshacccg.suprx` that you extract from your own console)
-can be added later as an option. Sony files are never shipped.
+on the Vita is what `libvcg` is for, with no Sony file. Sony files are never
+shipped.
 
 ## Tools
 

@@ -198,3 +198,5 @@ up, each now handled in the code:
 | 58 | vcg compiling on the Vita | 4 of 4; 66 shaders the same bytes as on the PC |
 | 59 | the same with 281 shaders of public ports | 229 compile, as on the PC, all the same bytes |
 | 60 | the same after making vcg faster, with 90 of those | 4 of 4, the same bytes; the slowest 0.9 s, not 8.2 s |
+| 61 to 63 | vitaGL, 23 pictures: with Sony's compiler, then with vcg | 23 of 23 with Sony's; two gaps in vcg (`discard`) |
+| 64 | vitaGL on vcg; ports shaders pack with the new features | 23 of 23, the same pictures; 57 of 57 |

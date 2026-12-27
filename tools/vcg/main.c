@@ -294,6 +294,8 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	const char *whole = strstr(gxs, "; whole numbers: ");
+	ev_set_whole(whole ? whole + 17 : NULL);
 	uint8_t *bin = NULL;
 	size_t bl = 0;
 	char aerr[300];

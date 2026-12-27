@@ -1,0 +1,2 @@
+// expect: bit_cast is not supported yet
+float4 main(float4 v : TEXCOORD0) : COLOR { int b = bit_cast<int>(v.x); return v * b; }
