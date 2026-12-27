@@ -1,0 +1,6 @@
+// the second texture read at a computed place, the first where it is given
+float4 main(float2 uv : TEXCOORD0, uniform sampler2D base, uniform sampler2D over) : COLOR
+{
+	float4 b = tex2D(base, uv);
+	return b * 0.5 + tex2D(over, b.xy * 0.7 + 0.1) * 0.5;
+}

@@ -107,7 +107,7 @@ int vcg_compile(const char *path, const char *text, const vcg_ppopts *pp, const 
 	return 0;
 }
 
-int vcg_reference(const char *path, const char *text, const vcg_ppopts *pp, const char *entry, int n,
+int vcg_reference(const char *path, const char *text, const vcg_ppopts *pp, const char *entry, uint32_t first, int n,
                   ev_out *out, char *err, size_t errlen)
 {
 	jmp_buf jb;
@@ -125,7 +125,7 @@ int vcg_reference(const char *path, const char *text, const vcg_ppopts *pp, cons
 	u = vcg_alloc(sizeof(*u));
 	vcg_parse(&toks, u);
 	for (int i = 0; i < n; i++)
-		vcg_ref_run(u, entry, (uint32_t)(i + 1), &out[i]);
+		vcg_ref_run(u, entry, first + (uint32_t)i, &out[i]);
 	g_jmp = NULL;
 	vcg_free_all();
 	return 0;
@@ -623,7 +623,7 @@ static char *subst(macro *m, char **args)
 
 static void lex_frames(void)
 {
-	static const char *const two[] = { "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "++", "--", NULL };
+	static const char *const two[] = { "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "++", "--", "<<", ">>", NULL };
 	while (g_nfr) {
 		frame *f = &g_fr[g_nfr - 1];
 		const char *t = f->text;

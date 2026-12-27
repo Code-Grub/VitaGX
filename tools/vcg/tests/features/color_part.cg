@@ -1,0 +1,5 @@
+// a color input with fewer than four components
+float4 main(float2 uv : TEXCOORD0, half alpha : COLOR, uniform sampler2D Diffuse) : COLOR
+{
+	return float4(tex2D(Diffuse, uv).rgb * alpha, 1.0);
+}

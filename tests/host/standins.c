@@ -118,6 +118,8 @@ int sceGxmDraw(SceGxmContext *c, SceGxmPrimitiveType pr, SceGxmIndexFormat f, co
 	g.drawLogCount++;
 	return 0;
 }
+void sceGxmSetFrontPolygonMode(SceGxmContext *c, SceGxmPolygonMode m) { (void)c; g.polygon[0] = m; g.setPolygon++; }
+void sceGxmSetBackPolygonMode(SceGxmContext *c, SceGxmPolygonMode m) { (void)c; g.polygon[1] = m; }
 void sceGxmSetCullMode(SceGxmContext *c, SceGxmCullMode m) { (void)c; (void)m; }
 void sceGxmSetFrontDepthFunc(SceGxmContext *c, SceGxmDepthFunc f) { (void)c; g.depthFunc[0] = f; }
 void sceGxmSetBackDepthFunc(SceGxmContext *c, SceGxmDepthFunc f) { (void)c; g.depthFunc[1] = f; }

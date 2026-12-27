@@ -206,6 +206,31 @@ int main(void)
 	vgxDrawElements(SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, idx, 36);
 	CHECK(g.setVertexProgram == 1 && g.vertex == prog2.vertex && g.setFragmentProgram == 1);
 
+	/* Lines and points need GXM's mode for them, set when it changes. */
+	static const struct { SceGxmPrimitiveType prim; SceGxmPolygonMode mode; int sets; } poly[] = {
+		{ SCE_GXM_PRIMITIVE_POINTS, SCE_GXM_POLYGON_MODE_POINT, 1 }, { SCE_GXM_PRIMITIVE_POINTS, SCE_GXM_POLYGON_MODE_POINT, 1 },
+		{ SCE_GXM_PRIMITIVE_LINES, SCE_GXM_POLYGON_MODE_LINE, 2 },
+		{ SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, SCE_GXM_POLYGON_MODE_TRIANGLE_FILL, 3 },
+		{ SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_POLYGON_MODE_TRIANGLE_FILL, 3 },
+		{ SCE_GXM_PRIMITIVE_LINES, SCE_GXM_POLYGON_MODE_LINE, 4 },
+	};
+	for (int batching = 0; batching < 2; batching++) {
+		vgxSetBatching(batching);
+		g.setPolygon = 0;
+		for (int i = 0; i < 6; i++) {
+			CHECK(vgxDrawArrays(poly[i].prim, 0, 6) == 0);
+			vgxi_FlushPending();
+			CHECK(g.polygon[0] == poly[i].mode && g.polygon[1] == poly[i].mode && g.setPolygon == poly[i].sets);
+		}
+		/* A scene starts with triangles: the clear is drawn with them. */
+		vgxi_StateEndScene();
+		vgxi_StateBeginScene(&g_target);
+		CHECK(vgxDrawArrays(SCE_GXM_PRIMITIVE_TRIANGLES, 0, 6) == 0);
+		vgxi_FlushPending();
+		CHECK(g.polygon[0] == SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
+	}
+	vgxSetBatching(0);
+
 	/* Outside a scene nothing draws. */
 	vgxi_StateEndScene();
 	CHECK(vgxDrawElements(SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, idx, 36) == -1);

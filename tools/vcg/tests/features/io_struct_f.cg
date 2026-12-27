@@ -1,0 +1,29 @@
+// fragment inputs in a struct, static globals the shader writes, and a
+// helper that reads them
+uniform sampler2D uTexture : TEXUNIT0;
+uniform float4 uTint;
+
+static float2 vUv;
+static float4 vColor;
+static float gFade = 0.5;
+
+struct PsInput {
+	float4 _fragCoord : WPOS;
+	float2 vUv : TEXCOORD0;
+	float4 vColor : COLOR0;
+	float vFog : TEXCOORD1;
+};
+
+float4 shade(float k)
+{
+	gFade = gFade * k;
+	return tex2D(uTexture, vUv) * vColor;
+}
+
+float4 main(PsInput _input) : COLOR
+{
+	vUv = _input.vUv;
+	vColor = _input.vColor * uTint;
+	float4 c = shade(_input.vFog);
+	return c * gFade + _input._fragCoord.x * 0.001;
+}

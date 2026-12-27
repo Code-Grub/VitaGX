@@ -24,7 +24,8 @@ what you ran into is very welcome.
   shaders. Write them in Cg and compile them on your PC with `vcg` (see
   the README for the subset it supports). If your app already has Cg
   shaders, they may compile as they are, as long as they stay within
-  vcg's subset; anything outside it is a clear compile error. Nothing compiles at run time,
+  vcg's subset; anything outside it is a clear compile error. An attribute
+  in a struct is found under its full name, such as `input.aPosition`. Nothing compiles at run time,
   so the app needs no `libshacccg.suprx`.
 - **No fixed-function GL.** `glBegin`/`glEnd`, the matrix stack, `glColor`,
   lighting and texture environments have no counterpart. Draw with
@@ -121,7 +122,8 @@ Points to know:
 Points to know:
 
 - **Primitives** are GXM's: triangles, triangle strips and fans, lines
-  and points. There are no `GL_QUADS`; draw quads as two triangles with
+  and points. A vertex shader for points must write `PSIZE`, in pixels;
+  without it the points come out in random sizes. There are no `GL_QUADS`; draw quads as two triangles with
   an index buffer.
 - **Index data** is GPU memory too: a `vgxBuffer` or `vgxFrameAlloc`.
 - **Texture formats:** `U8U8U8U8_ABGR` is bytes R G B A, the same order as

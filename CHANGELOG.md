@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- vcg compiles shaders the way ports write them. Of 281 shaders from four
+  public ports and vitaGL's samples, 228 now compile and match their
+  source, up from 9 (runs 51 to 56). New:
+  - inputs and outputs in structs, an entry function that returns a struct
+    or a color of fewer than four components, and the color as an `out`
+    parameter;
+  - structs, matrices and arrays as values: built, copied, passed,
+    returned, indexed by constants and loop counters, `mul` of two
+    matrices, `transpose`;
+  - `out` and `inout` parameters, functions that return nothing,
+    prototypes, and `static` globals the shader writes;
+  - whole numbers known only at run time, with `%`, `&`, `<<` and `>>`, and
+    whole number division (`7 / 2` is 3, as in Cg);
+  - `asin`, `acos`, `atan`, `atan2`, `fmod` and `trunc`;
+  - several textures without asking for GXP 1.4, and more than one read at
+    computed coordinates;
+  - vertex shaders use `r` registers when `i0`-`i2` run out;
+  - names like `position` for an attribute, every attribute semantic, and
+    texture coordinates of one and three components.
+- Lines and points: vgx now sets the polygon mode GXM has for each. Points
+  didn't show at all before. A vertex shader for points must write
+  `PSIZE`, or the GPU makes up a size.
+- New test pack `vgx_vcgports.vpk` (VGXQ00001), 47 shaders with inputs and
+  answers worked out from their source on the PC (`hwcases` in
+  `tools/vcg`), all right on the Vita (run 57).
 - A frame can draw on the same target more than once, the screen included:
   `vgxFrameDrawOn` no longer returns `VGX_ERROR_TARGET_USED`. Coming back
   to a target clears it again unless `vgxRenderTargetSetClear` says not

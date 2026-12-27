@@ -1,0 +1,20 @@
+// matrices built, copied, indexed and multiplied in the shader
+uniform float4x4 uM;
+uniform float3x3 uN;
+
+static const float3x3 kYuv = { 1.0, 0.0, 1.402,
+                               1.0, -0.344, -0.714,
+                               1.0, 1.772, 0.0 };
+
+float4 main(float4 v : TEXCOORD0, float4 w : TEXCOORD1) : COLOR
+{
+	float2x2 r = float2x2(v.x, -v.y, v.y, v.x);
+	float3x3 n = (float3x3)uM;
+	float3x3 p = mul(uN, n);
+	n[1] = w.xyz;
+	n[2][0] = 0.5;
+	float3 a = mul(kYuv, v.xyz) + mul(p, w.xyz);
+	float2 b = mul(r, w.xy) + mul(w.zw, r);
+	float3 c = mul(transpose(n), v.yzw) * uM[1][2];
+	return float4(a + c, b.x * b.y + mul(uM, v).w);
+}

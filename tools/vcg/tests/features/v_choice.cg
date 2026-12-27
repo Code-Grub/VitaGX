@@ -1,0 +1,14 @@
+// conditions in a vertex shader, with more values than i0-i2 hold
+uniform float4x4 wvp;
+uniform float4 uLight;
+void main(float3 p, float3 n, float4 c, out float4 o : POSITION, out float4 col : COLOR0, out float2 t : TEXCOORD0)
+{
+	float3 a = p * uLight.w, b = n.yzx * p, d = a + b * n;
+	float k = dot(n, uLight.xyz);
+	if (k > 0.0)
+		col = c * k;
+	else
+		col = float4(d, 1.0);
+	t = p.x > p.y ? a.xy : b.xy;
+	o = mul(float4(p + d * 0.1, 1.0), wvp);
+}

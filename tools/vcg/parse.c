@@ -67,6 +67,8 @@ int vcg_type_name(const char *s, vcg_type *t)
 {
 	static const struct { const char *name; int base; } bases[] = {
 		{ "float", TY_FLOAT }, { "half", TY_HALF }, { "fixed", TY_FIXED }, { "int", TY_INT }, { "bool", TY_BOOL },
+		{ "short", TY_INT }, { "long", TY_INT }, { "char", TY_INT }, { "uint", TY_INT }, { "ushort", TY_INT },
+		{ "ulong", TY_INT }, { "uchar", TY_INT },
 	};
 	memset(t, 0, sizeof(*t));
 	if (strcmp(s, "void") == 0)
@@ -129,6 +131,8 @@ static vcg_type type(void)
 	if (k->kind == T_IDENT && strcmp(k->text, "struct") == 0 && peek(1)->kind == T_IDENT &&
 	    U && vcg_struct_index(U, peek(1)->text) >= 0)
 		next(); /* "struct NAME" used as a type */
+	if (is("unsigned") && peek(1)->kind == T_IDENT && vcg_type_name(peek(1)->text, &t) && t.base == TY_INT)
+		next();
 	k = peek(0);
 	if (k->kind != T_IDENT || !type_or_struct(k->text, &t)) {
 		if (k->kind == T_IDENT && strcmp(k->text, "struct") == 0)
@@ -164,6 +168,59 @@ static void push(vcg_node *n, vcg_node *item)
 
 static vcg_node *expr(void);
 
+/* A first value: an expression or { ... } */
+static vcg_node *init_value(void)
+{
+	const vcg_tok *t = peek(0);
+	if (!accept("{"))
+		return expr();
+	vcg_node *n = mk(N_LIST, t->loc);
+	while (!accept("}")) {
+		push(n, init_value());
+		if (!is("}"))
+			expect(",");
+	}
+	return n;
+}
+
+/* The value of an array size: whole numbers, + - * / and const globals. */
+static int size_value(const vcg_node *n)
+{
+	if (n->kind == N_NUM)
+		return (int)n->num;
+	if (n->kind == N_BIN) {
+		int a = size_value(n->a), b = size_value(n->b);
+		switch (n->op[0]) {
+		case '+': return a + b;
+		case '-': return a - b;
+		case '*': return a * b;
+		case '/': if (b) return a / b;
+		}
+	}
+	if (n->kind == N_IDENT)
+		for (int i = 0; i < U->nglobals; i++)
+			if (!strcmp(U->globals[i].name, n->name) && U->globals[i].is_const && U->globals[i].init)
+				return size_value(U->globals[i].init);
+	vcg_error(n->loc, "an array size must be a whole number known when the shader is compiled");
+}
+
+/* [N] or [] after a name */
+static void array_size(vcg_type *t)
+{
+	const vcg_tok *k = peek(0);
+	if (!accept("["))
+		return;
+	t->arr = -1;
+	if (!is("]")) {
+		t->arr = size_value(expr());
+		if (t->arr < 1 || t->arr > 256)
+			vcg_error(k->loc, "an array has 1 to 256 elements");
+	}
+	expect("]");
+	if (is("["))
+		vcg_error(peek(0)->loc, "arrays of arrays are not supported");
+}
+
 static vcg_node *primary(void)
 {
 	const vcg_tok *t = peek(0);
@@ -172,6 +229,7 @@ static vcg_node *primary(void)
 		next();
 		n = mk(N_NUM, t->loc);
 		n->num = t->num;
+		n->is_int = t->is_int;
 		return n;
 	}
 	if (accept("(")) {
@@ -194,6 +252,25 @@ static vcg_node *primary(void)
 			n->type = ty;
 			snprintf(n->name, sizeof(n->name), "%s", t->text);
 			expect("(");
+		} else if (is("<") && !strncmp(t->text, "tex", 3) && peek(1)->kind == T_IDENT &&
+		           vcg_type_name(peek(1)->text, &ty) && !strcmp(peek(2)->text, ">")) {
+			/* tex2D<half4>(...): the type the texture is read as */
+			next();
+			next();
+			next();
+			expect("(");
+			vcg_node *c = mk(N_CALL, t->loc);
+			snprintf(c->name, sizeof(c->name), "%s", t->text);
+			do
+				push(c, expr());
+			while (accept(","));
+			expect(")");
+			n = mk(N_CALL, t->loc);
+			n->is_ctor = 1;
+			n->type = ty;
+			snprintf(n->name, sizeof(n->name), "%s", peek(0)->text);
+			push(n, c);
+			return n;
 		} else if (accept("(")) {
 			n = mk(N_CALL, t->loc);
 			snprintf(n->name, sizeof(n->name), "%s", t->text);
@@ -251,7 +328,7 @@ static vcg_node *unary(void)
 	/* C-style cast: (float4)x */
 	if (is("(") && peek(1)->kind == T_IDENT && peek(2)->kind == T_PUNCT && strcmp(peek(2)->text, ")") == 0) {
 		vcg_type ty;
-		if (vcg_type_name(peek(1)->text, &ty)) {
+		if (type_or_struct(peek(1)->text, &ty)) {
 			next();
 			next();
 			next();
@@ -270,7 +347,7 @@ static int prec(const char *op)
 {
 	static const struct { const char *op; int p; } tab[] = {
 		{ "||", 1 }, { "&&", 2 }, { "|", 3 }, { "^", 4 }, { "&", 5 }, { "==", 6 }, { "!=", 6 },
-		{ "<", 7 }, { ">", 7 }, { "<=", 7 }, { ">=", 7 }, { "+", 9 }, { "-", 9 }, { "*", 10 }, { "/", 10 }, { "%", 10 },
+		{ "<", 7 }, { ">", 7 }, { "<=", 7 }, { ">=", 7 }, { "<<", 8 }, { ">>", 8 }, { "+", 9 }, { "-", 9 }, { "*", 10 }, { "/", 10 }, { "%", 10 },
 	};
 	for (unsigned i = 0; i < sizeof(tab) / sizeof(tab[0]); i++)
 		if (strcmp(tab[i].op, op) == 0)
@@ -322,10 +399,14 @@ static vcg_node *decl_rest(vcg_type ty, vcg_loc loc, int is_const)
 		d->type = ty;
 		d->is_ctor = is_const; /* reused as the const flag */
 		snprintf(d->name, sizeof(d->name), "%s", ident());
-		if (is("["))
-			vcg_error(peek(0)->loc, "arrays are not supported yet (later milestone)");
+		array_size(&d->type);
 		if (accept("="))
-			d->a = expr();
+			d->a = init_value();
+		if (d->type.arr < 0) {
+			if (!d->a || d->a->kind != N_LIST)
+				vcg_error(loc, "array %s needs a size", d->name);
+			d->type.arr = d->a->nlist;
+		}
 		if (last)
 			last->next = d;
 		else
@@ -485,8 +566,17 @@ static void semantic(char *out, size_t outlen)
 		return;
 	const vcg_tok *t = peek(0);
 	const char *s = ident();
-	if (strcmp(s, "register") == 0)
-		vcg_error(t->loc, "register() bindings are not supported");
+	if (strcmp(s, "register") == 0) {
+		/* : register(c4): the parameter table places everything */
+		vcg_warn(t->loc, "register() is ignored; look the parameter up by its name");
+		expect("(");
+		while (!accept(")")) {
+			if (peek(0)->kind == T_EOF)
+				vcg_error(t->loc, "missing ')'");
+			next();
+		}
+		return;
+	}
 	snprintf(out, outlen, "%.31s", s);
 }
 
@@ -513,8 +603,9 @@ static void struct_def(void)
 				vcg_error(peek(0)->loc, "struct %s has too many members", st->name);
 			st->m[st->nm].type = ty;
 			snprintf(st->m[st->nm].name, sizeof(st->m[st->nm].name), "%s", ident());
-			if (is("["))
-				vcg_error(peek(0)->loc, "arrays are not supported yet (later milestone)");
+			array_size(&st->m[st->nm].type);
+			if (st->m[st->nm].type.arr < 0)
+				vcg_error(peek(0)->loc, "array %s needs a size", st->m[st->nm].name);
 			semantic(st->m[st->nm].sem, sizeof(st->m[st->nm].sem));
 			st->nm++;
 		} while (accept(","));
@@ -522,6 +613,23 @@ static void struct_def(void)
 	}
 	expect(";");
 	U->nstructs++;
+}
+
+/* The words before (or after) a parameter's type. */
+static void param_words(vcg_param *p)
+{
+	for (;; next()) {
+		if (is("uniform"))
+			p->uniform = 1;
+		else if (is("in"))
+			p->is_in = 1;
+		else if (is("out"))
+			p->is_out = 1;
+		else if (is("inout"))
+			p->is_in = p->is_out = 1;
+		else if (!is("const") && !is("varying"))
+			return;
+	}
 }
 
 void vcg_parse(const vcg_tokens *toks, vcg_unit *u)
@@ -555,6 +663,9 @@ void vcg_parse(const vcg_tokens *toks, vcg_unit *u)
 			if (u->nfuncs == 32)
 				vcg_error(nt->loc, "too many functions");
 			vcg_func *f = &u->funcs[u->nfuncs++];
+			memset(f, 0, sizeof(*f)); /* a prototype may have used it */
+			if (is("void") && !strcmp(peek(1)->text, ")"))
+				next();
 			f->ret = ty;
 			f->loc = nt->loc;
 			snprintf(f->name, sizeof(f->name), "%s", name);
@@ -564,15 +675,13 @@ void vcg_parse(const vcg_tokens *toks, vcg_unit *u)
 						vcg_error(peek(0)->loc, "too many parameters");
 					vcg_param *p = &f->params[f->nparams++];
 					p->loc = peek(0)->loc;
-					while (is("uniform") || is("in") || is("out") || is("inout") || is("const")) {
-						if (is("uniform"))
-							p->uniform = 1;
-						if (is("out") || is("inout"))
-							p->is_out = 1;
-						next();
-					}
+					param_words(p);
 					p->type = type();
+					param_words(p); /* half2 out uv: Sony's compiler takes both */
 					snprintf(p->name, sizeof(p->name), "%s", ident());
+					array_size(&p->type);
+					if (p->type.arr < 0)
+						vcg_error(p->loc, "array %s needs a size", p->name);
 					semantic(p->sem, sizeof(p->sem));
 					if (is("="))
 						vcg_error(peek(0)->loc, "default parameter values are not supported");
@@ -580,8 +689,10 @@ void vcg_parse(const vcg_tokens *toks, vcg_unit *u)
 				expect(")");
 			}
 			semantic(f->sem, sizeof(f->sem));
-			if (accept(";"))
-				vcg_error(nt->loc, "function prototypes are not supported; define %s before it is used", name);
+			if (accept(";")) {
+				u->nfuncs--; /* a prototype: functions are found wherever they are */
+				continue;
+			}
 			f->body = block();
 			continue;
 		}
@@ -592,18 +703,23 @@ void vcg_parse(const vcg_tokens *toks, vcg_unit *u)
 			vcg_global *g = &u->globals[u->nglobals++];
 			g->type = ty;
 			g->loc = nt->loc;
-			g->is_const = is_const || is_static;
+			g->is_const = is_const;
+			g->is_var = is_static && !is_const;
 			/* Cg: a non-static global is a uniform */
 			g->uniform = uniform || (!is_const && !is_static);
 			snprintf(g->name, sizeof(g->name), "%s", name);
-			if (is("["))
-				vcg_error(peek(0)->loc, "arrays are not supported yet (later milestone)");
+			array_size(&g->type);
 			char sem[32] = "";
 			semantic(sem, sizeof(sem));
 			if (accept("=")) {
 				if (g->uniform && !is_const)
 					vcg_warn(start->loc, "initial value of uniform %s is ignored", name);
-				g->init = expr();
+				g->init = init_value();
+			}
+			if (g->type.arr < 0) {
+				if (!g->init || g->init->kind != N_LIST)
+					vcg_error(nt->loc, "array %s needs a size", name);
+				g->type.arr = g->init->nlist;
 			}
 			if (g->is_const && !g->init)
 				vcg_error(nt->loc, "const %s needs a value", name);

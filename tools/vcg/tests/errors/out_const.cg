@@ -1,0 +1,7 @@
+// expect: can only assign to a variable
+void f(out float x) { x = 1; }
+float4 main(float4 c : COLOR) : COLOR
+{
+	f(2.0);
+	return c;
+}

@@ -94,6 +94,8 @@ static struct {
 	const void *sentStreams[VGX_MAX_STREAMS];
 	SceGxmTexture sentTex[VGX_MAX_TEXTURE_UNITS];
 	unsigned int sentTexValid;   /* bit per unit */
+	SceGxmPolygonMode sentPolygon;
+	int sentPolygonValid;
 	unsigned int texMask;        /* bit per unit with a texture bound */
 
 	void (*pending)(void);       /* deferred work (vgx2d batch), or NULL */
@@ -191,6 +193,7 @@ void vgxi_StateInvalidate(void)
 	d.sentFragment = NULL;
 	memset(d.sentStreams, 0, sizeof(d.sentStreams));
 	d.sentTexValid = 0;
+	d.sentPolygonValid = 0;
 	d.fpProg = NULL;
 	d.uniformProg[0] = d.uniformProg[1] = NULL;
 }
@@ -766,6 +769,23 @@ void vgxi_UniformChanged(vgxProgram *prog, unsigned int stage)
 		vgxi_FlushPending();
 }
 
+/* sceGxmDraw, in the polygon mode GXM has for the primitive: without it
+ * points don't show (hardware run 51). */
+static int draw_now(SceGxmContext *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat format,
+                    const void *indices, unsigned int count)
+{
+	SceGxmPolygonMode mode = prim == SCE_GXM_PRIMITIVE_POINTS ? SCE_GXM_POLYGON_MODE_POINT
+	                       : prim == SCE_GXM_PRIMITIVE_LINES ? SCE_GXM_POLYGON_MODE_LINE
+	                       : SCE_GXM_POLYGON_MODE_TRIANGLE_FILL;
+	if (d.sentPolygon != mode || !d.sentPolygonValid) {
+		sceGxmSetFrontPolygonMode(ctx, mode);
+		sceGxmSetBackPolygonMode(ctx, mode);
+		d.sentPolygon = mode;
+		d.sentPolygonValid = 1;
+	}
+	return sceGxmDraw(ctx, prim, format, indices, count);
+}
+
 static void batch_flush(void)
 {
 	d.pending = NULL;
@@ -773,10 +793,10 @@ static void batch_flush(void)
 	int err;
 	if (bt.buf) {
 		vgxi_FrameCommit(bt.buf + bt.n);
-		err = sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16,
+		err = draw_now(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16,
 		                 bt.buf, bt.n);
 	} else {
-		err = sceGxmDraw(ctx, bt.prim, bt.format, bt.indices, bt.count);
+		err = draw_now(ctx, bt.prim, bt.format, bt.indices, bt.count);
 	}
 	VGX_PROF_INC(gpuDraws);
 	if (bt.draws > 1) {
@@ -981,7 +1001,7 @@ static int draw_batched(SceGxmContext *ctx, SceGxmPrimitiveType prim, const void
 	const void *indices = src ? src : (const void *)(d.seqIndices + first);
 	if (!can) {
 		VGX_PROF_INC(gpuDraws);
-		return sceGxmDraw(ctx, prim, src ? format : SCE_GXM_INDEX_FORMAT_U16, indices, count);
+		return draw_now(ctx, prim, src ? format : SCE_GXM_INDEX_FORMAT_U16, indices, count);
 	}
 
 	/* Hold it. */
@@ -1024,7 +1044,7 @@ int vgxDrawArrays(SceGxmPrimitiveType prim, unsigned int first, unsigned int cou
 	if (r <= 0)
 		return r;
 	VGX_PROF_INC(gpuDraws);
-	return sceGxmDraw(ctx, prim, SCE_GXM_INDEX_FORMAT_U16, d.seqIndices + first, count);
+	return draw_now(ctx, prim, SCE_GXM_INDEX_FORMAT_U16, d.seqIndices + first, count);
 }
 
 int vgxDrawElements(SceGxmPrimitiveType prim, SceGxmIndexFormat format,
@@ -1046,7 +1066,7 @@ int vgxDrawElements(SceGxmPrimitiveType prim, SceGxmIndexFormat format,
 	if (r <= 0)
 		return r;
 	VGX_PROF_INC(gpuDraws);
-	return sceGxmDraw(ctx, prim, format, indices, count);
+	return draw_now(ctx, prim, format, indices, count);
 }
 
 #ifdef VGX_PROFILE

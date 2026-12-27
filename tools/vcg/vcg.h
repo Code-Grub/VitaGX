@@ -85,12 +85,14 @@ typedef struct {
 	int n;    /* components 1-4 (0 for void/sampler) */
 	int rows; /* matrices: rows (n is columns), else 0 */
 	int sidx; /* TY_STRUCT: index into vcg_unit.structs */
+	int arr;  /* arrays: elements (-1: as many as its value has), else 0 */
 } vcg_type;
 
 enum {
 	N_NUM, N_IDENT, N_BIN, N_UNARY, N_CALL, N_SWZ, N_COND, N_INDEX, /* expressions */
 	N_DECL, N_ASSIGN, N_RETURN, N_EXPR, N_BLOCK, N_IF, N_FOR, N_DISCARD, N_WHILE, /* statements */
-	N_DO, N_BREAK, N_CONTINUE
+	N_DO, N_BREAK, N_CONTINUE,
+	N_LIST /* { a, b, ... } as a first value */
 };
 
 typedef struct vcg_node vcg_node;
@@ -102,6 +104,7 @@ struct vcg_node {
 	double num;
 	vcg_type type;   /* N_DECL, constructors (N_CALL with is_ctor) */
 	int is_ctor;
+	int is_int;      /* N_NUM: written without a point or suffix */
 	vcg_node *a, *b, *c, *d;
 	vcg_node **list; /* call args, block statements */
 	int nlist;
@@ -112,7 +115,7 @@ typedef struct {
 	vcg_type type;
 	char name[64];
 	char sem[32];
-	int uniform, is_out;
+	int uniform, is_out, is_in; /* inout: both */
 	vcg_loc loc;
 } vcg_param;
 
@@ -130,6 +133,7 @@ typedef struct {
 	vcg_type type;
 	char name[64];
 	int uniform, is_const;
+	int is_var; /* static without const: the shader may write it */
 	vcg_node *init;
 	vcg_loc loc;
 } vcg_global;
@@ -185,9 +189,9 @@ int vcg_compile(const char *path, const char *text, const vcg_ppopts *pp, const 
  * out->o. Errors go through vcg_error. */
 void vcg_ref_run(const vcg_unit *u, const char *entry, uint32_t seed, ev_out *out);
 
-/* Preprocess, parse and run the reference for seeds 1..n. Returns 0, or -1
- * with err filled. */
-int vcg_reference(const char *path, const char *text, const vcg_ppopts *pp, const char *entry, int n,
+/* Preprocess, parse and run the reference for n seeds from first on. Returns
+ * 0, or -1 with err filled. */
+int vcg_reference(const char *path, const char *text, const vcg_ppopts *pp, const char *entry, uint32_t first, int n,
                   ev_out *out, char *err, size_t errlen);
 
 #endif

@@ -1,0 +1,35 @@
+// out and inout parameters, functions that return nothing, prototypes, and
+// a return before the last write
+uniform float uLimit;
+static float gCount;
+
+void split(float4 v, out float2 a, out float2 b);
+float half_of(float x);
+
+void split(in float4 v, out float2 a, out float2 b)
+{
+	a = v.xy;
+	b = v.zw;
+	gCount += 1.0;
+}
+
+void cap(inout float2 v, float limit)
+{
+	if (v.x < limit)
+		return;
+	v = float2(limit, v.y);
+	gCount += 2.0;
+}
+
+float half_of(float x) { return x * 0.5; }
+
+float4 main(float4 c : TEXCOORD0) : COLOR
+{
+	float2 p, q;
+	float4 r;
+	split(c, p, q);
+	cap(p, uLimit);
+	cap(q.yx, uLimit * 0.5);
+	split(float4(q, p), r.zw, r.xy);
+	return r + gCount * half_of(0.25);
+}

@@ -28,6 +28,7 @@ unsafe homebrew turned on, and nothing else.
 | `vgx_memtest.vpk` | VGXA00001 | GPU memory: 6 self-checking tests in one app |
 | `vgx_msaa.vpk` | VGXE00001 | MSAA: 14 self-checking tests in one app |
 | `vgx_palette.vpk` | VGXO00001 | Palette textures: 9 self-checking tests in one app |
+| `vgx_vcgports.vpk` | VGXQ00001 | vcg shaders in the styles ports use: 47 shaders, each on 24 inputs, against their source |
 | `vgx_bench.vpk` | VGXB00001 | Stage 3 bench, vgx build: frame times for 14 scenes |
 | `vgl_bench.vpk` | VGXB00002 | Stage 3 bench, vitaGL build: the same scenes through vitaGL, for comparison |
 
@@ -47,6 +48,37 @@ too: it should still pass 15 of 15.
 On Dec 22 (vcg milestone 3) every `.vpk` here had its icon rewritten
 without an embedded metadata block; the programs inside are unchanged, so
 nothing needs reinstalling.
+
+## Ports shaders pack (VGXQ00001): passed 47 of 47 in hardware run 57
+
+Install `vgx_vcgports.vpk` and launch "vgx ports shaders". The result
+screen lists every shader and stays up until you press START. Results
+file: `ux0:data/vgx/VGXQ00001/results.txt`.
+
+The app holds no expected colors of its own. `hwcases`, a target of
+`tools/vcg`, compiles shaders, picks random inputs and works out the
+answers from their Cg source on the PC; the app draws the same inputs and
+compares, to 4 of 255. A fragment shader gets its inputs through `pass_v`.
+A vertex shader draws one point per input, moved into place with the
+viewport, once for each output. To check your own shaders:
+
+```sh
+cmake --build build-vcg --target hwcases
+hwcases cases.bin 24 mine_v.cg mine_f.cg
+```
+
+and copy `cases.bin` to `ux0:data/vgx/VGXQ00001/`. It passes over shaders
+with more than four textures or six texture coordinates, and inputs whose
+answer hangs on rounding.
+
+- **Run 51** failed 27 of 45, all the app's doing: the GPU clamps color
+  inputs from 0 to 1, and points need GXM's point mode, which vgx now sets.
+- **Run 52:** 7 left. Without a `PSIZE` output the GPU takes the size of a
+  point from whatever is there. `hwcases` now adds one.
+- **Run 53:** 45 of 45. **Run 55:** 47 of 47, with textures read at
+  computed coordinates in units other than 0, and three at once.
+- **Run 56:** 200 shaders of four public ports and vitaGL's samples, from a
+  file and not in this project: all right.
 
 ## Palette texture test pack (VGXO00001): passed 9 of 9 in hardware run 47
 

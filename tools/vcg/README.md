@@ -40,6 +40,12 @@ version of agree with Sony's too. The new test pack
 (`vgx_vcgflow.vpk`, VGXF00001, 18 tests and 3 probes including a lit
 sphere) passed 18 of 18 in run 22.
 
+**Shaders from ports (Dec 26, 2026):** structs, matrices, arrays, `out`
+parameters and more (see "Values made of values" below). 228 of 281 shaders
+from four public ports and vitaGL's samples compile and behave as their
+source; hardware run 56 checked 200 of those, and run 57 vcg's own 47
+(`vgx_vcgports.vpk`, VGXQ00001).
+
 ## Build and test
 
 ```sh
@@ -50,14 +56,14 @@ ctest --test-dir build-vcg
 
 Or `cc -std=c99 -O2 -o vcg tools/vcg/*.c tools/gxptool/gxp.c tools/gxptool/usse.c tools/gxptool/gxptext.c tools/gxptool/shortform.c tools/gxptool/eval.c -lm`.
 
-The tests (269): the 10 fragment targets (`tests/targets/*.cg`, each
+The tests (365): the 10 fragment targets (`tests/targets/*.cg`, each
 compared with its reference `.gxp`, GUIDs aside), the 17 vertex targets
 (`tests/vtargets/*.cg`: the 5 vcg builds equal to Sony's are compared the
 same way, all 17 by behaviour), the 13 milestone 4 targets
 (`tests/m4targets/*.cg`: FXAA, sharp-bilinear and 11 ClassiCube fragment
 shaders, by behaviour, and against Sony's too where the evaluator runs
-Sony's file), 27 feature shaders (`tests/features/*.cg`, compared with
-`tests/expected/*.gxs`), 16 shaders that must fail with a given message
+Sony's file), 47 feature shaders (`tests/features/*.cg`, compared with
+`tests/expected/*.gxs`), 20 shaders that must fail with a given message
 (`tests/errors/*.cg`), and the shaders of the Vita test packs
 (`examples/vcgtest/shaders/v_*.cg`, `examples/vcgvert/shaders/*.cg` and the
 vertex targets' builds there, `examples/vcgflow/shaders/*.cg`, the bench
@@ -97,14 +103,17 @@ float4 main(float2 vTexcoord : TEXCOORD0,
 }
 ```
 
-- **Entry function:** returns `float4` (or `half4`, `fixed4`) with the
-  `COLOR` semantic. Inputs are parameters with `TEXCOORD0`-`TEXCOORD9`,
-  `COLOR`/`COLOR0` or `WPOS`. `uniform` parameters and non-static globals
+- **Entry function:** returns the color, as `float4 main(...) : COLOR`, in a
+  struct, or through an `out` parameter with that semantic (missing
+  components are 0, and 1 for alpha). Inputs are parameters, or members of
+  a struct, with `TEXCOORD0`-`TEXCOORD9`, `COLOR`/`COLOR0` or `WPOS`. A
+  struct may have others, as long as the shader doesn't read them. `uniform` parameters and non-static globals
   are uniforms; `uniform sampler2D` is a sampler.
-- **Types:** `float`, `float2`-`float4`. `half` and `fixed` are accepted
+- **Types:** `float`, `float2`-`float4`, matrices, structs and arrays. `half` and `fixed` are accepted
   and computed as float (the f16 instruction forms come in milestone 4);
   the output is always written as f16, as Sony's compiler does.
-- **Expressions:** `+ - * /`, unary `-`, swizzles (`xyzw` or `rgba`),
+- **Expressions:** `+ - * /`, `% & << >>` for whole numbers with a constant
+  on the right (`&` with 1, 3, 7, 15...), unary `-`, swizzles (`xyzw` or `rgba`),
   constructors (`float4(c.rgb, 1.0)`), casts. Division by a value that
   isn't constant is `a * rcp(b)`, as Sony's compiler does it.
 - **Statements:** declarations, assignment including swizzled writes
@@ -118,11 +127,13 @@ float4 main(float2 vTexcoord : TEXCOORD0,
   program), `min`, `max`, `saturate`, `clamp`, `lerp`, `dot`, `mul`,
   `frac`, `floor`, `ceil`, `abs`, `sign`, `step`, `smoothstep`, `rcp`,
   `rsqrt`, `sqrt`, `exp`, `exp2`, `log`, `log2`, `pow`, `sin`, `cos`,
-  `tan`, `normalize`, `length`, `distance`, `reflect`, `cross`; `v[i]` with a
-  constant `i`.
-- **Functions:** helper functions are inlined (no recursion, no `out`
-  parameters yet).
-- **Globals:** `static const` values are folded in at compile time.
+  `tan`, `normalize`, `length`, `distance`, `reflect`, `cross`,
+  `asin`, `acos`, `atan`, `atan2`, `fmod`, `trunc`, `transpose`; `v[i]` with
+  a constant `i`.
+- **Functions:** helper functions are inlined (no recursion). `out`,
+  `inout`, `void` functions and prototypes work.
+- **Globals:** `static const` values are folded in at compile time;
+  `static` ones can be written.
 - **Preprocessor:** `#define` (object-like and function-like), `#undef`,
   `#if`/`#ifdef`/`#ifndef`/`#elif`/`#else`/`#endif`, `#include "file"`,
   `#error`, `#pragma`.
@@ -150,12 +161,14 @@ void main(float3 aPosition, float2 aTexcoord, float4 aColor,
 ```
 
 - **Attributes:** the entry function's plain parameters, `float` to
-  `float4`, with no semantic or `POSITION`, `TEXCOORD`, `NORMAL`, `COLOR`.
+  `float4`, or structs of them, with no semantic or any the parameter table
+  has. A member's name there is `input.aPosition`, as Sony names it.
 - **Outputs:** `out` parameters (or the return value) with `POSITION`
-  (float4), `COLOR` (float4), `TEXCOORD0`-`TEXCOORD9` (2 or 4 components)
-  and `PSIZE`. Every component must be written.
-- **Matrices:** `float4x4` uniforms. `mul(v, M)` (row vector) and
-  `mul(M, v)` (column vector) both work; `M[i]` is row `i`.
+  (float4), `COLOR` (float4), `TEXCOORD0`-`TEXCOORD9` and `PSIZE`, one by one
+  or in a struct. Every component must be written. No sample shows texture
+  coordinates of 1 or 3 components, so those are sent as 2 and 4, with 0.
+- **Matrices:** `mul(v, M)` (row vector) and `mul(M, v)` (column vector)
+  both work; `M[i]` is row `i`.
 - **Structs:** a `struct` of uniforms (`uniform input IN`, read as
   `IN.video_size`, named `IN.video_size` in the program's table as Sony
   names it) and a `struct` of outputs (each member with its semantic, or
@@ -164,9 +177,21 @@ void main(float3 aPosition, float2 aTexcoord, float4 aColor,
 
 Not in vcg yet, with a clear error: loops whose count depends on a
 value known only when the shader runs, `break`/`continue` inside an `if` on
-such a value, `v[i]` with a computed `i`, `discard` in a
-vertex shader, half maths (computed as float), arrays, `out` parameters in
-fragment shaders.
+such a value, `v[i]` and array elements with a computed `i`, `discard` in a
+vertex shader, half maths (computed as float), cube maps, `ddx`/`ddy`, and
+`discard` together with a texture read at computed coordinates.
+
+### Values made of values
+
+Structs, matrices and arrays only exist while vcg runs. Each is a list of
+scalars and vectors, so copying one, passing it or picking a member costs
+nothing, and only the members a shader uses end up in it. An index has to
+be known by then. A write after a `return` that some pixels took doesn't
+reach them: for `out` parameters and `static` globals vcg picks the value
+per pixel, as for an `if`.
+
+Whole numbers are floats that hold one, exact up to 16 million. `int x = f`
+drops the fraction; `floor` first, and `(int)floor(f)` still does it.
 
 ### Control and maths (milestone 4)
 
@@ -413,8 +438,13 @@ today's shaders (test 19). Until probe 18 shows the fault and 19 doesn't,
 this stays a reading of Sony's code, not a proven fact.
 
 GXP 1.5 shaders with two samplers need a texture query block whose layout
-is unknown, so gxptool refuses them; such a shader builds as GXP 1.4
-(`#pragma gxs .gxp 1.4`) for now.
+is unknown, so vcg writes those as GXP 1.4, which has none. The Vita takes
+both.
+
+Samplers read in the code keep their state (4 words each) at the start of
+the constant block. The table that says so counts texture unit * 4 + word:
+Sony's three samples only have unit 0; hardware run 55 confirmed the rest
+with up to three of them.
 
 ## Names in the short form
 

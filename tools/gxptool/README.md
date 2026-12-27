@@ -160,8 +160,8 @@ vita2d's `texture_tint_f`, from scratch:
 |---|---|
 | `.shader vertex` / `.shader fragment` | Must come first |
 | `.gxp 1.4` / `.gxp 1.5` | File version (default 1.5). Picks the defaults for fields nobody understands yet (below) |
-| `.attribute NAME N [semantic=S]` | Vertex input with N components (1-4), f32. Each takes 4 PA registers, in order |
-| `.uniform NAME N [array=K]` | Default uniform (container 14), packed from SA 0 in order. vec2 aligned to 2 words, vec3/vec4 to 4; array stride 1, 2 or 4 |
+| `.attribute NAME N [semantic=S] [semantic_index=I] [name=PARAM]` | Vertex input with N components (1-4), f32. Each takes 4 PA registers, in order. `name=` is its name in the parameter table when the code calls it something else |
+| `.uniform NAME N [array=K] [align=2\|4] [name=PARAM]` | Default uniform (container 14), packed from SA 0 in order. vec2 aligned to 2 words, vec3/vec4 to 4; array stride 1, 2 or 4 |
 | `.sampler NAME [unit=U] [dependent] [semantic=S]` | Texture unit U (default: next one). `dependent` = read with `smp` in the code; NAME then means its 4 state words |
 | `.literal NAME V [V V V]` | 1 to 4 constant words (floats or `0x` hex), in the constant block (container 19) after any sampler state |
 | `.scratch NAME N` | N SA words after the constant block that the secondary program writes for the primary (ClassiCube's fog factor) |
@@ -217,8 +217,7 @@ All of this was fitted to the 47 sample shaders (vita2d's 7 and the 40 in
 
 Not supported yet, because no sample shows them: attribute types other
 than f32, vertex outputs fog, color1 and clip planes, fragment inputs
-color1 and fog, 1- or 3-component varyings, more than one dependent
-sampler, uniform buffers (containers 0-13).
+color1 and fog, 1- or 3-component varyings, uniform buffers (containers 0-13).
 
 ### Proof: existing shaders rewritten from scratch
 
