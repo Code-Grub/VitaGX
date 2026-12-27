@@ -125,6 +125,40 @@ int vcg_guard(void (*fn)(void *), void *ctx, char *err, size_t errlen)
 	return failed ? -1 : 0;
 }
 
+/* Give back what was taken from vcg_alloc since vcg_mark. */
+void *vcg_mark(void) { return g_blocks; }
+void vcg_release(void *mark)
+{
+	while (g_blocks != mark) {
+		blk *n = g_blocks->next;
+		free(g_blocks);
+		g_blocks = n;
+	}
+}
+
+/* Run fn inside a compile. Returns 0, or -1 when vcg_error ended it; then what
+ * it took from vcg_alloc is given back, and vcg_error_again reports it. */
+int vcg_try(void (*fn)(void *), void *ctx)
+{
+	jmp_buf jb, *out = g_jmp;
+	blk *had = g_blocks;
+	g_jmp = &jb;
+	int failed = setjmp(jb);
+	if (!failed)
+		fn(ctx);
+	g_jmp = out;
+	if (failed)
+		vcg_release(had);
+	return failed ? -1 : 0;
+}
+
+void vcg_error_again(void)
+{
+	if (g_jmp)
+		longjmp(*g_jmp, 1);
+	exit(1);
+}
+
 typedef struct {
 	const char *path, *text;
 	const vcg_ppopts *pp;

@@ -1,0 +1,44 @@
+// The shape of a pixel art scaler: a block of texels read first, their
+// brightness compared four at a time, and the same large conditions, and
+// their opposites, used for one result after another. More than the r
+// registers hold unless the work is put in the order it is needed in.
+uniform sampler2D uTex;
+uniform float2 uStep;
+uniform float uNear;
+
+bool4 both(bool4 a, bool4 b) { return bool4(a.x && b.x, a.y && b.y, a.z && b.z, a.w && b.w); }
+bool4 either(bool4 a, bool4 b) { return bool4(a.x || b.x, a.y || b.y, a.z || b.z, a.w || b.w); }
+bool4 near(float4 a, float4 b) { return abs(a - b) < uNear; }
+float4 bright(float3 a, float3 b, float3 c, float3 d)
+{
+	float3 w = float3(0.25, 0.625, 0.125);
+	return float4(dot(a, w), dot(b, w), dot(c, w), dot(d, w));
+}
+
+float4 main(float2 uv : TEXCOORD0, float2 at : TEXCOORD1) : COLOR
+{
+	float3 t[21];
+	int n = 0;
+	for (int y = -2; y <= 2; y++)
+		for (int x = -2; x <= 2; x++)
+			if (abs(x) + abs(y) < 4) {
+				t[n] = tex2D(uTex, uv + float2(x, y) * uStep).rgb;
+				n = n + 1;
+			}
+	float4 a = bright(t[5], t[9], t[15], t[11]), b = bright(t[4], t[6], t[14], t[16]);
+	float4 c = bright(t[2], t[12], t[18], t[8]), d = bright(t[0], t[3], t[17], t[20]);
+	float4 e = bright(t[1], t[7], t[13], t[19]), m = bright(t[10], t[10], t[10], t[10]);
+	bool4 flat = both(near(a, b), near(a.yzwx, b)), line1 = both(!near(a, c), !near(a, d));
+	bool4 line2 = both(!near(b, c), !near(b.wxyz, e)), corner = either(near(m, b), both(near(c, d), !near(d, e)));
+	bool4 edge = both(either(either(line1, line2), corner), !flat);
+	bool4 steep = both(abs(a - c) < abs(b - d), !near(m, e)), low = both(abs(b - e) < abs(a - d), !near(m, d));
+	float4 p = smoothstep(0.2, 0.8, at.x * float4(1, 2, -1, 0.5) + at.y), q = smoothstep(0.1, 0.7, at.y - at.x * float4(2, 1, 0.5, -1));
+	float4 mix = (float4)both(edge, steep) * p + (float4)both(edge, low) * q + (float4)both(!edge, steep) * p.wzyx +
+	             (float4)both(both(edge, !steep), !low) * q.wzyx;
+	float3 r = t[10];
+	r = lerp(r, a.x < b.x ? t[5] : t[9], mix.x);
+	r = lerp(r, a.y < b.y ? t[9] : t[15], mix.y);
+	r = lerp(r, a.z < b.z ? t[15] : t[11], mix.z);
+	r = lerp(r, a.w < b.w ? t[11] : t[5], mix.w);
+	return float4(r, 1.0);
+}

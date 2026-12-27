@@ -28,7 +28,7 @@ unsafe homebrew turned on, and nothing else.
 | `vgx_memtest.vpk` | VGXA00001 | GPU memory: 6 self-checking tests in one app |
 | `vgx_msaa.vpk` | VGXE00001 | MSAA: 14 self-checking tests in one app |
 | `vgx_palette.vpk` | VGXO00001 | Palette textures: 9 self-checking tests in one app |
-| `vgx_vcgports.vpk` | VGXQ00001 | vcg shaders in the styles ports use: 72 shaders, each on 24 inputs, against their source |
+| `vgx_vcgports.vpk` | VGXQ00001 | vcg shaders in the styles ports use: 74 shaders, each on 24 inputs, against their source |
 | `vgx_vcglib.vpk` | VGXY00001 | vcg compiling on the Vita: 4 self-checking tests in one app |
 | `vgx_vcgshark.vpk` | VGXK00001 | vitaGL with its shaders compiled by vcg: 37 self-checking tests in one app |
 | `vgx_vitashark.vpk` | VGXK00002 | The same with vitaShaRK and Sony's compiler, for comparison |

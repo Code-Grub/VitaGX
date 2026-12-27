@@ -4,8 +4,16 @@
 
 - vcg: arrays of structs as uniforms, `instances[i].color`, up to 64 KB,
   with the parameter names and layout of Sony's compiler. Jazz2's batched
-  shaders compile: 265 of 281 shaders from ports, up from 245. The one with
-  585 instances takes 0.31 s on the Vita, Sony's compiler 1.6 s.
+  shaders compile. The one with 585 instances takes 0.31 s on the Vita, Sony's compiler 1.6 s.
+- vcg: large shaders, such as pixel art scalers and ambient occlusion. One
+  that doesn't fit is compiled again with more room, and in an order that
+  keeps fewer values at once. Programs of up to 3,400 instructions were right
+  on the Vita. Two of Jazz2's scalers take 0.9 s to compile there, Sony's
+  compiler 16 and 18 s; the largest shaders take 2 to 8 s and up to 14 MB
+  while they compile.
+- 279 of 281 shaders from ports compile and match their source, up from 245.
+  (Five of those are Max Payne's, which the survey now fills in as the game
+  does.)
 - vcg: vertex shaders work out a repeated `int(i)` or `?:` once.
 - gxptool: `.structs` in the short form.
 

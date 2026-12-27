@@ -43,7 +43,7 @@ sphere) passed 18 of 18 in run 22.
 **Shaders from ports (Dec 26, 2026):** structs, matrices, arrays, `out`
 parameters and more (see "Values made of values" below). 228 of 281 shaders
 from four public ports and vitaGL's samples compile and behave as their
-source (265 now); hardware run 56 checked 200 of those, and run 57 vcg's own 47
+source (279 now); hardware run 56 checked 200 of those, and run 57 vcg's own 47
 (`vgx_vcgports.vpk`, VGXQ00001).
 
 ## Build and test
@@ -104,7 +104,8 @@ program, build the target `vcglib`.
   The test `library` makes each allocation fail in turn.
 - **Cost on the Vita:** about 9 ms for an ordinary shader, 45 ms for a
   lit one with `sin`, up to 0.9 s for a screen filter of 700
-  instructions. Up to a few MB of memory while it runs, 75 KB kept, and
+  instructions. Up to a few MB of memory while it runs (up to 14 MB for one of
+  thousands of instructions), 75 KB kept, and
   about 300 KB of code. Compile when loading, and keep the result if the
   source doesn't change.
 - **Stack:** up to 141 KB for the largest of those shaders. The main thread
@@ -407,6 +408,18 @@ SDL's point size).
    moved to an `r` register and allocation starts again. `i3` is not used
    (hardware runs 10 and 11).
 7. **Print** the short form.
+
+A shader that doesn't fit is compiled again, in up to two other ways; one that
+does is never touched by them:
+
+- **More room**, when it has more than 1200 values or 1536 operations.
+- **Fewer registers**, when the `r` registers run out, or `i0`-`i2` with
+  nothing left to move. Operations go in the order the end of the program
+  needs them, so a block of texels read first is not kept all at once. A
+  condition made of others that several results use, or whose opposite they
+  use, is worked out once, four lanes at a time. Conditions come before the
+  values they choose from, and two single values share a pair of `r`
+  registers.
 
 ### Rules it follows
 
