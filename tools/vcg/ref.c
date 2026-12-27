@@ -1128,3 +1128,29 @@ void vcg_ref_run(const vcg_unit *u, const char *entry, uint32_t seed, ev_out *ou
 		add_outs(out, as_type(S.ret, f->ret, f->loc), f->ret, f->sem, f->loc);
 	}
 }
+
+typedef struct {
+	const char *path, *text, *entry;
+	const vcg_ppopts *pp;
+	uint32_t first;
+	int n;
+	ev_out *out;
+} job;
+
+static void reference(void *ctx)
+{
+	job *j = ctx;
+	vcg_tokens toks;
+	vcg_lex(j->path, j->text, j->pp, &toks);
+	vcg_unit *u = vcg_alloc(sizeof(*u));
+	vcg_parse(&toks, u);
+	for (int i = 0; i < j->n; i++)
+		vcg_ref_run(u, j->entry, j->first + (uint32_t)i, &j->out[i]);
+}
+
+int vcg_reference(const char *path, const char *text, const vcg_ppopts *pp, const char *entry, uint32_t first, int n,
+                  ev_out *out, char *err, size_t errlen)
+{
+	job j = { path, text, entry, pp, first, n, out };
+	return vcg_guard(reference, &j, err, errlen);
+}

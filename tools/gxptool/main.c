@@ -38,6 +38,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "mem.h"
+
 static uint8_t *load(const char *path, size_t *len)
 {
 	FILE *f = fopen(path, "rb");

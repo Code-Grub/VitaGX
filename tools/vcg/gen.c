@@ -34,6 +34,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../gxptool/mem.h"
+
 #define MAXB 1200
 #define MAXOPS 1536
 #define MAXVARS 256
@@ -165,7 +167,9 @@ typedef struct {
 	vcg_loc loc;
 } vout;
 
-static struct {
+/* What a compile works with. Taken when it starts and given back when it
+ * ends: a program with vcg in it doesn't carry it around. */
+typedef struct {
 	const vcg_unit *u;
 	base b[MAXB];
 	int nb;
@@ -214,7 +218,10 @@ static struct {
 	int kmask;      /* the kill goes through Sony's u8 test (_kmask literal) */
 	int inloop;     /* loops being run in the current function */
 	int looprt;     /* rtdepth when the innermost loop body started */
-} G;
+	struct place *outs; /* arguments of out parameters: 24 for each depth */
+} state;
+static state *g_state;
+#define G (*g_state)
 
 /* 32-entry vec4 swizzle table of the USSE (std then extended); facts from
  * the henkaku wiki, same table as tools/gxptool/usse.c. */
@@ -1109,7 +1116,7 @@ static void code_name(const char *name, char *o, size_t ol)
 			s[63] = 0;
 		}
 	}
-	snprintf(o, ol, "%s", s);
+	snprintf(o, ol, "%.63s", s);
 }
 
 /* name may be a struct member path (IN.texture_size): the parameter table
@@ -1238,6 +1245,8 @@ static val part(const val *v, int i, vcg_loc loc)
 
 static int columns(const val *v)
 {
+	if (!v->agg && !v->mat1)
+		return 0; /* callers check first */
 	return v->agg ? G.ag[v->agg - 1].m[0].n : G.b[v->mat1 - 1].n;
 }
 
@@ -1855,7 +1864,7 @@ typedef struct {
 	int i, idx[4], len;
 } step;
 
-typedef struct {
+typedef struct place {
 	int v;     /* G.vars index */
 	step s[8];
 	int n;
@@ -1995,17 +2004,18 @@ static void write_place(const place *p, val r, vcg_loc loc)
 static val inline_call(const vcg_func *f, const vcg_node *n)
 {
 	val args[24];
-	static place outs[34][24]; /* by depth */
 	if (n->nlist != f->nparams)
 		vcg_error(n->loc, "%s takes %d arguments", f->name, f->nparams);
 	if (++G.depth > 32)
 		vcg_error(n->loc, "functions nested too deep (recursion is not allowed)");
-	int depth = G.depth;
+	if (!G.outs)
+		G.outs = vcg_alloc(sizeof(place) * 34 * 24);
+	place *outs = G.outs + G.depth * 24;
 	for (int i = 0; i < f->nparams; i++) {
 		const vcg_param *p = &f->params[i];
 		if (p->is_out) {
-			find_place(n->list[i], &outs[depth][i]);
-			args[i] = p->is_in ? conv(get_place(&outs[depth][i]), p->type, n->list[i]->loc) : zero_val(p->type, p->loc);
+			find_place(n->list[i], &outs[i]);
+			args[i] = p->is_in ? conv(get_place(&outs[i]), p->type, n->list[i]->loc) : zero_val(p->type, p->loc);
 			continue;
 		}
 		args[i] = eval(n->list[i]);
@@ -2050,8 +2060,8 @@ static val inline_call(const vcg_func *f, const vcg_node *n)
 	G.nvars = save_n;
 	for (int i = 0; i < f->nparams; i++)
 		if (f->params[i].is_out) {
-			val cur = get_place(&outs[depth][i]);
-			write_place(&outs[depth][i], like(&cur, args[i], n->loc), n->loc);
+			val cur = get_place(&outs[i]);
+			write_place(&outs[i], like(&cur, args[i], n->loc), n->loc);
 		}
 	G.depth--;
 	return f->ret.base == TY_VOID ? r : conv(r, f->ret, n->loc);
@@ -2518,10 +2528,6 @@ static void exec_if(const vcg_node *n)
 	}
 	int nv = G.nvars, path0 = G.path, alive0 = G.alive, at, ae;
 	var *save = malloc(sizeof(var) * (size_t)(nv ? nv : 1)), *thn = malloc(sizeof(var) * (size_t)(nv ? nv : 1));
-	if (!save || !thn) {
-		fprintf(stderr, "vcg: out of memory\n");
-		exit(1);
-	}
 	memcpy(save, G.vars, sizeof(var) * (size_t)nv);
 	G.rtdepth++;
 	G.path = c_and(path0, h, n->loc);
@@ -2866,12 +2872,22 @@ static void fuse_mad(void)
 
 /* ---- legalising ------------------------------------------------------------ */
 
-static irop F[MAXOPS * 4];
-static int nF;
+static irop *F; /* room for g_maxF */
+static int nF, g_maxF;
+
+/* The legal list, for the operations there are. One becomes at most a few
+ * moves, a test for each lane and itself. */
+static void room_for_code(void)
+{
+	g_maxF = G.nops * 24 + 256;
+	if (g_maxF > MAXOPS * 4)
+		g_maxF = MAXOPS * 4;
+	F = vcg_alloc(sizeof(irop) * (size_t)g_maxF);
+}
 
 static irop *emit_op(int op, int dst, unsigned mask, vcg_loc loc)
 {
-	if (nF == MAXOPS * 4)
+	if (nF == g_maxF)
 		vcg_error(loc, "shader too large");
 	irop *o = &F[nF++];
 	memset(o, 0, sizeof(*o));
@@ -3391,10 +3407,6 @@ static void sb(sbuf *b, const char *fmt, ...)
 	if (b->len + (size_t)n + 1 > b->cap) {
 		b->cap = (b->len + (size_t)n + 1) * 2;
 		b->s = realloc(b->s, b->cap);
-		if (!b->s) {
-			fprintf(stderr, "vcg: out of memory\n");
-			exit(1);
-		}
 	}
 	memcpy(b->s + b->len, tmp, (size_t)n + 1);
 	b->len += (size_t)n;
@@ -4305,42 +4317,31 @@ static void assign_r(const val *out)
 	}
 }
 
-static int first_def(int t)
-{
-	for (int i = 0; i < nF; i++)
-		if (F[i].dst == t)
-			return i;
-	return -1;
-}
-
-static int last_use(int t, const val *out)
-{
-	int last = -1;
-	for (int i = 0; i < nF; i++)
-		for (int k = 0; k < 3; k++)
-			for (int j = 0; j < F[i].s[k].n && j < 4; j++)
-				if (F[i].s[k].c[j].base == t)
-					last = i;
-	for (int j = 0; out && j < out->n; j++)
-		if (out->c[j].base == t)
-			last = nF;
-	return last;
-}
-
 /* The temporary to move to r registers when instruction bad finds i0-i2
  * full: of the evaluated program's (the first nb0 bases, not the legaliser's)
  * the one live across it longest. -1 if there is none. */
 static int pick_victim(int nb0, int bad, const val *out)
 {
+	static int def[MAXB], use[MAXB];
 	int victim = -1, best = -1;
+	for (int t = 0; t < nb0; t++)
+		def[t] = use[t] = -1;
+	for (int i = 0; i < nF; i++) {
+		if (F[i].dst >= 0 && F[i].dst < nb0 && def[F[i].dst] < 0)
+			def[F[i].dst] = i;
+		for (int k = 0; k < 3; k++)
+			for (int j = 0; j < F[i].s[k].n && j < 4; j++)
+				if (F[i].s[k].c[j].base >= 0 && F[i].s[k].c[j].base < nb0)
+					use[F[i].s[k].c[j].base] = i;
+	}
+	for (int j = 0; out && j < out->n; j++)
+		if (out->c[j].base >= 0 && out->c[j].base < nb0)
+			use[out->c[j].base] = nF;
 	for (int t = 0; t < nb0; t++) {
-		if (G.b[t].kind != B_TEMP)
+		if (G.b[t].kind != B_TEMP || def[t] < 0 || def[t] >= bad || use[t] <= bad)
 			continue;
-		int fd = first_def(t), lu = last_use(t, out);
-		if (fd < 0 || fd >= bad || lu <= bad)
-			continue;
-		if (lu - fd > best) {
-			best = lu - fd;
+		if (use[t] - def[t] > best) {
+			best = use[t] - def[t];
 			victim = t;
 		}
 	}
@@ -4351,9 +4352,10 @@ static int pick_victim(int nb0, int bad, const val *out)
  * one by one while i0-i2 don't hold everything. */
 static void vertex_regs(vcg_loc loc)
 {
-	static base save[MAXB];
-	static int spilled[MAXB], lane[MAXB];
 	int nb0 = G.nb, ncn0 = G.ncn;
+	base *save = vcg_alloc(sizeof(base) * (size_t)nb0);
+	static int spilled[MAXB], lane[MAXB];
+	room_for_code();
 	memcpy(save, G.b, sizeof(base) * (size_t)nb0);
 	memset(spilled, 0, sizeof(spilled));
 	for (int attempt = 0;; attempt++) {
@@ -4401,10 +4403,10 @@ static int sem_input(const char *sem, char *out, size_t ol)
 	return 0;
 }
 
-static const vcg_func *pick_entry(const vcg_unit *u, const char *name)
+static const vcg_func *pick_entry(const vcg_unit *u, const char *name, vcg_loc end)
 {
 	if (!u->nfuncs)
-		vcg_error((vcg_loc){ "?", 0 }, "no functions in the file");
+		vcg_error(end, "no functions in the file");
 	for (int i = 0; i < u->nfuncs; i++)
 		if (!strcmp(u->funcs[i].name, name ? name : "main"))
 			return &u->funcs[i];
@@ -4905,7 +4907,7 @@ static void flush_segment(sbuf *s, const char *leader, pline *L, int n)
 
 static void print_code(sbuf *s, const val *out, int direct, int out_written)
 {
-	static pline L[MAXOPS * 4 + 8];
+	pline *L = vcg_alloc(sizeof(pline) * (size_t)(nF + 8));
 	int n = 0;
 	const char *leader = G.has_kill ? "phas imm wait_cond=1" : "phas imm wait_cond=7";
 	sb(s, "\n.primary\n");
@@ -4956,8 +4958,11 @@ static void print_code(sbuf *s, const val *out, int direct, int out_written)
 
 char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *opt)
 {
-	memset(&G, 0, sizeof(G));
+	g_state = vcg_alloc(sizeof(state));
+	F = NULL;
 	nF = 0;
+	pred_forget();
+	pnext = 0;
 	out_candidate = -1;
 	G.u = u;
 	G.ncn = 2; /* C_FALSE and C_TRUE */
@@ -4966,7 +4971,8 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 	G.path = G.alive = G.callpath = C_TRUE;
 	G.callalive = C_TRUE;
 	G.killc = C_FALSE;
-	const vcg_func *f = pick_entry(u, opt ? opt->entry : NULL);
+	const vcg_func *f = pick_entry(u, opt ? opt->entry : NULL,
+	                               t && t->count ? t->toks[t->count - 1].loc : (vcg_loc){ "?", 0 });
 	G.entry = G.fn = f;
 	vcg_loc floc = f->loc;
 	int is_vertex = 0;
@@ -5013,6 +5019,8 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 			if (!strcmp(t->pragmas[i], "fragment"))
 				is_vertex = 0;
 	}
+	if (opt && opt->stage)
+		is_vertex = opt->stage == 1;
 	G.is_vertex = is_vertex;
 	bind_globals(u);
 	if (is_vertex)
@@ -5136,9 +5144,10 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 	/* Legalise and allocate; when more values are live than i0-i2 hold, or
 	 * a value lives across a texture read, move the longest-lived temporary
 	 * that is in the way to r registers and start again. */
-	static base bsave[MAXB];
 	static int spilled[MAXB];
 	int nb0 = G.nb, ncn0 = G.ncn, out_written = 0;
+	base *bsave = vcg_alloc(sizeof(base) * (size_t)nb0);
+	room_for_code();
 	memcpy(bsave, G.b, sizeof(base) * (size_t)nb0);
 	memset(spilled, 0, sizeof(spilled));
 	val out0 = out, outsrc = out;

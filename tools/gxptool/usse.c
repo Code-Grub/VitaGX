@@ -32,6 +32,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "mem.h"
+
 enum { FN, FI, FU };
 
 typedef struct {
@@ -92,8 +94,9 @@ static unsigned use(ctx *c, const char *name)
 {
 	int i = fidx(c->fm, name);
 	if (i < 0) {
-		fprintf(stderr, "usse: internal error, no field %s in %s\n", name, c->fm->name);
-		abort();
+		char msg[120];
+		snprintf(msg, sizeof(msg), "usse: internal error, no field %s in %s", name, c->fm->name);
+		gxt_fatal(msg);
 	}
 	c->used |= 1u << i;
 	return (unsigned)c->v[i];
@@ -103,8 +106,9 @@ static void put(ctx *c, const char *name, uint64_t val)
 {
 	int i = fidx(c->fm, name);
 	if (i < 0) {
-		fprintf(stderr, "usse: internal error, no field %s in %s\n", name, c->fm->name);
-		abort();
+		char msg[120];
+		snprintf(msg, sizeof(msg), "usse: internal error, no field %s in %s", name, c->fm->name);
+		gxt_fatal(msg);
 	}
 	c->used |= 1u << i;
 	c->v[i] = val;

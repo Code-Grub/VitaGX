@@ -29,6 +29,7 @@ unsafe homebrew turned on, and nothing else.
 | `vgx_msaa.vpk` | VGXE00001 | MSAA: 14 self-checking tests in one app |
 | `vgx_palette.vpk` | VGXO00001 | Palette textures: 9 self-checking tests in one app |
 | `vgx_vcgports.vpk` | VGXQ00001 | vcg shaders in the styles ports use: 47 shaders, each on 24 inputs, against their source |
+| `vgx_vcglib.vpk` | VGXY00001 | vcg compiling on the Vita: 4 self-checking tests in one app |
 | `vgx_bench.vpk` | VGXB00001 | Stage 3 bench, vgx build: frame times for 14 scenes |
 | `vgl_bench.vpk` | VGXB00002 | Stage 3 bench, vitaGL build: the same scenes through vitaGL, for comparison |
 
@@ -48,6 +49,23 @@ too: it should still pass 15 of 15.
 On Dec 22 (vcg milestone 3) every `.vpk` here had its icon rewritten
 without an embedded metadata block; the programs inside are unchanged, so
 nothing needs reinstalling.
+
+## vcg on the Vita (VGXY00001): passed 4 of 4 in hardware runs 58 to 60
+
+Install `vgx_vcglib.vpk` and launch "vgx vcg on the Vita". Results file:
+`ux0:data/vgx/VGXY00001/results.txt`.
+
+| # | Name | What it checks |
+|---|---|---|
+| 1 | SAME AS ON THE PC | 66 shaders compiled there equal their committed `.gxp` files, byte for byte; the log has the times |
+| 2 | ERRORS AND MEMORY | Broken shaders give a message with a line; 40 compiles leave no memory behind; the most stack used |
+| 3 | DRAW WITH THEM | A vertex and a fragment shader compiled from strings, then drawn with |
+| 4 | FILES | Compiles any `.cg` files you put in `in/` in its data folder, into `out/`: a `.gxp`, or a `.txt` with the message. Never fails |
+
+Run 59 compiled the 281 shaders of public ports that way: the same 229
+worked as on the PC, all with the same bytes. The slowest took 8.2 s; with
+a faster choice of what to keep in registers it was 0.9 s in run 60, again
+with the same bytes.
 
 ## Ports shaders pack (VGXQ00001): passed 47 of 47 in hardware run 57
 

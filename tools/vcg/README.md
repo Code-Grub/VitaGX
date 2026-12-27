@@ -1,8 +1,8 @@
 # vcg
 
 A small Cg-subset shader compiler for the PS Vita, so homebrew can build
-its own shaders without Sony's compiler. It runs on your PC, not on the
-Vita. vcg compiles a fragment shader to gxptool short form (`.gxs`), and
+its own shaders without Sony's compiler. It runs on your PC as a command,
+and on the Vita or in a PC program as a library. vcg compiles a fragment shader to gxptool short form (`.gxs`), and
 gxptool's code (linked in) lays out the `.gxp` file.
 
 Milestones 1 to 4 of the plan in `research/shader-language-plan.md` are
@@ -54,9 +54,9 @@ cmake --build build-vcg
 ctest --test-dir build-vcg
 ```
 
-Or `cc -std=c99 -O2 -o vcg tools/vcg/*.c tools/gxptool/gxp.c tools/gxptool/usse.c tools/gxptool/gxptext.c tools/gxptool/shortform.c tools/gxptool/eval.c -lm`.
+Or `cc -std=c99 -O2 -o vcg tools/vcg/*.c tools/gxptool/mem.c tools/gxptool/gxp.c tools/gxptool/usse.c tools/gxptool/gxptext.c tools/gxptool/shortform.c tools/gxptool/eval.c -lm`.
 
-The tests (365): the 10 fragment targets (`tests/targets/*.cg`, each
+The tests (366): the 10 fragment targets (`tests/targets/*.cg`, each
 compared with its reference `.gxp`, GUIDs aside), the 17 vertex targets
 (`tests/vtargets/*.cg`: the 5 vcg builds equal to Sony's are compared the
 same way, all 17 by behaviour), the 13 milestone 4 targets
@@ -87,6 +87,29 @@ Options: `-e NAME` (entry function; default `main`, or the only function),
 `--seeds N` (inputs for `--eval`/`--same`, default 1000).
 The generated short form is always assembled once, so anything gxptool
 can't encode is caught on the PC, not on the Vita.
+
+## As a library
+
+`libvcg.h` has two functions: `vcgCompile` takes Cg source and gives a
+shader or a message, `vcgFree` frees the shader. The project's own
+CMakeLists.txt builds `libvcg.a` for the Vita and installs both; for a PC
+program, build the target `vcglib`.
+
+- **Same bytes everywhere.** The Vita gives what the command gives on a PC,
+  so shaders can be tested there first (`--eval`). Hardware runs 58 to 60
+  compared 66 shaders of this project and 229 of public ports.
+- **It can't end the program.** Every allocation goes through
+  `tools/gxptool/mem.c`. When one fails, or vcg finds a mistake of its own,
+  the compile stops there, everything is freed and the message says so.
+  The test `library` makes each allocation fail in turn.
+- **Cost on the Vita:** about 9 ms for an ordinary shader, 45 ms for a
+  lit one with `sin`, up to 0.9 s for a screen filter of 700
+  instructions. Up to a few MB of memory while it runs, 75 KB kept, and
+  about 300 KB of code. Compile when loading, and keep the result if the
+  source doesn't change.
+- **Stack:** up to 141 KB for the largest of those shaders. The main thread
+  has enough; give a thread of your own 256 KB.
+- **One thread at a time.** It keeps its state in static variables.
 
 ## The language
 

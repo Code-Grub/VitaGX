@@ -69,6 +69,10 @@ vgx sits on. License: zlib.
   writes new shaders from a short text form with every table laid out for
   you. Rebuilds existing shaders byte for byte. Includes a host evaluator
   that runs shaders on your PC.
+- **Shaders while the game runs:** `libvcg.a` is vcg for the Vita itself:
+  Cg source in, a shader out, in about 9 ms, without `libshacccg.suprx`.
+  Any GXM program can use it, with or without vgx. Passed on a Vita (run
+  60).
 - **vcg:** compiles Cg-style vertex and fragment shaders to `.gxp` on your
   PC. On the Sony-compiled shaders it was checked against, its output is
   the same code or gives the same results.
@@ -132,7 +136,7 @@ No Vita needed. Each runs with `ctest`:
 | Suite | Tests | What it checks |
 |---|---|---|
 | `tools/gxptool` | 70 | assembling, disassembling and evaluating shaders |
-| `tools/vcg` | 303 | compiling, comparing with Sony output, running shaders |
+| `tools/vcg` | 366 | compiling, comparing with Sony output, running shaders |
 | `tests/host` | 15 | the draw path, batching, vgx2d and test packs against a stand-in GXM |
 
 ```sh
@@ -234,6 +238,17 @@ float4 main(float2 vTexcoord : TEXCOORD0,
 
 ```sh
 build-vcg/vcg sprite_f.cg -o sprite_f.gxp
+```
+
+Or on the Vita, while the program runs (link `-lvcg`):
+
+```c
+#include <libvcg.h>
+
+void *gxp;
+char log[512];
+if (vcgCompile(source, NULL, &gxp, NULL, log, sizeof(log)) < 0)
+	show(log);              /* "shader:12: error: ..." */
 ```
 
 What vcg understands:

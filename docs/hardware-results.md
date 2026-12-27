@@ -34,6 +34,7 @@ test means is in `docs/testing.md`.
 | GPU memory | VGXA00001 | 6 of 6 | 40, 44, 45, 48 |
 | Palette textures | VGXO00001 | 9 of 9 | 47 |
 | Ports shaders (vcg) | VGXQ00001 | 47 of 47 | 53 to 55, 57 |
+| vcg on the Vita | VGXY00001 | 4 of 4 | 58 to 60 |
 
 ## Numbers worth knowing
 
@@ -194,3 +195,6 @@ up, each now handled in the code:
 | 55 | ports shaders pack with textures read at computed coordinates in units 1 to 3 | 47 of 47 |
 | 56 | 200 shaders of public ports and vitaGL's samples | 200 of 200 |
 | 57 | ports shaders, vcg fragment, vertex and control flow, stencil, MSAA, render to texture, stage 2 (now with lines) and 2D packs | all pass, every test |
+| 58 | vcg compiling on the Vita | 4 of 4; 66 shaders the same bytes as on the PC |
+| 59 | the same with 281 shaders of public ports | 229 compile, as on the PC, all the same bytes |
+| 60 | the same after making vcg faster, with 90 of those | 4 of 4, the same bytes; the slowest 0.9 s, not 8.2 s |

@@ -21,6 +21,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "mem.h"
+
 #define MAXN 128
 #define NAMEL 64
 
@@ -98,10 +100,6 @@ static void sb_add(sbuf *b, const char *fmt, ...)
 		}
 		b->cap = b->cap * 2 + (size_t)k + 256;
 		b->s = realloc(b->s, b->cap);
-		if (!b->s) {
-			fprintf(stderr, "out of memory\n");
-			exit(1);
-		}
 	}
 }
 
@@ -1267,13 +1265,26 @@ int gxs_expand(const char *text, char **full, char *err, size_t errlen)
 
 int gxs_assemble(const char *text, uint8_t **out, size_t *outlen, char *err, size_t errlen)
 {
-	char *full;
+	char *full, e2[256];
 	gxp_program p;
-	if (gxs_expand(text, &full, err, errlen))
+	/* As gxs_expand's text assembled, but the GUIDs go into the program, so
+	 * that the text is only gone through once. */
+	if (expand_with(text, 0, 0, &full, err, errlen))
 		return -1;
 	int rc = assemble_full(full, out, outlen, &p, err, errlen);
 	free(full);
-	if (!rc)
-		gxp_free(&p);
-	return rc;
+	if (rc)
+		return rc;
+	memset(*out + 0x0c, 0, 8);
+	uint32_t bg = fnv1a(*out, *outlen);
+	free(*out);
+	if (!strstr(text, "binary_guid")) /* else the source sets it */
+		p.hdr[H_BINARY_GUID] = bg;
+	if (!strstr(text, "source_guid"))
+		p.hdr[H_SOURCE_GUID] = fnv1a((const uint8_t *)text, strlen(text));
+	rc = gxp_write(&p, out, outlen, e2, sizeof(e2));
+	if (rc)
+		fail(err, errlen, 0, "%s", e2);
+	gxp_free(&p);
+	return rc ? -1 : 0;
 }

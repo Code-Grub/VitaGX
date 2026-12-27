@@ -81,8 +81,17 @@ if(VGX_BUILD_EXAMPLES)
   target_compile_options(vgx_testing PRIVATE -O2 -Wall -Wextra -std=gnu11)
 endif()
 
-install(TARGETS vgx ARCHIVE DESTINATION lib)
-install(FILES include/vgx.h include/vgx2d.h include/vgx_math.h include/vgx_splash.h DESTINATION include)
+# The shader compiler as a library, for programs that compile shaders while
+# they run (tools/vcg/libvcg.h). It needs nothing of vgx.
+set(GT ${CMAKE_CURRENT_SOURCE_DIR}/tools/gxptool)
+set(VC ${CMAKE_CURRENT_SOURCE_DIR}/tools/vcg)
+add_library(vcg STATIC ${VC}/libvcg.c ${VC}/pp.c ${VC}/parse.c ${VC}/gen.c
+  ${GT}/mem.c ${GT}/gxp.c ${GT}/usse.c ${GT}/gxptext.c ${GT}/shortform.c)
+target_include_directories(vcg PUBLIC ${VC})
+target_compile_options(vcg PRIVATE -O2 -Wall -std=gnu11)
+
+install(TARGETS vgx vcg ARCHIVE DESTINATION lib)
+install(FILES include/vgx.h include/vgx2d.h include/vgx_math.h include/vgx_splash.h tools/vcg/libvcg.h DESTINATION include)
 
 if(VGX_BUILD_EXAMPLES)
   add_subdirectory(examples/cube)
@@ -104,4 +113,5 @@ if(VGX_BUILD_EXAMPLES)
   add_subdirectory(examples/msaa)
   add_subdirectory(examples/palette)
   add_subdirectory(examples/vcgports)
+  add_subdirectory(examples/vcglib)
 endif()
