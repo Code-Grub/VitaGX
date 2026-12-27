@@ -284,7 +284,7 @@ when the condition of an `if` or `?:` depends on uniforms alone, so is the
 same for the whole draw, and one side has at least 6 operations that nothing
 else needs. Those go in a block with a jump over it (`!p0 br +22`). Texture
 reads stay outside, and shaders that discard, run short of registers or keep
-uniforms in memory have no jumps. Not run on the Vita yet.
+uniforms in memory have no jumps (hardware run 90).
 
 - **Conditions.** A comparison of two values whose result is known only
   when the shader runs becomes a condition: a test of `a - b` with a sign
@@ -459,7 +459,7 @@ first (or comes from the built-in constant table).
 
 How fast a pixel shader runs is mostly how many instructions it has. A full
 game (Jazz2, hardware run 86) ran a third slower than on Sony's compiler, and
-11% to 18% slower since vcg uses these (run 89), all of them forms Sony's
+5% to 9% slower since vcg uses these (run 90), all of them forms Sony's
 compiler writes:
 
 | Form | Used for |
