@@ -8,17 +8,30 @@ project(vcg C)
 
 set(GXPTOOL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../gxptool)
 add_executable(vcg main.c pp.c parse.c gen.c ref.c
-  ${GXPTOOL_DIR}/gxp.c ${GXPTOOL_DIR}/usse.c ${GXPTOOL_DIR}/gxptext.c ${GXPTOOL_DIR}/shortform.c ${GXPTOOL_DIR}/eval.c)
+  ${GXPTOOL_DIR}/mem.c ${GXPTOOL_DIR}/gxp.c ${GXPTOOL_DIR}/usse.c ${GXPTOOL_DIR}/gxptext.c ${GXPTOOL_DIR}/shortform.c ${GXPTOOL_DIR}/eval.c)
 set_target_properties(vcg PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
 if(NOT MSVC)
   target_compile_options(vcg PRIVATE -Wall -Wextra -pedantic)
   target_link_libraries(vcg m)
 endif()
 
+# vcg as a library (libvcg.h). For the Vita, the project's own CMakeLists.txt
+# builds the same files.
+add_library(vcglib STATIC EXCLUDE_FROM_ALL libvcg.c pp.c parse.c gen.c
+  ${GXPTOOL_DIR}/mem.c ${GXPTOOL_DIR}/gxp.c ${GXPTOOL_DIR}/usse.c ${GXPTOOL_DIR}/gxptext.c ${GXPTOOL_DIR}/shortform.c)
+set_target_properties(vcglib PROPERTIES OUTPUT_NAME vcg C_STANDARD 99 C_STANDARD_REQUIRED ON)
+add_executable(lib_test tests/lib_test.c)
+set_target_properties(lib_test PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
+target_link_libraries(lib_test vcglib)
+if(NOT MSVC)
+  target_compile_options(vcglib PRIVATE -Wall -Wextra -pedantic)
+  target_link_libraries(lib_test m)
+endif()
+
 # Test cases for examples/vcgports: shaders, inputs and the answers their
 # source gives (see the comment in tests/hwcases.c).
 add_executable(hwcases EXCLUDE_FROM_ALL tests/hwcases.c pp.c parse.c gen.c ref.c
-  ${GXPTOOL_DIR}/gxp.c ${GXPTOOL_DIR}/usse.c ${GXPTOOL_DIR}/gxptext.c ${GXPTOOL_DIR}/shortform.c ${GXPTOOL_DIR}/eval.c)
+  ${GXPTOOL_DIR}/mem.c ${GXPTOOL_DIR}/gxp.c ${GXPTOOL_DIR}/usse.c ${GXPTOOL_DIR}/gxptext.c ${GXPTOOL_DIR}/shortform.c ${GXPTOOL_DIR}/eval.c)
 set_target_properties(hwcases PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
 if(NOT MSVC)
   target_link_libraries(hwcases m)
@@ -200,3 +213,7 @@ foreach(src ${LIB2D_SRC})
   add_test(NAME lib_${stem} COMMAND vcg ${src} --check ${ROOT}/shaders/${stem}.gxp)
   add_test(NAME libeval_${stem} COMMAND vcg ${src} --eval)
 endforeach()
+
+# The library: every shader above in one process, broken ones in between,
+# and out of memory at every allocation (tests/lib_test.c).
+add_test(NAME library COMMAND lib_test ${FEATURES} ${PACK} ${VPACK_SRC} ${FPACK_SRC} ${PPACK_SRC} ${BPACK_SRC} ${LIB2D_SRC})

@@ -31,6 +31,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../gxptool/mem.h"
+
 /* Shader sources saved on Windows end their lines with CR LF: drop the CR
  * of each pair so the text reads the same as with LF alone. */
 static void strip_cr(char *s, size_t *len)

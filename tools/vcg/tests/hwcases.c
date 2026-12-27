@@ -22,6 +22,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../../gxptool/mem.h"
+
 #define MAXTRY 6000
 
 static FILE *O;

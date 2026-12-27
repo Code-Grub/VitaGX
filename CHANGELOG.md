@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- vcg on the Vita: `libvcg.a` and `libvcg.h` compile Cg source while a
+  program runs, without Sony's `libshacccg.suprx` and without needing the
+  rest of vgx. `vcgCompile` gives the same bytes as the command on a PC,
+  returns errors as text with line numbers, also when memory runs out, and
+  leaves nothing allocated. New test pack `vgx_vcglib.vpk` (VGXY00001), 4
+  of 4 on the Vita (run 60); 229 shaders of public ports also came out the
+  same there as on the PC (run 59). A shader takes 9 ms on average.
+- vcg is faster with long shaders: the slowest of those takes 0.9 s on the
+  Vita, not 8 s.
 - vcg compiles shaders the way ports write them. Of 281 shaders from four
   public ports and vitaGL's samples, 228 now compile and match their
   source, up from 9 (runs 51 to 56). New:

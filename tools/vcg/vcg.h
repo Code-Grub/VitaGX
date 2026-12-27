@@ -42,6 +42,10 @@ void vcg_warn(vcg_loc at, const char *fmt, ...)
 	__attribute__((format(printf, 2, 3)))
 #endif
 	;
+/* Collect warnings in buf instead of writing them to stderr; NULL undoes it. */
+void vcg_warnings_to(char *buf, size_t len);
+void vcg_reset(void);
+int vcg_guard(void (*fn)(void *), void *ctx, char *err, size_t errlen);
 void *vcg_alloc(size_t n); /* zeroed; freed by vcg_free_all */
 char *vcg_strdup(const char *s);
 void vcg_free_all(void);
@@ -171,6 +175,7 @@ typedef struct {
 	const char *source_name; /* for the header comment */
 	const char *extra[16];   /* extra short-form header lines (--gxs) */
 	int nextra;
+	int stage; /* 1 vertex, 2 fragment, 0 find out */
 } vcg_genopts;
 
 /* Compile the unit to short-form text (malloc'd). */

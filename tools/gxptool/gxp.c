@@ -39,6 +39,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "mem.h"
+
 #define F(name, off, sz, st, role, note) { name, off, sz, st, role, note }
 
 const gxp_field_info gxp_fields[H_FIELD_COUNT] = {

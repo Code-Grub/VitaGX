@@ -5,7 +5,7 @@
 cmake_minimum_required(VERSION 3.16)
 project(gxptool C)
 
-add_executable(gxptool gxp.c usse.c gxptext.c shortform.c eval.c main.c)
+add_executable(gxptool mem.c gxp.c usse.c gxptext.c shortform.c eval.c main.c)
 set_target_properties(gxptool PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
 if(NOT MSVC)
   target_compile_options(gxptool PRIVATE -Wall -Wextra -pedantic)

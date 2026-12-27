@@ -25,8 +25,9 @@ what you ran into is very welcome.
   the README for the subset it supports). If your app already has Cg
   shaders, they may compile as they are, as long as they stay within
   vcg's subset; anything outside it is a clear compile error. An attribute
-  in a struct is found under its full name, such as `input.aPosition`. Nothing compiles at run time,
-  so the app needs no `libshacccg.suprx`.
+  in a struct is found under its full name, such as `input.aPosition`. A port that
+  makes its shaders while it runs can compile them there with `libvcg`.
+  Neither way needs `libshacccg.suprx`.
 - **No fixed-function GL.** `glBegin`/`glEnd`, the matrix stack, `glColor`,
   lighting and texture environments have no counterpart. Draw with
   shaders, and use `vgx_math.h` (or your own maths) for matrices. For 2D
@@ -66,7 +67,7 @@ in the middle of a frame.
 
 | vitaGL | vgx |
 |---|---|
-| `glCreateShader`, `glShaderSource`/`glShaderBinary`, `glCompileShader` | compile offline: `vcg shader_v.cg -o shader_v.gxp`, embed the `.gxp` |
+| `glCreateShader`, `glShaderSource`/`glShaderBinary`, `glCompileShader` | compile offline: `vcg shader_v.cg -o shader_v.gxp`, embed the `.gxp`; or on the Vita, `vcgCompile(source, NULL, &gxp, NULL, log, sizeof(log))` from `libvcg.h` |
 | `glCreateProgram`, `glAttachShader`, `glBindAttribLocation`, `glLinkProgram` | `vgxProgramInit(&prog, vertexGxp, fragmentGxp, &layout)` |
 | `glUseProgram(p)` | `vgxBindProgram(&prog)` |
 | `glGetUniformLocation(p, "uMvp")` | `vgxProgramGetUniform(&prog, VGX_STAGE_VERTEX, "uMvp", &u)` |

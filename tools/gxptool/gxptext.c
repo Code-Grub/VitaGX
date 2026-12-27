@@ -32,6 +32,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "mem.h"
+
 /* ---- the varyings block as named fields ---- */
 
 typedef struct {
@@ -250,10 +252,6 @@ static int failf(char *err, size_t errlen, int line, const char *fmt, ...)
 static void *grow(void *ptr, uint32_t count, size_t elem)
 {
 	void *n = realloc(ptr, (count + 1) * elem);
-	if (!n) {
-		fprintf(stderr, "out of memory\n");
-		exit(1);
-	}
 	memset((char *)n + count * elem, 0, elem);
 	return n;
 }

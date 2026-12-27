@@ -17,11 +17,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../gxptool/mem.h"
+
 /* ---- diagnostics and memory ----------------------------------------- */
 
 static jmp_buf *g_jmp;
 static char *g_err;
 static size_t g_errlen;
+static char *g_warn; /* warnings go here (vcg_warnings_to), else to stderr */
+static size_t g_warnlen;
 
 void vcg_error(vcg_loc at, const char *fmt, ...)
 {
@@ -38,14 +42,28 @@ void vcg_error(vcg_loc at, const char *fmt, ...)
 	exit(1);
 }
 
+void vcg_warnings_to(char *buf, size_t len)
+{
+	g_warn = buf;
+	g_warnlen = len;
+}
+
 void vcg_warn(vcg_loc at, const char *fmt, ...)
 {
+	char msg[500];
+	int n = snprintf(msg, 200, "%s:%d: warning: ", at.file ? at.file : "?", at.line);
 	va_list ap;
-	fprintf(stderr, "%s:%d: warning: ", at.file ? at.file : "?", at.line);
+	if (n > 199)
+		n = 199;
 	va_start(ap, fmt);
-	vfprintf(stderr, fmt, ap);
+	vsnprintf(msg + n, sizeof(msg) - (size_t)n - 1, fmt, ap);
 	va_end(ap);
-	fputc('\n', stderr);
+	strcat(msg, "\n");
+	if (g_warn) {
+		size_t k = strlen(g_warn);
+		snprintf(g_warn + k, g_warnlen - k, "%s", msg);
+	} else
+		fputs(msg, stderr);
 }
 
 typedef union blk {
@@ -58,10 +76,6 @@ static blk *g_blocks;
 void *vcg_alloc(size_t n)
 {
 	blk *b = calloc(1, sizeof(blk) + n + 1);
-	if (!b) {
-		fprintf(stderr, "vcg: out of memory\n");
-		exit(1);
-	}
 	b->next = g_blocks;
 	g_blocks = b;
 	return b + 1;
@@ -83,52 +97,52 @@ void vcg_free_all(void)
 	}
 }
 
+/* After leaving a compile some other way than returning (gxt_fatal). */
+void vcg_reset(void)
+{
+	g_jmp = NULL;
+	g_blocks = NULL;
+}
+
+/* Run fn; vcg_error in it ends it, and fills err. Returns 0 or -1. */
+int vcg_guard(void (*fn)(void *), void *ctx, char *err, size_t errlen)
+{
+	jmp_buf jb;
+	g_err = err;
+	g_errlen = errlen;
+	g_jmp = &jb;
+	int failed = setjmp(jb);
+	if (!failed)
+		fn(ctx);
+	g_jmp = NULL;
+	vcg_free_all();
+	return failed ? -1 : 0;
+}
+
+typedef struct {
+	const char *path, *text;
+	const vcg_ppopts *pp;
+	const vcg_genopts *go;
+	char *gxs;
+} job;
+
+static void compile(void *ctx)
+{
+	job *j = ctx;
+	vcg_tokens toks;
+	vcg_lex(j->path, j->text, j->pp, &toks);
+	vcg_unit *u = vcg_alloc(sizeof(*u));
+	vcg_parse(&toks, u);
+	j->gxs = vcg_generate(u, &toks, j->go);
+}
+
 int vcg_compile(const char *path, const char *text, const vcg_ppopts *pp, const vcg_genopts *go,
                 char **gxs, char *err, size_t errlen)
 {
-	jmp_buf jb;
-	vcg_tokens toks;
-	vcg_unit *u;
-	*gxs = NULL;
-	g_err = err;
-	g_errlen = errlen;
-	g_jmp = &jb;
-	if (setjmp(jb)) {
-		g_jmp = NULL;
-		vcg_free_all();
-		return -1;
-	}
-	vcg_lex(path, text, pp, &toks);
-	u = vcg_alloc(sizeof(*u));
-	vcg_parse(&toks, u);
-	*gxs = vcg_generate(u, &toks, go);
-	g_jmp = NULL;
-	vcg_free_all();
-	return 0;
-}
-
-int vcg_reference(const char *path, const char *text, const vcg_ppopts *pp, const char *entry, uint32_t first, int n,
-                  ev_out *out, char *err, size_t errlen)
-{
-	jmp_buf jb;
-	vcg_tokens toks;
-	vcg_unit *u;
-	g_err = err;
-	g_errlen = errlen;
-	g_jmp = &jb;
-	if (setjmp(jb)) {
-		g_jmp = NULL;
-		vcg_free_all();
-		return -1;
-	}
-	vcg_lex(path, text, pp, &toks);
-	u = vcg_alloc(sizeof(*u));
-	vcg_parse(&toks, u);
-	for (int i = 0; i < n; i++)
-		vcg_ref_run(u, entry, first + (uint32_t)i, &out[i]);
-	g_jmp = NULL;
-	vcg_free_all();
-	return 0;
+	job j = { path, text, pp, go, NULL };
+	int r = vcg_guard(compile, &j, err, errlen);
+	*gxs = j.gxs;
+	return r;
 }
 
 /* ---- preprocessor state --------------------------------------------- */

@@ -179,7 +179,7 @@ foreach(gxp ${FLOW_SHADERS})
   list(APPEND FLOW_GXP ${out})
 endforeach()
 # gxptool's code built without VitaSDK's headers (it uses the host's libc).
-add_library(flow_gxptool STATIC ${GXPTOOL}/gxp.c ${GXPTOOL}/usse.c ${GXPTOOL}/gxptext.c ${GXPTOOL}/eval.c)
+add_library(flow_gxptool STATIC ${GXPTOOL}/mem.c ${GXPTOOL}/gxp.c ${GXPTOOL}/usse.c ${GXPTOOL}/gxptext.c ${GXPTOOL}/eval.c)
 target_compile_options(flow_gxptool PRIVATE -std=c99 -O2)
 add_executable(simflow_vcgflow ${ROOT}/examples/vcgflow/main.c simflow.c ${FLOW_GXP})
 target_include_directories(simflow_vcgflow PRIVATE
