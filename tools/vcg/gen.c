@@ -100,6 +100,8 @@ typedef struct {
 	int isarr;  /* array uniform */
 	int whole;  /* int uniform: a float that holds a whole number */
 	int mrows;  /* array of matrices: rows of one */
+	int str;    /* array of structs: the struct's index + 1. rows: elements, n: 1 */
+	int words;  /* and the words of an element */
 	int parent; /* matrix row: the matrix's base + 1 */
 	int asem;   /* vertex attribute: semantic code (0 none) */
 	int asemi;  /* and its index */
@@ -126,7 +128,7 @@ typedef struct {
  * O_LDR: words of a uniform that stays in memory (dst a B_DTEX base).
  * O_IDX: an element of a uniform array that is known when the shader runs:
  * row off of uniform mat, plus s[0] elements of 16 (vec3, vec4), 8 or 4
- * bytes. Legalised to O_U16 and O_ADDR, which work out the address in an r
+ * bytes; for an array of structs s[0] and off are words. Legalised to O_U16 and O_ADDR, which work out the address in an r
  * register, and an O_LDR from there.
  * Only in the legal list F: O_TST sets a predicate, O_PMOV is a predicated
  * move, O_STORE writes an internal register to r registers, O_SPEC waits for
@@ -791,18 +793,42 @@ static val vsin(val v, int cosine, vcg_loc loc)
 	return binop(O_MUL, r, t, 0, loc);
 }
 
-/* row r of matrix uniform m, as a value */
-static val mat_row(int m, int r, vcg_loc loc)
+/* n words of uniform m from its row r on, as a value (for an array of
+ * structs, from word r on) */
+static val uniform_row(int m, int r, int n, vcg_loc loc)
 {
 	for (int i = 0; i < G.nb; i++)
-		if (G.b[i].kind == B_UNIFORM && G.b[i].parent == m + 1 && G.b[i].order == r)
+		if (G.b[i].kind == B_UNIFORM && G.b[i].parent == m + 1 && G.b[i].order == r && (!G.b[m].str || G.b[i].n == n))
 			return vbase(i);
 	char nm[64];
 	snprintf(nm, sizeof(nm), "%.56s[%d]", G.b[m].name, r);
-	int b = new_base(B_UNIFORM, G.b[m].n, nm, loc);
+	int b = new_base(B_UNIFORM, n, nm, loc);
 	G.b[b].parent = m + 1;
 	G.b[b].order = r;
 	return vbase(b);
+}
+
+/* row r of matrix uniform m, as a value */
+static val mat_row(int m, int r, vcg_loc loc) { return uniform_row(m, r, G.b[m].n, loc); }
+
+/* Where the members of a struct are in an array of them, in words, as Sony's
+ * compiler lays them out: one after the other, all but scalars on an even
+ * word, and the next element too unless there are only scalars. Returns the
+ * words of an element. */
+static int struct_words(const vcg_struct *st, int *at)
+{
+	int w = 0, even = 0;
+	for (int j = 0; j < st->nm; j++) {
+		const vcg_type *t = &st->m[j].type;
+		int rows = (t->arr ? t->arr : 1) * (t->rows ? t->rows : 1);
+		even |= t->n > 1;
+		if (t->n > 1)
+			w = (w + 1) & ~1;
+		if (at)
+			at[j] = w;
+		w += rows > 1 ? rows * (t->n >= 3 ? 4 : t->n) : t->n;
+	}
+	return even ? (w + 1) & ~1 : w;
 }
 
 /* mul(v, M): v[0] * M[0] + v[1] * M[1] + ... (rows of M). Sony's order: when
@@ -954,12 +980,23 @@ static val vsel(val c, val a, val b, vcg_loc loc)
 	}
 	if (!m)
 		return r;
-	int t = new_base(B_TEMP, n, NULL, loc);
-	irop *o = add_op(O_SEL, t, m, loc);
-	o->s[0] = a;
-	o->s[1] = b;
-	for (int i = 0; i < 4; i++)
-		o->lc[i] = i < n ? c.c[i].cn : C_FALSE;
+	int t = -1;
+	for (int j = 0; j < G.nops && G.is_vertex && t < 0; j++) { /* as reuse_op */
+		const irop *o = &G.ops[j];
+		int same = o->op == O_SEL && o->mask == m && same_val(&o->s[0], &a) && same_val(&o->s[1], &b);
+		for (int i = 0; i < 4 && same; i++)
+			same = o->lc[i] == (i < n ? c.c[i].cn : C_FALSE);
+		if (same)
+			t = o->dst;
+	}
+	if (t < 0) {
+		t = new_base(B_TEMP, n, NULL, loc);
+		irop *o = add_op(O_SEL, t, m, loc);
+		o->s[0] = a;
+		o->s[1] = b;
+		for (int i = 0; i < 4; i++)
+			o->lc[i] = i < n ? c.c[i].cn : C_FALSE;
+	}
 	for (int i = 0; i < n; i++)
 		if (m >> i & 1) {
 			r.c[i].base = t;
@@ -1163,15 +1200,51 @@ static void code_name(const char *name, char *o, size_t ol)
 	snprintf(o, ol, "%.63s", s);
 }
 
+/* An array of structs: one uniform that stays in memory, read a member at a
+ * time. */
+static val struct_array(const char *name, vcg_type ty, int order, vcg_loc loc)
+{
+	const vcg_struct *st = &G.u->structs[ty.sidx];
+	int b = 0;
+	while (b < G.nb && !(G.b[b].kind == B_UNIFORM && !G.b[b].parent && !strcmp(G.b[b].decl, name)))
+		b++;
+	if (b == G.nb) {
+		char code[64];
+		for (int j = 0; j < st->nm; j++) {
+			const vcg_type *t = &st->m[j].type;
+			if (t->base == TY_SAMPLER2D || t->base == TY_SAMPLER_OTHER)
+				vcg_error(st->loc, "samplers inside structs are not supported");
+			if (t->base == TY_BOOL)
+				vcg_error(loc, "uniform %s: only float, half, fixed and int uniforms are supported", name);
+			if (t->rows && t->n < 2)
+				vcg_error(loc, "uniform %s: matrices need 2 to 4 columns", name);
+		}
+		code_name(name, code, sizeof(code));
+		new_base(B_UNIFORM, 1, code, loc);
+		snprintf(G.b[b].decl, sizeof(G.b[b].decl), "%s", name);
+		G.b[b].order = order;
+		G.b[b].rows = ty.arr;
+		G.b[b].isarr = 1;
+		G.b[b].str = ty.sidx + 1;
+		G.b[b].words = struct_words(st, NULL);
+		G.b[b].far = 1;
+		if (G.b[b].words * 4 * ty.arr > 65536)
+			vcg_error(loc, "uniform %s takes more than 64 KB", name);
+	}
+	val v = vbase(b);
+	v.mat1 = b + 1;
+	return v;
+}
+
 /* name may be a struct member path (IN.texture_size): the parameter table
  * keeps the dot, the short-form code writes it with '_' */
 static val uniform_val(const char *name, vcg_type ty, int order, vcg_loc loc)
 {
 	char code[64];
 	if (ty.base == TY_STRUCT) {
-		if (ty.arr)
-			vcg_error(loc, "uniform %s: arrays of structs are not supported", name);
 		const vcg_struct *st = &G.u->structs[ty.sidx];
+		if (ty.arr)
+			return struct_array(name, ty, order, loc);
 		val v = new_agg(A_STRUCT, ty.sidx, st->nm);
 		for (int j = 0; j < st->nm; j++) {
 			char nm[140];
@@ -1281,11 +1354,63 @@ static int count(const val *v)
 	return b->mrows && b->isarr ? b->rows / b->mrows : b->rows;
 }
 
+/* n words at word off of an array of structs m, plus k words if k isn't NULL */
+static val struct_read(int m, const val *k, int off, int n, vcg_loc loc)
+{
+	if (!k)
+		return uniform_row(m, off, n, loc);
+	for (int i = 0; i < G.nops; i++) {
+		const irop *o = &G.ops[i];
+		if (o->op == O_IDX && o->mat == m && o->off == off && G.b[o->dst].n == n && same_comp(&o->s[0].c[0], &k->c[0]))
+			return vbase(o->dst);
+	}
+	int t = new_base(B_DTEX, n, "_elem", loc);
+	irop *o = add_op(O_IDX, t, (1u << n) - 1, loc);
+	o->s[0] = *k;
+	o->mat = m;
+	o->off = off;
+	return vbase(t);
+}
+
+/* the element of an array of structs that starts at word off (plus k) */
+static val struct_elem(int m, const val *k, int off, vcg_loc loc)
+{
+	const vcg_struct *st = &G.u->structs[G.b[m].str - 1];
+	int at[16];
+	struct_words(st, at);
+	val r = new_agg(A_STRUCT, G.b[m].str - 1, st->nm);
+	for (int j = 0; j < st->nm; j++) {
+		const vcg_type *t = &st->m[j].type;
+		int rows = t->rows ? t->rows : 1, step = t->n >= 3 ? 4 : t->n;
+		val x = bad_val("an empty array"), all = x;
+		if (t->arr)
+			all = new_agg(A_ARRAY, 0, t->arr);
+		for (int e = 0; e < (t->arr ? t->arr : 1); e++) {
+			if (t->rows)
+				x = new_agg(A_MATRIX, 0, rows);
+			for (int i = 0; i < rows; i++) {
+				val w = struct_read(m, k, off + at[j] + (e * rows + i) * step, t->n, loc);
+				w.isint = t->base == TY_INT;
+				if (t->rows)
+					G.ag[x.agg - 1].m[i] = w;
+				else
+					x = w;
+			}
+			if (t->arr)
+				G.ag[all.agg - 1].m[e] = x;
+		}
+		G.ag[r.agg - 1].m[j] = t->arr ? all : x;
+	}
+	return r;
+}
+
 /* member, row or element i */
 static val part(const val *v, int i, vcg_loc loc)
 {
 	if (v->agg)
 		return G.ag[v->agg - 1].m[i];
+	if (G.b[v->mat1 - 1].str)
+		return struct_elem(v->mat1 - 1, NULL, i * G.b[v->mat1 - 1].words, loc);
 	int k = G.b[v->mat1 - 1].mrows;
 	if (G.b[v->mat1 - 1].isarr && G.b[v->mat1 - 1].n == 1) {
 		/* float k[N] is packed; operands name even registers, so element 3 is
@@ -1575,12 +1700,17 @@ static val index_uniform(const val *a, val k, vcg_loc loc)
 {
 	int m = a->mat1 - 1, rows = G.b[m].mrows ? G.b[m].mrows : 1, n = count(a), off = 0;
 	int whole = k.isint;
-	k = split_index(k, &off);
+	if (!G.b[m].str) /* there the last element + 1 can be far away */
+		k = split_index(k, &off);
 	/* Never far outside: a wrong address can stop the GPU. */
 	k = binop(O_MIN, k, vconst((float)(n - 1), 1), 0, loc);
 	k = binop(O_MAX, k, vconst(0, 1), 0, loc);
 	if (!whole)
 		k = binop(O_ADD, vfrc(k, loc), k, 1, loc);
+	if (G.b[m].str) {
+		k = binop(O_MUL, k, vconst((float)G.b[m].words, 1), 0, loc);
+		return struct_elem(m, &k, 0, loc);
+	}
 	if (rows > 1)
 		k = binop(O_MUL, k, vconst((float)rows, 1), 0, loc);
 	val r = rows > 1 ? new_agg(A_MATRIX, 0, rows) : *a;
@@ -3081,7 +3211,7 @@ static void dead_code(void)
 
 static int uniform_words(const base *b)
 {
-	int stride = b->n >= 3 ? 4 : b->n;
+	int stride = b->str ? b->words : b->n >= 3 ? 4 : b->n;
 	return b->rows ? b->rows * stride : b->n;
 }
 
@@ -3117,14 +3247,19 @@ static void redirect(comp *c, const int *to)
 		c->base = to[c->base];
 }
 
-/* Arrays indexed while the shader runs are read from memory in any case. */
+/* Arrays indexed while the shader runs, and arrays of structs, are read from
+ * memory in any case. */
 static void index_in_memory(void)
 {
-	for (int i = 0; i < G.nops && !G.far_mode; i++)
-		if (G.ops[i].live && G.ops[i].op == O_IDX) {
-			G.far_mode = 1;
-			G.others = other_words();
-		}
+	int any = 0;
+	for (int i = 0; i < G.nops; i++)
+		any |= G.ops[i].live && G.ops[i].op == O_IDX;
+	for (int i = 0; i < G.nb; i++)
+		any |= G.b[i].str && G.b[i].used;
+	if (any && !G.far_mode) {
+		G.far_mode = 1;
+		G.others = other_words();
+	}
 }
 
 /* Choose what stays in memory and point the program at its copies in r
@@ -3143,6 +3278,9 @@ static void far_uniforms(vcg_loc loc)
 			elems[G.b[i].parent ? G.b[i].parent - 1 : i] += G.b[i].parent || !G.b[i].rows;
 	/* the address takes 2 words, and each load may need one for its offset */
 	int need = G.others + 2;
+	for (int i = 0; i < G.nb; i++)
+		if (G.b[i].str && G.b[i].used)
+			need += elems[i];
 	for (int i = 0; i < G.nops; i++)
 		if (G.ops[i].live && G.ops[i].op == O_IDX) {
 			need += elems[G.ops[i].mat] * !G.b[G.ops[i].mat].far + 1;
@@ -4198,7 +4336,7 @@ static void inst_text(char *o, size_t ol, const irop *e)
 		return;
 	}
 	if (e->op == O_LDR && e->at) {
-		snprintf(o, ol, "load r%d, %s[%d] %d at r%d", G.b[e->dst].reg, G.b[e->mat].name, e->off, G.b[e->mat].n,
+		snprintf(o, ol, "load r%d, %s[%d] %d at r%d", G.b[e->dst].reg, G.b[e->mat].name, e->off, G.b[e->dst].n,
 		         G.b[e->at - 1].reg);
 		return;
 	}
@@ -5355,6 +5493,23 @@ static void vertex_sched(int *nosched, int *nop)
 	}
 }
 
+/* An array of structs: its members, for the assembler to lay out. */
+static void struct_line(sbuf *s, const base *b)
+{
+	const vcg_struct *st = &G.u->structs[b->str - 1];
+	sb(s, ".structs %s %d", b->name, b->rows);
+	for (int j = 0; j < st->nm; j++) {
+		const vcg_type *t = &st->m[j].type;
+		int rows = (t->arr ? t->arr : 1) * (t->rows ? t->rows : 1);
+		sb(s, " %s:%d", st->m[j].name, t->n);
+		if (rows > 1)
+			sb(s, "x%d", rows);
+	}
+	if (strcmp(b->name, b->decl))
+		sb(s, " name=%s", b->decl);
+	sb(s, "\n");
+}
+
 static int cmp_uniform(const void *x, const void *y)
 {
 	const base *a = &G.b[*(const int *)x], *b = &G.b[*(const int *)y];
@@ -5372,6 +5527,10 @@ static void whole_names(sbuf *s)
 	for (int i = 0; i < G.nb; i++)
 		if (G.b[i].kind == B_UNIFORM && !G.b[i].parent && G.b[i].used && G.b[i].whole)
 			sb(s, n++ ? " %s" : "; whole numbers: %s", G.b[i].decl);
+	for (int i = 0; i < G.nb; i++)
+		for (int j = 0; G.b[i].str && G.b[i].used && j < G.u->structs[G.b[i].str - 1].nm; j++)
+			if (G.u->structs[G.b[i].str - 1].m[j].type.base == TY_INT)
+				sb(s, n++ ? " %s[].%s" : "; whole numbers: %s[].%s", G.b[i].decl, G.u->structs[G.b[i].str - 1].m[j].name);
 	if (n)
 		sb(s, "\n");
 }
@@ -5389,9 +5548,26 @@ static void list_params(const vcg_genopts *opt)
 		if (G.b[i].kind == B_UNIFORM && !G.b[i].parent && G.b[i].used)
 			order[no++] = i;
 	qsort(order, (size_t)no, sizeof(int), cmp_order);
-	for (int i = 0; i < no + G.nsmp; i++) {
-		char line[160], size[12] = "", rows[12] = "", many[20] = "";
-		if (i < no) {
+	for (int i = 0, member = 0; i < no + G.nsmp; i++) {
+		char line[200], size[12] = "", rows[12] = "", many[20] = "";
+		if (i < no && G.b[order[i]].str) {
+			/* float4 lights[5].color, a line for each member */
+			const base *b = &G.b[order[i]];
+			const vcg_struct *st = &G.u->structs[b->str - 1];
+			const vcg_type *t = &st->m[member].type;
+			if (t->n > 1)
+				snprintf(size, sizeof(size), "%d", t->rows ? t->rows : t->n);
+			if (t->rows)
+				snprintf(rows, sizeof(rows), "x%d", t->n);
+			if (t->arr)
+				snprintf(many, sizeof(many), "[%d]", t->arr);
+			snprintf(line, sizeof(line), "%s%s%s%s %s[%d].%s\n", t->base == TY_INT ? "int" : "float", size, rows, many,
+			         b->decl, b->rows, st->m[member].name);
+			if (++member < st->nm)
+				i--;
+			else
+				member = 0;
+		} else if (i < no) {
 			const base *b = &G.b[order[i]];
 			int mrows = b->isarr ? b->mrows : b->rows;
 			if (b->n > 1 || mrows)
@@ -5577,6 +5753,10 @@ static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const
 			memmove(order + no, order, sizeof(int) * (size_t)no);
 		if (G.b[order[i]].far != pass)
 			continue;
+		if (G.b[order[i]].str) {
+			struct_line(&s, &G.b[order[i]]);
+			continue;
+		}
 		sb(&s, ".uniform %s %d", param_name(order[i], code, sizeof(code)), G.b[order[i]].n);
 		if (G.b[order[i]].rows)
 			sb(&s, " array=%d", G.b[order[i]].rows);
@@ -6072,6 +6252,10 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 			memmove(order + no, order, sizeof(int) * (size_t)no);
 		if (G.b[order[i]].far != pass)
 			continue;
+		if (G.b[order[i]].str) {
+			struct_line(&s, &G.b[order[i]]);
+			continue;
+		}
 		sb(&s, ".uniform %s %d", param_name(order[i], code, sizeof(code)), G.b[order[i]].n);
 		if (G.b[order[i]].rows)
 			sb(&s, " array=%d", G.b[order[i]].rows);

@@ -1,0 +1,21 @@
+// An array of structs as a uniform, indexed by a value the vertex carries:
+// how sprite batches read their instances (Jazz2). The parameter table names
+// every member of every element, instances[2].color, as Sony's does.
+struct Instance
+{
+	float4x4 modelMatrix;
+	float4 color;
+	float4 texRect;
+	float2 spriteSize;
+};
+
+uniform float4x4 uProjection;
+uniform Instance instances[6];
+
+void main(float2 corner, float index, float4 out oPos : POSITION, float4 out oTex : TEXCOORD0, float4 out oColor : TEXCOORD1)
+{
+	float4 p = float4(corner * instances[int(index * 4.0)].spriteSize, 0.0, 1.0);
+	oPos = mul(mul(p, instances[int(index * 4.0)].modelMatrix), uProjection);
+	oTex = instances[int(index * 4.0)].texRect;
+	oColor = instances[int(index * 4.0)].color;
+}

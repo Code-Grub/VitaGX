@@ -1,0 +1,10 @@
+// An array of structs with nothing but scalars: elements follow each other
+// without a gap, on odd words too.
+struct Wave { float size; float speed[3]; float phase; };
+uniform Wave waves[7];
+
+float4 main(float4 v : TEXCOORD0) : COLOR
+{
+	Wave w = waves[int(v.x * 4.0)];
+	return float4(w.size, w.speed[1], w.phase, waves[3].phase + waves[2].speed[2]);
+}

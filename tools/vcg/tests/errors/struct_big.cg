@@ -1,0 +1,4 @@
+// expect: more than 64 KB
+struct S { float4x4 a; };
+uniform S s[1025];
+float4 main(float4 c : COLOR) : COLOR { return c * s[int(c.x)].a[0]; }

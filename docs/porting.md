@@ -81,8 +81,8 @@ code changes, `vitashark.h` can stay, and players don't need
   callback (`shark_install_log_cb`) says why and where. Try your shaders on
   a PC first: `vcg shader.cg --eval`.
 - Missing for vitaGL's fixed functions: `GL_FIXED` vertex data. Missing for
-  GLSL: arrays of structs, uniform blocks, textures in vertex shaders, more
-  than one color output.
+  GLSL: uniform blocks, textures in vertex shaders, more than one color
+  output. Arrays of structs work in Cg; through vitaGL they are untried.
 - vitaGL keeps compiled shaders in `ux0:data/shader_cache`, and those of its
   fixed functions are shared by every app with the same vitaGL. An app may
   find some there that Sony's compiler made, and leaves its own for others.

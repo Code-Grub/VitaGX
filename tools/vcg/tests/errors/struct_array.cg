@@ -1,0 +1,4 @@
+// expect: can only be used one element at a time
+struct S { float4 a; };
+uniform S s[4];
+float4 main(float4 c : COLOR) : COLOR { return c * s; }
