@@ -1,101 +1,82 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
-- vcg: arrays indexed by a value the shader works out, as for moving a mesh
-  by its bones. Elements of uniform arrays are read from memory; local and
-  constant arrays, vectors and matrix rows are chosen from, up to 64. An
-  index past the ends gives the element at that end.
-- vcg: `tex2Dlod` and `tex2Dbias`, and cube maps: `texCUBE`, `texCUBElod`
-  and `texCUBEbias` (GLSL's `texture2DLod`, `textureCube` and so on).
-- gxptool: `imad.u16.u32`, `.sampler ... cube`, `load ... at rN`, and the
-  GXP 1.5 texture query block for any number of samplers.
-- vcg: `ddx`, `ddy` and `fwidth` (GLSL's `dFdx`, `dFdy`).
-- vcg: more uniforms than the 128 words instructions reach. Arrays that
-  don't fit stay in memory, and the elements a shader uses are loaded from
-  there. vitaGL's lighting now works with all eight lights. In gxptool:
-  the `ldr` instruction, and `.uniform ... memory` and `load` in the short
-  form.
-- vcg fix: what leads to a texture read at computed coordinates also runs
-  for the pixels just outside a triangle, as in Sony's shaders. Before,
-  the mip level along edges could be wrong.
-- vcg fix: clip distances (`CLP0` to `CLP7`) are written with the
-  instruction that makes the GPU clip. With a plain move the result was
-  right only now and then.
-- vcg fix: a single `float` uniform after one `float3` compiles.
-- vcg compiles long shaders about three times faster.
-- Of the 281 port shaders, 245 now compile and match their source.
-- vitaGL without Sony's compiler: `libvcgshark.a` offers vitaShaRK's
-  functions, done by vcg. Link `vcgshark vcg` instead of `vitashark
-  SceShaccCgExt SceShaccCg_stub`, with no change to the code, and the app
-  no longer needs `libshacccg.suprx`. vitaGL's fixed functions (textures,
-  fog, alpha test, clip planes, lights) and a program's own GLSL and Cg
-  drew the same as with Sony's compiler, 37 of 37 pictures (run 78). An
-  ordinary shader takes 6 to 20 ms to compile there, Sony's compiler 160
-  to 250 ms. Lighting takes longer: 1.4 s with eight lights, against 0.7. New test
-  program in `examples/vcgshark`, built when vitaGL is installed.
-- vcg compiles what vitaGL writes. New:
-  - functions with the same name and different parameters, and any number
-    of functions;
-  - inputs and outputs as globals (`varying in`, `varying out`);
-  - clip distances, `CLP0` to `CLP7`, also as an array;
-  - arrays of textures, `tex2Dproj`, `int` uniforms;
-  - `##` in macros, and `&`, `|`, `^`, `~`, `<<`, `>>` in `#if`;
-  - `TEXCOORD0_HALF`, `COLOR0_CENTROID` and the like, read as the plain
-    semantic;
-  - `discard` in a shader that reads textures at computed coordinates;
-  - functions that are never called may hold what vcg doesn't know.
-- vcg fixes: a macro's arguments are used as written, as in C; before,
-  they were put in brackets. A `discard` that every pixel reaches draws
-  nothing; it drew black.
-- `vcgOptions` has `params`: a list of the uniforms and samplers a shader
-  uses with their types, such as `float4x4 uMvp`.
-- vcg on the Vita: `libvcg.a` and `libvcg.h` compile Cg source while a
-  program runs, without Sony's `libshacccg.suprx` and without needing the
-  rest of vgx. `vcgCompile` gives the same bytes as the command on a PC,
-  returns errors as text with line numbers, also when memory runs out, and
-  leaves nothing allocated. New test pack `vgx_vcglib.vpk` (VGXY00001), 4
-  of 4 on the Vita (run 60); 229 shaders of public ports also came out the
-  same there as on the PC (run 59). A shader takes 9 ms on average.
-- vcg is faster with long shaders: the slowest of those takes 0.9 s on the
-  Vita, not 8 s.
-- vcg compiles shaders the way ports write them. Of 281 shaders from four
-  public ports and vitaGL's samples, 228 now compile and match their
-  source, up from 9 (runs 51 to 56). New:
-  - inputs and outputs in structs, an entry function that returns a struct
-    or a color of fewer than four components, and the color as an `out`
-    parameter;
-  - structs, matrices and arrays as values: built, copied, passed,
-    returned, indexed by constants and loop counters, `mul` of two
-    matrices, `transpose`;
-  - `out` and `inout` parameters, functions that return nothing,
-    prototypes, and `static` globals the shader writes;
-  - whole numbers known only at run time, with `%`, `&`, `<<` and `>>`, and
-    whole number division (`7 / 2` is 3, as in Cg);
-  - `asin`, `acos`, `atan`, `atan2`, `fmod` and `trunc`;
-  - several textures without asking for GXP 1.4, and more than one read at
-    computed coordinates;
-  - vertex shaders use `r` registers when `i0`-`i2` run out;
-  - names like `position` for an attribute, every attribute semantic, and
-    texture coordinates of one and three components.
-- Lines and points: vgx now sets the polygon mode GXM has for each. Points
-  didn't show at all before. A vertex shader for points must write
-  `PSIZE`, or the GPU makes up a size.
-- New test pack `vgx_vcgports.vpk` (VGXQ00001), 47 shaders with inputs and
-  answers worked out from their source on the PC (`hwcases` in
-  `tools/vcg`), all right on the Vita (run 57).
-- A frame can draw on the same target more than once, the screen included:
-  `vgxFrameDrawOn` no longer returns `VGX_ERROR_TARGET_USED`. Coming back
-  to a target clears it again unless `vgxRenderTargetSetClear` says not
+Changes that may need an edit in your code:
+
+- Rebuild everything that includes `vgx.h`: `vgxTexture` gains `palette`
+  and `paletteSize` at its end.
+- `vgxFrameDrawOn` can come back to a target the frame has drawn on, the
+  screen included, and no longer returns `VGX_ERROR_TARGET_USED`. Coming
+  back clears the target again unless `vgxRenderTargetSetClear` says not
   to; depth and stencil always start over. The screen's picture is queued
-  for display by `vgxFrameEnd`, not when its scene ends. Three tests more
-  in `vgx_rtt.vpk`, 14 of 14 on the Vita (runs 49 and 50).
+  for display by `vgxFrameEnd`, not when its scene ends.
+- A vertex shader that draws points must write `PSIZE`, or the GPU makes up
+  a size. Points didn't show at all before.
+
+Shaders without Sony's compiler:
+
+- vcg on the Vita: `libvcg.a` and `libvcg.h` compile Cg source while a
+  program runs, without `libshacccg.suprx` and without the rest of vgx.
+  `vcgCompile` gives the same bytes as the command on a PC, returns errors
+  as text with line numbers, also when memory runs out, and leaves nothing
+  allocated. `vcgOptions.params` lists the uniforms and samplers a shader
+  uses with their types.
+- vitaGL on vcg: `libvcgshark.a` offers vitaShaRK's functions. Link
+  `vcgshark vcg` instead of `vitashark SceShaccCgExt SceShaccCg_stub`,
+  with no change to the code. vitaGL's fixed functions and a program's own
+  GLSL and Cg drew the same as with Sony's compiler, 37 of 37 pictures
+  (run 78). Most shaders take 6 to 36 ms to compile, Sony's compiler 160
+  to 250 ms; with eight lights it is 1.4 s, against 0.7. See
+  "Keeping vitaGL" in `docs/porting.md`.
+- vcg compiles shaders the way ports write them. Of 281 shaders from four
+  public ports and vitaGL's samples, 245 compile and match their source,
+  up from 9. New:
+  - inputs and outputs in structs or as globals (`varying in`, `varying
+    out`), an entry function that returns a struct or a color of fewer than
+    four components, and the color as an `out` parameter;
+  - structs, matrices and arrays as values, `mul` of two matrices,
+    `transpose`;
+  - arrays indexed by a value the shader works out, as for moving a mesh by
+    its bones;
+  - functions with `out` and `inout` parameters or no result, prototypes,
+    several functions with one name, and `static` globals the shader writes;
+  - whole numbers known only at run time, with `%`, `&`, `<<`, `>>` and
+    whole number division (`7 / 2` is 3, as in Cg), and `int` uniforms;
+  - `asin`, `acos`, `atan`, `atan2`, `fmod`, `trunc`, `ddx`, `ddy` and
+    `fwidth`;
+  - several textures, arrays of textures, more than one read at computed
+    coordinates, also with `discard`; `tex2Dproj`, `tex2Dlod`, `tex2Dbias`;
+    cube maps with `texCUBE`, `texCUBElod` and `texCUBEbias`;
+  - more uniforms than the 128 words instructions reach: arrays that don't
+    fit stay in memory;
+  - clip distances, `CLP0` to `CLP7`;
+  - names like `position` for an attribute, every attribute semantic,
+    texture coordinates of one and three components, and `_HALF` and
+    `_CENTROID` after a semantic, which change nothing;
+  - `##` in macros, and `&`, `|`, `^`, `~`, `<<`, `>>` in `#if`.
+- vcg fixes: a macro's arguments are used as written, as in C; before, they
+  were put in brackets. A `discard` that every pixel reaches draws nothing;
+  it drew black. What leads to a texture read at computed coordinates also
+  runs for the pixels just outside a triangle; before, the mip level along
+  edges could be wrong.
+- gxptool: `ldr` and one form of `imad`, uniforms that stay in memory, cube
+  samplers, clip distances, and the GXP 1.5 texture query block for any
+  number of samplers.
+
+Library:
+
 - Palette textures: `SCE_GXM_TEXTURE_FORMAT_P4_ABGR` (16 colors) and
   `P8_ABGR` (256) through `vgxTextureInit` and the upload functions,
   linear or swizzled, with mipmaps. `vgxTextureUploadPalette` fills a
   texture's palette, and `vgxTextureUsePalette` draws it with another.
-  `vgxTexture` gains `palette` and `paletteSize` at its end. New test pack
-  `vgx_palette.vpk` (VGXO00001), 9 of 9 on the Vita (run 47).
+- A frame can draw on the same target more than once (above).
+- Lines and points use the polygon mode GXM has for each.
+
+New test apps: `vgx_palette.vpk` (9 tests), `vgx_vcgports.vpk` (65 shaders
+against their source) and `vgx_vcglib.vpk` (vcg on the Vita, 4 tests).
+`vgx_rtt.vpk` has three more. `examples/vcgshark` is built when vitaGL is
+installed.
 
 ## 0.2.0
 

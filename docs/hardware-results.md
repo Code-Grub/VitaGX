@@ -209,3 +209,5 @@ up, each now handled in the code:
 | 74 | 13 small shaders through Sony's compiler: arrays indexed by a value, mip levels, cube maps, arrays of structs | nothing drawn |
 | 75 to 77 | vitaGL with mip levels, a cube map and an indexed array, on vcg and on Sony's compiler | the same pictures with both; the test's own expectations put right |
 | 78 | vitaGL on vcg twice and on Sony's compiler; ports shaders, vcg control flow and vertex packs, vcg on the Vita | 37 of 37 each time; 65 of 65, 20 of 20, 24 of 24, 4 of 4 |
+| 79 | the 0.3.0 build: every test app, vitaGL on vcg, the speed scenes and the bench (vgx) | all pass; a draw call cost 8% more than in 0.2.0 |
+| 80 | the same after moving what remembers the polygon mode out of the way of the busy draw state | all pass; a draw call costs what it did in 0.2.0 |
