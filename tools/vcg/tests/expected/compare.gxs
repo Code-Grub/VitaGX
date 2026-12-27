@@ -13,9 +13,9 @@
 	tst.sub.f32 p0, i0, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 skipinv u54=1
 	p0 mov.f32 i1.x, c1.yyyy skipinv nosched
 	mov.f32 r0.x, i1.xxxx skipinv nosched
-	add.f32 i0.x, b.yyyy, a.yyyy s1mod=1 skipinv nosched
+	add.f32 i0.x, a.yyyy, b.yyyy s1mod=1 skipinv nosched
 	pack.f32.f32 i1.x, (b, b+2).zzzz skipinv nosched
-	tst.sub.f32 p1, i0, c0 dest_ext sign_test=1 zero_test=1 dest_bank=1 skipinv u54=1
+	tst.sub.f32 p1, i0, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 skipinv u54=1
 	p1 mov.f32 i1.x, a+2.xxxx skipinv nosched
 	mov.f32 r2.x, i1.xxxx skipinv nosched
 	add.f32 i0.x, u.xxxx, b+2.yyyy s1mod=1 skipinv nosched
@@ -29,14 +29,10 @@
 	p1 tst.sub.f32 p1, b, c12 dest_ext sign_test=2 zero_test=2 crcomb_and dest_bank=1 skipinv u54=1
 	p1 mov.f32 i0.w, c0.xxxx skipinv nosched
 	add.f32 i1.xy, a.zwww, b+2.xyzw s1mod=1 skipinv nosched
-	add.f32 i2.xy, i2.0000, c0.xxxx skipinv nosched
-	tst.sub.f32 p0, i1, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 skipinv u54=1
-	p0 mov.f32 i2.x, c1.yyyy skipinv nosched
-	tst.sub.f32 p1, i1, c0 dest_ext s2vscomp sign_test=2 zero_test=1 chan_cc=1 dest_bank=1 skipinv u54=1
-	p1 mov.f32 i2.y, c1.yyyy skipinv nosched
-	pack.f32.f32 i1.x, (r0, r0).xxxx skipinv nosched
-	pack.f32.f32 i1.y, (r2, r2).xxxx skipinv nosched
-	add.f32 i1.xy, i1.xyyy, i2.xyzw skipinv nosched
+	cmov.f32 i1.xy, c0.xxxx test_hi s2_ext s2_bank=1 s0_n=61 s2_n=2 skipinv nosched
+	pack.f32.f32 i2.x, (r0, r0).xxxx skipinv nosched
+	pack.f32.f32 i2.y, (r2, r2).xxxx skipinv nosched
+	add.f32 i1.xy, i2.xyyy, i1.xyzw skipinv nosched
 	pack.f32.f32 i1.z, (r4, r4).xxxx skipinv nosched
 	pack.f32.f32 i1.w, (i0, #0).wwww skipinv
 	pack.f16.f32 out.xyzw, (i1, #0).xyzw skipinv

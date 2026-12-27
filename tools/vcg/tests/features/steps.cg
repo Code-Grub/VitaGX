@@ -1,0 +1,15 @@
+// Several comparisons in one instruction (cmov, as Sony's compiler): step on
+// vectors, the four orders against a value, ?: between two vectors, and a
+// comparison for each lane with its own value.
+uniform float4 uA;
+uniform float4 uB;
+float4 main(float4 p : TEXCOORD0, float4 q : TEXCOORD1) : COLOR
+{
+	float4 s = step(uA, p) + 2.0 * step(q, uB);
+	float4 lt = p < uB ? 1.0 : 0.0, gt = p > uB ? 1.0 : 0.0, le = q <= uA ? 0.0 : 1.0, ge = q >= uA ? 0.0 : 1.0;
+	float4 a = p * uA.x + q, b = q * uB.y - p;
+	float4 best = a < b ? a : b, other = a > b ? a.wzyx : b.wzyx;
+	float one = p.x * q.y > uA.z ? 1.0 : 0.0;
+	float3 part = p.xyz >= q.yzx ? 1.0 : 0.0;
+	return s * 0.0625 + (lt + 2.0 * gt + 4.0 * le + 8.0 * ge) * 0.03125 + best * other * 0.125 + float4(part, one) * 0.5;
+}

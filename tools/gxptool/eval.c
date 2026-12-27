@@ -245,7 +245,7 @@ int ev_close(const float *a, const float *b, int n, float tol)
 
 enum { BK_PA, BK_SA, BK_R, BK_O, BK_I, BK_C, BK_IMM };
 enum { K_PHAS, K_NOP, K_NMAD, K_MAD, K_PACK, K_MOV, K_DP, K_RCP, K_MAD2, K_OR, K_SPEC, K_TST, K_KILL, K_SMP, K_LDR, K_U16, K_IMAD, K_SOP2M,
-       K_TSTU8, K_BR };
+       K_TSTU8, K_BR, K_CMOV };
 /* K_RCP covers the vcomp group: rcp, rsq, exp (2^x) and log (log2) */
 enum { VC_RCP, VC_RSQ, VC_EXP, VC_LOG };
 enum { OP_MUL, OP_ADD, OP_MIN, OP_MAX, OP_FRC, OP_DSX, OP_DSY };
@@ -584,6 +584,17 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 		I->kind = K_MOV;
 		ok_fields = " rpt=1 rpt=2 rpt=3 ";
 		want = 2;
+	} else if (!strcmp(mn, "cmov.f32")) {
+		/* cmov.f32 dest, src1 test_hi: each lane is src1 where that lane of
+		 * src0 is negative, src2 elsewhere. src2 is read with src1's
+		 * swizzle, src0 lane by lane (Sony: step() on a vector tests i1.xyzw
+		 * and takes c0.xxxx or c2.xxxx, two steps take sa30.x where sa31 is
+		 * another value). Modeled for src0 in i0-i3 and src2 a constant or
+		 * in i0-i3. */
+		I->kind = K_CMOV;
+		I->s[2].bank = BK_IMM; /* filled in below */
+		ok_fields = " test_hi s2_ext s2_bank=1 ";
+		want = 2;
 	} else if (!strcmp(mn, "rcp.f32.f32") || !strcmp(mn, "rsq.f32.f32") || !strcmp(mn, "exp.f32.f32") ||
 	           !strcmp(mn, "log.f32.f32")) {
 		I->kind = K_RCP;
@@ -682,6 +693,14 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 			I->kctl = (int)(v & 0xff);
 			continue;
 		}
+		if (I->kind == K_CMOV && (!strncmp(f, "s0_n=", 5) || !strncmp(f, "s2_n=", 5))) {
+			I->smod[f[1] - '0'] = (int)strtol(f + 5, NULL, 0);
+			continue;
+		}
+		if (I->kind == K_CMOV && f[0] == 's' && f[1] == '2')
+			I->op++; /* s2_ext and s2_bank=1: a constant */
+		if (I->kind == K_CMOV && !strcmp(f, "test_hi"))
+			I->sign_test = 1;
 		snprintf(pat, sizeof(pat), " %s ", f);
 		if (!strstr(ok_fields, pat))
 			return fail(err, errlen, "not modeled: field %s in %s", f, I->text);
@@ -1708,6 +1727,26 @@ static int step(run *R)
 					return -1;
 		}
 		return 0;
+	case K_CMOV:
+		if (!I->sign_test || I->smod[0] < 60 || (I->op == 0 ? I->smod[2] < 60 : I->op != 2 || I->smod[2] > 30))
+			return fail(R->err, R->errlen, "not modeled: %s", I->text);
+		for (int l = 0; l < 4; l++) {
+			float t, a, b;
+			if (!(I->mask >> l & 1))
+				continue;
+			int c;
+			if (I->s[0].swz[l] < 'w' || I->s[0].swz[l] > 'z')
+				return fail(R->err, R->errlen, "not modeled: swizzle in %s", I->text);
+			c = I->s[0].swz[l] == 'w' ? 3 : I->s[0].swz[l] - 'x';
+			if (rd_lane(R, I->smod[0] - 60, l, &t) || rd_src(R, &I->s[0], I->s[0].swz[l], 0, 3, l, &a))
+				return -1;
+			if (I->op)
+				b = wf(cnst32[I->smod[2] + c]);
+			else if (rd_lane(R, I->smod[2] - 60, c, &b))
+				return -1;
+			res[l] = t < 0 ? a : b;
+		}
+		break;
 	case K_DP:
 		for (int it = 0; it <= I->rpt; it++) {
 			/* one dot product per repeat: dest + 1 word, src1 + 4 words

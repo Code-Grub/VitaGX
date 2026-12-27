@@ -24,11 +24,11 @@
 	mul.f32 i0.xyzw, r4.xyzw, i0.xyzw nosched
 	pack.f32.f32 i1.xyzw, (v, v+2).xyzw nosched
 	mad.f32 i0.xyzw, i1.xyzw, r8.xyzw, i0.xyzw rpt_mode=3 nosched
-	add.f32 i1.x, v.xxxx, r12.yyyy s1mod=1 nosched
+	add.f32 i1.x, r12.yyyy, v.xxxx s1mod=1 nosched
 	pack.f32.f32 i2.xyzw, (r16, r18).xyzw nosched
 	add.f32 i2.xyzw, i0.xyzw, i2.xyzw s1mod=1 nosched
-	tst.sub.f32 p0, i1, c0 dest_ext sign_test=2 zero_test=2 crcomb_and dest_bank=1 u54=1
-	p0 mov.f32 i0.xyzw, i2.xyzw nosched
+	pack.f32.f32 i1.xyzw, (i1, #0).xxxx nosched
+	cmov.f32 i0.xyzw, i2.xyzw test_hi s0_n=61 s2_n=60 nosched
 	mov.f32 r0.xy, i0.xyzw nosched
 	mov.f32 r2.xy, i0.zwzw nosched
 	mad2.f32 r4.xy, v.xyzw, r22.xyzw, c12.xxxx
@@ -39,10 +39,10 @@
 	pack.f32.f32 i1.xyzw, (r0, r2).xyzw skipinv nosched
 	mad.f32 i0.xyzw, i0.xyzw, r24.xyzw, i1.xyzw rpt_mode=3 skipinv nosched
 	add.f32 i1.x, v.wwww, uLimit.xxxx skipinv nosched
-	mad2.f32 i1.x, r30.yyyy, c12.xxxx, i1.xxxx s2mod=1 skipinv nosched
+	mad2.f32 i1.x, r30.yyyy, c12.xxxx, i1.xxxx s1mod=1 skipinv nosched
 	mov.f32 _keep.xy, i0.xyzw skipinv nosched
 	mov.f32 _keep+2.xy, i0.zwzw skipinv nosched
-	tst.sub.f32 p0, i1, c0 dest_ext sign_test=2 zero_test=2 crcomb_and dest_bank=1 skipinv u54=1
+	tst.sub.f32 p0, i1, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 skipinv u54=1
 	sop2m.add.add r0.y, _kmask+2, #0 mod1 skipinv nosched
 	!p0 or.u32 r0, _kmask+1, #0x0 skipinv nosched
 	tst.fpsub.u8 p1, r0, _kmask+1 dest_ext zero_test=1 crcomb_and dest_bank=1 skipinv u54=1

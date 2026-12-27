@@ -142,12 +142,12 @@ typedef struct {
  * Only in the legal list F: O_TST sets a predicate, O_PMOV is a predicated
  * move, O_STORE writes an internal register to r registers, O_SPEC waits for
  * texture reads, O_KILL discards (the end of phase 1), O_BR jumps to the next
- * O_LAB. */
+ * O_LAB, O_CMOV takes the lanes of s[0] where s[2] is negative, else s[1]. */
 enum { O_MOV, O_MUL, O_ADD, O_MIN, O_MAX, O_MAD, O_RCP, O_FRC, O_MDP, O_DP4, O_SEL, O_RSQ, O_EXP, O_LOG, O_SMP,
-       O_TST, O_PMOV, O_STORE, O_SPEC, O_KILL, O_KSOP, O_KOR, O_KTST, O_DSX, O_DSY, O_LDR, O_CLIP, O_IDX, O_U16, O_ADDR, O_LOGA, O_DP, O_BR, O_LAB };
+       O_TST, O_PMOV, O_STORE, O_SPEC, O_KILL, O_KSOP, O_KOR, O_KTST, O_DSX, O_DSY, O_LDR, O_CLIP, O_IDX, O_U16, O_ADDR, O_LOGA, O_DP, O_BR, O_LAB, O_CMOV };
 static const char *const op_names[] = { "mov", "mul", "add", "min", "max", "mad", "rcp", "frc", "mdp", "dp4", "sel",
 	                                    "rsq", "exp", "log", "smp", "tst", "pmov", "store", "spec", "kill",
-	                                    "ksop", "kor", "ktst", "dsx", "dsy", "ldr", "clip", "idx", "u16", "addr", "log", "dp", "br", "lab" };
+	                                    "ksop", "kor", "ktst", "dsx", "dsy", "ldr", "clip", "idx", "u16", "addr", "log", "dp", "br", "lab", "cmov" };
 
 #define DST_VOUT (-2) /* dst of an instruction writing a vertex output */
 
@@ -1137,7 +1137,12 @@ static val vcmp(int cmp, val a, val b, vcg_loc loc)
 	}
 	if (nk) {
 		da.n = db.n = nk;
-		val d = binop(O_ADD, db, da, 1, loc); /* a - b */
+		/* a - b; b - a for > and <= in pixel shaders, whose cmov tests for
+		 * less than 0 */
+		int swap = !G.is_vertex && (cmp == CMP_GT || cmp == CMP_LE);
+		val d = swap ? binop(O_ADD, da, db, 1, loc) : binop(O_ADD, db, da, 1, loc);
+		if (swap)
+			cmp = cmp_swap(cmp);
 		for (int i = 0; i < n; i++)
 			if (need[i] >= 0)
 				r.c[i].cn = c_leaf(d.c[need[i]], cmp, 0, loc);
@@ -4713,6 +4718,58 @@ static void emit_jump(int j, int *before, vcg_loc loc)
 }
 
 static int movsrc_text(char *o, size_t ol, const val *v, unsigned m);
+/* 1 or 0 for special constants all alike in the lanes of m, else -1 */
+static int zero_one(const val *v, unsigned m)
+{
+	int r = -1;
+	for (int l = 0; l < 4; l++)
+		if (m >> l & 1) {
+			if (v->c[l].base >= 0 || (v->c[l].k != 0.0f && v->c[l].k != 1.0f) || (r >= 0 && r != (int)v->c[l].k))
+				return -1;
+			r = (int)v->c[l].k;
+		}
+	return r;
+}
+
+/* All lanes in one instruction: every condition is x < 0 or every one x >= 0,
+ * and the values are 1 and 0, or both already in internal registers. */
+static int legal_cmov(const irop *o)
+{
+	unsigned m = o->mask;
+	val d = vconst(0, 4), a = o->s[0], b = o->s[1];
+	int cmp = -1, lanes = 0, z = zero_one(&a, m), y = zero_one(&b, m);
+	for (int l = 0; l < 4; l++) {
+		if (!(m >> l & 1))
+			continue;
+		const cond *c = &G.cn[o->lc[l]];
+		if (c->kind != C_LEAF || c->half || (c->cmp != CMP_LT && c->cmp != CMP_GE) || (cmp >= 0 && cmp != c->cmp))
+			return 0;
+		cmp = c->cmp;
+		d.c[l] = c->d;
+		lanes++;
+	}
+	int ready = is_temp_val(&d, m);
+	for (int l = 0; l < 4 && ready; l++)
+		ready = !(m >> l & 1) || d.c[l].ch == l;
+	if (!ready && lanes < 2)
+		return 0;
+	if (z < 0 || y < 0) {
+		/* the same swizzle reads both */
+		if (!is_temp_val(&a, m) || !is_temp_val(&b, m) || table_swz(&a, m, 16) < 0)
+			return 0;
+		for (int l = 0; l < 4; l++)
+			if ((m >> l & 1) && a.c[l].ch != b.c[l].ch)
+				return 0;
+	}
+	if (!ready)
+		d = materialize(d, m, o->loc);
+	irop *e = emit_op(O_CMOV, o->dst, m, o->loc);
+	e->s[0] = cmp == CMP_LT ? a : b;
+	e->s[1] = cmp == CMP_LT ? b : a;
+	e->s[2] = d;
+	return 1;
+}
+
 /* d = c ? a : b: b into d, then a predicated move of a for each condition */
 static void legal_sel(const irop *o)
 {
@@ -4748,6 +4805,8 @@ static void legal_sel(const irop *o)
 		}
 		return;
 	}
+	if (!G.is_vertex && !G.tight && legal_cmov(o))
+		return;
 	(void)materialize_into(o->s[1], m, o->dst, o->loc);
 	for (int l = 0; l < 4; l++) {
 		if (!(m >> l & 1) || (done >> l & 1))
@@ -5201,6 +5260,17 @@ static void inst_text(char *o, size_t ol, const irop *e)
 			snprintf(o, ol, "or.u32 %s, _kmask+1, #0x0", rx);
 		else
 			snprintf(o, ol, "tst.fpsub.u8 p1, %s, _kmask+1 dest_ext zero_test=1 crcomb_and dest_bank=1", rx);
+		return;
+	}
+	if (e->op == O_CMOV) {
+		int x = zero_one(&e->s[0], e->mask), y = zero_one(&e->s[1], e->mask), t = one_base(&e->s[2], e->mask);
+		if (x >= 0 && y >= 0)
+			snprintf(o, ol, "cmov.f32 %s.%s, c%d.xxxx test_hi s2_ext s2_bank=1 s0_n=%d s2_n=%d", d, m, 2 * x,
+			         60 + G.b[t].reg, 2 * y);
+		else
+			snprintf(o, ol, "cmov.f32 %s.%s, i%d.%s test_hi s0_n=%d s2_n=%d", d, m,
+			         G.b[one_base(&e->s[0], e->mask)].reg, kSwz4[table_swz(&e->s[0], e->mask, 16)],
+			         60 + G.b[t].reg, 60 + G.b[one_base(&e->s[1], e->mask)].reg);
 		return;
 	}
 	if (e->op == O_PMOV) {
@@ -5905,13 +5975,24 @@ static int alloc_try(const val *out, int pack, int *lane)
 		unsigned rm = F[i].op == O_DP4 || F[i].op == O_DP ? 0xfu : F[i].mask; /* they read all their lanes */
 		for (int k = 0; k < 3; k++)
 			for (int j = 0; j < 4; j++)
-				if ((rm >> j & 1) && F[i].s[k].c[j].base >= 0 && (F[i].op == O_MAD || k < 2) &&
+				if ((rm >> j & 1) && F[i].s[k].c[j].base >= 0 && (F[i].op == O_MAD || F[i].op == O_CMOV || k < 2) &&
 				    j < F[i].s[k].n)
 					last[F[i].s[k].c[j].base] = i;
 	}
 	for (int j = 0; out && j < out->n; j++)
 		if (out->c[j].base >= 0)
 			last[out->c[j].base] = nF;
+	/* a cmov tests the lanes it writes */
+	int *still = table(30);
+	CLEAR(still);
+	for (int i = 0; i < nF; i++)
+		if (F[i].op == O_CMOV) {
+			still[F[i].dst] = 1;
+			for (int k = 0; k < 3; k++)
+				for (int j = 0; j < F[i].s[k].n && j < 4; j++)
+					if (F[i].s[k].c[j].base >= 0)
+						still[F[i].s[k].c[j].base] = 1;
+		}
 	int owner[4][4];
 	for (int r = 0; r < 4; r++)
 		for (int l = 0; l < 4; l++)
@@ -5931,7 +6012,7 @@ static int alloc_try(const val *out, int pack, int *lane)
 		int t = F[i].dst;
 		if (t < 0 || G.b[t].kind != B_TEMP || G.b[t].reg >= 0)
 			continue;
-		int n = pack && G.b[t].n == 1 ? 1 : 4, r = -1, l = 0;
+		int n = pack && G.b[t].n == 1 && !still[t] ? 1 : 4, r = -1, l = 0;
 		if (n == 1) {
 			/* a lane next to other single values first, then an empty register */
 			for (int pass = 0; pass < 2 && r < 0; pass++)
@@ -6172,7 +6253,7 @@ static void spill(int v, int *spilled, int nb0, const val *out, int attempt)
 			for (int j = 0; j < F[i].s[k].n && j < 4; j++)
 				if (F[i].s[k].c[j].base >= 0) {
 					use[F[i].s[k].c[j].base] = i;
-					if ((rm >> j & 1) && (F[i].op == O_MAD || k < 2))
+					if ((rm >> j & 1) && (F[i].op == O_MAD || F[i].op == O_CMOV || k < 2))
 						last[F[i].s[k].c[j].base] = i;
 				}
 	}

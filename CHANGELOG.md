@@ -19,6 +19,7 @@
   A full game with its own shaders, Jazz2, needed about half as much time again for
   a frame than on Sony's compiler, and now 11 to 18% more.
 - vcg: an `if` on uniforms jumps over the side that isn't needed.
+- vcg: up to four comparisons in one instruction (`cmov`).
 - vcg: gives up on a shader that doesn't fit after 3 s on the Vita, not 17.
 - vcg: vertex shaders work out a repeated `int(i)` or `?:` once.
 - Pixel shaders can read 16 textures, up from 4. Before, `vgxBindTexture`
