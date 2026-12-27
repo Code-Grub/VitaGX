@@ -1,0 +1,33 @@
+// Arrays of structs: elements known here and only when the shader runs, a
+// whole element copied, members of every size, arrays and matrices in them,
+// and the element after the one indexed.
+struct Light
+{
+	float power;
+	float4 color;
+	float3 at;
+	int kind;
+	float2 range[2];
+	float3x3 turn;
+	float soft[3];
+};
+uniform Light lights[5];
+uniform float uPick;
+
+float3 shine(Light l, float3 p)
+{
+	return mul(l.turn, p - l.at) * l.power + l.color.rgb * l.soft[2];
+}
+
+float4 main(float4 v : TEXCOORD0) : COLOR
+{
+	int i = int(uPick * 3.0);
+	Light here = lights[i];
+	float3 c = shine(here, v.xyz) + shine(lights[1], v.xyz);
+	c += lights[i + 1].color.rgb * lights[3].range[1].xyx;
+	if (lights[i].kind > 2)
+		c.r += lights[4].soft[1];
+	for (int k = 0; k < 3; k++)
+		c.g += lights[k].power;
+	return float4(c, here.range[0].y);
+}

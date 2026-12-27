@@ -45,7 +45,8 @@ typedef struct {
 	char *params;                 /* room for the uniforms and samplers the */
 	size_t paramsSize;            /* shader uses, as declared, one per line:
 	                               * "float4x4 uMvp", "float3[8] uLights",
-	                               * "sampler2D uTex". A .gxp doesn't tell a
+	                               * "sampler2D uTex", "float4 uSun[4].color" for a
+	                               * member of an array of structs. A .gxp doesn't tell a
 	                               * matrix from an array of vectors */
 } vcgOptions;
 

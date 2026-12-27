@@ -99,7 +99,7 @@ vcg knows a part of Cg, not all of it: see [Limits](#limits-and-known-gaps).
 ## Tested on real hardware
 
 Every feature above passed on a PS Vita (firmware 3.65) before it was
-called done: 82 hardware runs, and every one of the test apps passes in
+called done: 83 hardware runs, and every one of the test apps passes in
 full. Highlights:
 
 | | vgx | vitaGL |
@@ -155,7 +155,7 @@ No Vita needed. Each runs with `ctest`:
 | Suite | Tests | What it checks |
 |---|---|---|
 | `tools/gxptool` | 70 | assembling, disassembling and evaluating shaders |
-| `tools/vcg` | 442 | compiling, comparing with Sony output, running shaders |
+| `tools/vcg` | 453 | compiling, comparing with Sony output, running shaders |
 | `tests/host` | 18 | the draw path, batching, vgx2d and test packs against a stand-in GXM |
 
 ```sh
@@ -297,7 +297,7 @@ What vcg understands:
   `ddy`, `fwidth`.
 
 That covers a good part of what ports are written with: of 281 shaders
-from four public Vita ports and vitaGL's samples, 245 compile and give the
+from four public Vita ports and vitaGL's samples, 265 compile and give the
 same results as their source on the PC. The 200 of them that could be
 checked on a Vita were all right there too (run 56).
 
@@ -308,7 +308,7 @@ hand in gxptool's short form: `tools/gxptool/README.md`.
 ## Limits and known gaps
 
 - **vcg:** no half-precision maths (computed as float), no loops whose
-  count is only known at run time, no arrays of structs as uniforms, no
+  count is only known at run time, no
   textures in vertex shaders, and one color output. Shaders that need the
   hardware's `dual` instruction forms (the LCD3x shader, for one) don't
   compile yet.

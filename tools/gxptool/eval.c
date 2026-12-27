@@ -84,6 +84,12 @@ void ev_set_whole(const char *names) { g_whole = names; }
 
 static int is_whole(const char *name)
 {
+	char all[128];
+	const char *open = strchr(name, '['), *close = open ? strchr(open, ']') : NULL;
+	if (close && close[1] == '.') { /* lights[3].kind is lights[].kind */
+		snprintf(all, sizeof(all), "%.*s[%s", (int)(open - name), name, close);
+		name = all;
+	}
 	size_t l = strlen(name);
 	for (const char *p = g_whole; p && *p; p += strcspn(p, " \n"), p += *p == ' ') {
 		if (*p == '\n')
@@ -246,7 +252,6 @@ enum { OP_MUL, OP_ADD, OP_MIN, OP_MAX, OP_FRC, OP_DSX, OP_DSY };
 #define NW 256
 #define MAXI 2048
 #define MAXFI 16
-#define MAXU 64
 #define MAXL  256
 
 typedef struct {
@@ -299,7 +304,10 @@ struct ev_prog {
 		char name[64];
 		int sa, comps, arr, stride; /* sa -1: in memory only */
 		int at;                     /* word of the uniform buffer */
-	} u[MAXU];
+	} *u;
+	int cu;       /* room in u */
+	uint16_t *own; /* which of them has a word of the uniform buffer, + 1 */
+	int nown;
 	int hasmem, memsa, memat; /* uniforms in memory: the SA register with their address, and the word it is for */
 	int nu;
 	struct {
@@ -935,7 +943,7 @@ ev_prog *ev_load(const gxp_program *p, const char *label, int flags, char *err, 
 	}
 	snprintf(e->label, sizeof(e->label), "%s", label ? label : "shader");
 	e->flags = flags;
-#define BAD(...) do { fail(err, errlen, __VA_ARGS__); free(e); return NULL; } while (0)
+#define BAD(...) do { fail(err, errlen, __VA_ARGS__); ev_free(e); return NULL; } while (0)
 	e->is_vertex = !p->is_fragment;
 	if (p->secondary_count > MAXI)
 		BAD("secondary program longer than %d instructions", MAXI);
@@ -987,7 +995,7 @@ ev_prog *ev_load(const gxp_program *p, const char *label, int flags, char *err, 
 
 	if (e->is_vertex) {
 		if (vertex_layout(e, p, err, errlen)) {
-			free(e);
+			ev_free(e);
 			return NULL;
 		}
 		goto uniforms;
@@ -1060,8 +1068,13 @@ uniforms:;
 		int inmem = e->hasmem && (!cu || q->resource_index >= cu->size_in_f32);
 		if (q->container_index != 14 || (!cu && !inmem))
 			BAD("uniform %s is not in the default uniform container", q->name);
-		if (e->nu == MAXU)
-			BAD("too many uniforms");
+		if (e->nu == e->cu) {
+			void *more = realloc(e->u, sizeof(*e->u) * (size_t)(e->cu * 2 + 64));
+			if (!more || e->nu > 60000)
+				BAD("too many uniforms");
+			e->u = more;
+			e->cu = e->cu * 2 + 64;
+		}
 		int c = q->component_count;
 		snprintf(e->u[e->nu].name, sizeof(e->u[e->nu].name), "%s", q->name);
 		e->u[e->nu].sa = inmem ? -1 : cu->base_sa_offset + (int)q->resource_index;
@@ -1075,6 +1088,15 @@ uniforms:;
 			BAD("uniform %s is out of range", q->name);
 		e->nu++;
 	}
+	for (int k = 0; k < e->nu; k++)
+		if (e->u[k].at + e->u[k].arr * e->u[k].stride > e->nown)
+			e->nown = e->u[k].at + e->u[k].arr * e->u[k].stride;
+	if (e->nown > 65536 || !(e->own = calloc((size_t)e->nown + 1, sizeof(*e->own))))
+		BAD("too many uniforms");
+	for (int k = 0; k < e->nu; k++)
+		for (int i = 0; e->u[k].sa < 0 && i < e->u[k].arr * e->u[k].stride; i++)
+			if (i % e->u[k].stride < e->u[k].comps)
+				e->own[e->u[k].at + i] = (uint16_t)(k + 1);
 	for (uint32_t k = 0; k < p->hdr[H_LITERAL_COUNT]; k++) {
 		if (!cc)
 			BAD("literals without a constant block");
@@ -1112,14 +1134,14 @@ uniforms:;
 				     "hardware runs (10 and 11), and no Sony shader uses i3 (%s instruction %u)",
 				     line, pass ? "primary" : "secondary", k);
 				g_secondary = 0;
-				free(e);
+				ev_free(e);
 				return NULL;
 			}
 			if (decode(line, pass ? &e->in[k] : &e->sec[k], err, errlen)) {
 				size_t l = strlen(err);
 				snprintf(err + l, errlen - l, " (%s instruction %u)", pass ? "primary" : "secondary", k);
 				g_secondary = 0;
-				free(e);
+				ev_free(e);
 				return NULL;
 			}
 		}
@@ -1189,7 +1211,7 @@ uniforms:;
 	ev_out o;
 	e->dry = 1;
 	if (ev_run(e, 0, &o, err, errlen)) {
-		free(e);
+		ev_free(e);
 		return NULL;
 	}
 	e->dry = 0;
@@ -1197,7 +1219,14 @@ uniforms:;
 	return e;
 }
 
-void ev_free(ev_prog *e) { free(e); }
+void ev_free(ev_prog *e)
+{
+	if (e) {
+		free(e->u);
+		free(e->own);
+	}
+	free(e);
+}
 int ev_warning_count(const ev_prog *e) { return e->nwarn; }
 
 void ev_warnings(const ev_prog *e, FILE *f)
@@ -1480,13 +1509,8 @@ static int step(run *R)
 		}
 		at += e->memat + moved;
 		for (int k = 0; k < I->nch; k++) {
-			int u = 0, in = 0;
-			for (; u < e->nu; u++) {
-				in = at + k - e->u[u].at;
-				if (e->u[u].sa < 0 && in >= 0 && in < e->u[u].arr * e->u[u].stride)
-					break;
-			}
-			if (u == e->nu || in % e->u[u].stride >= e->u[u].comps)
+			int u = at + k >= 0 && at + k < e->nown ? e->own[at + k] - 1 : -1, in = u < 0 ? 0 : at + k - e->u[u].at;
+			if (u < 0)
 				return fail(R->err, R->errlen, "%s reads word %d of the uniforms, which nothing sets", I->text, at + k);
 			wr_word(R, BK_R, I->d.n + k,
 			        fw(ev_in_uniform(R->seed, e->u[u].name, in / e->u[u].stride * 4 + in % e->u[u].stride)));

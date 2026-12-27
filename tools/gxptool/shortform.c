@@ -36,7 +36,9 @@ typedef struct {
 } sym;
 
 typedef struct { char name[NAMEL], pname[NAMEL]; int comps, type, semantic, semantic_index; } attrib;
-typedef struct { char name[NAMEL], pname[NAMEL]; int comps, array, align, offset, words, stride, memory; } uniform;
+typedef struct { char name[NAMEL], pname[NAMEL]; int comps, array, align, offset, words, stride, memory, first, members; } uniform;
+/* a member of an array of structs (.structs): rows of comps components, at a word of the element */
+typedef struct { char name[NAMEL]; int comps, rows, at; } member;
 typedef struct { char name[NAMEL], pname[NAMEL]; int unit, dependent, fetched, semantic, fmt, cube; } sampler; /* fmt: 1 read as f32, 2 as f16 */
 typedef struct { char name[NAMEL]; uint32_t w[4]; int n, offset; } literal;
 typedef struct { int kind, index, comps, reg; char name[NAMEL]; } voutput; /* kind 0 position 1 color0 2 texcoord 3 psize 4 clip */
@@ -54,6 +56,7 @@ typedef struct {
 	int fragment, minor;
 	attrib a[MAXN]; int na;
 	uniform u[MAXN]; int nu;
+	member m[MAXN]; int nm;      /* those of u[i] are m[u[i].first] on; its stride is an element's words */
 	sampler s[MAXN]; int ns;
 	literal l[MAXN]; int nl;
 	literal sc[MAXN]; int nsc;  /* scratch SA words the secondary program writes */
@@ -186,6 +189,8 @@ static int add_sym(decl *d, const char *name, int bank, int base, int stride, in
 }
 
 /* "k=v" lookups on a word list */
+static int align(int v, int a) { return (v + a - 1) / a * a; }
+
 typedef struct { char *w[24]; int n; int used[24]; } words;
 static void split_words(char *s, words *w)
 {
@@ -396,6 +401,47 @@ static int parse(const char *text, decl *d, char *err, size_t errlen)
 			if (leftover(&w))
 				BAD("unknown word '%s'", leftover(&w));
 			d->nu++;
+		} else if (strcmp(dir, "structs") == 0) {
+			uniform *u = &d->u[d->nu];
+			if (d->nu == MAXN)
+				BAD("too many uniforms");
+			if (w.n < 3 || num(w.w[1], &u->array) || u->array < 1 || u->array > 4096)
+				BAD(".structs NAME ELEMENTS MEMBER:COMPONENTS[xROWS] ... [name=NAME]");
+			w.used[0] = w.used[1] = 1;
+			snprintf(u->name, NAMEL, "%s", w.w[0]);
+			const char *pn = kv(&w, "name");
+			snprintf(u->pname, NAMEL, "%s", pn ? pn : u->name);
+			u->memory = u->comps = 1;
+			u->align = 0;
+			u->first = d->nm;
+			u->stride = 0;
+			int even = 0; /* all but scalars on an even word (Sony's compiler) */
+			for (int i = 2; i < w.n; i++) {
+				member *m = &d->m[d->nm];
+				char *c = strchr(w.w[i], ':'), *x = c ? strchr(c, 'x') : NULL;
+				if (w.used[i])
+					continue;
+				if (x)
+					*x = 0;
+				m->rows = 1;
+				if (d->nm == MAXN || !c || c - w.w[i] >= NAMEL || num(c + 1, &m->comps) || m->comps < 1 || m->comps > 4 ||
+				    (x && (num(x + 1, &m->rows) || m->rows < 1 || m->rows > 1024)))
+					BAD("a member is NAME:COMPONENTS or NAME:COMPONENTSxROWS");
+				w.used[i] = 1;
+				snprintf(m->name, NAMEL, "%.*s", (int)(c - w.w[i]), w.w[i]);
+				even |= m->comps > 1;
+				if (m->comps > 1)
+					u->stride = align(u->stride, 2);
+				m->at = u->stride;
+				u->stride += m->rows > 1 ? m->rows * (m->comps >= 3 ? 4 : m->comps) : m->comps;
+				d->nm++;
+			}
+			u->members = d->nm - u->first;
+			if (even)
+				u->stride = align(u->stride, 2);
+			if (!u->members || u->stride * u->array > 16384)
+				BAD("an array of structs has members, and 64 KB at most");
+			d->nu++;
 		} else if (strcmp(dir, "sampler") == 0) {
 			sampler *sm = &d->s[d->ns];
 			if (d->ns == 16)
@@ -603,8 +649,6 @@ typedef struct {
 	int texture_count, sa_scratch_end;
 } layout;
 
-static int align(int v, int a) { return (v + a - 1) / a * a; }
-
 /* "load rN, NAME[k] WORDS [at rA] [skipinv]": reads part of a .uniform ... memory. Returns 1
  * and what it names if s is one, 0 if not, -1 for a bad one. */
 static int load_line(const decl *d, const char *s, int *reg, int *offset, int *count, char *err, size_t errlen, int line)
@@ -625,9 +669,11 @@ static int load_line(const decl *d, const char *s, int *reg, int *offset, int *c
 		return fail(err, errlen, line, "load reads 1 to 16 words");
 	for (int i = 0; i < d->nu; i++)
 		if (d->u[i].memory && !strcmp(d->u[i].name, nm)) {
-			if (k * d->u[i].stride + *count > align(d->u[i].words, d->u[i].stride))
+			/* an array of structs is read by the word */
+			int step = d->u[i].members ? 1 : d->u[i].stride;
+			if (k * step + *count > align(d->u[i].words, d->u[i].stride))
 				return fail(err, errlen, line, "'%s' has %d words; that reaches past it", nm, d->u[i].words);
-			*offset = d->u[i].offset + k * d->u[i].stride;
+			*offset = d->u[i].offset + k * step;
 			return 1;
 		}
 	return fail(err, errlen, line, "load needs a uniform declared with memory, not '%s'", nm);
@@ -655,6 +701,12 @@ static int do_layout(decl *d, layout *L, char *err, size_t errlen)
 		if (un->memory)
 			L->umem = 0;
 		int a = un->comps >= 3 ? 4 : un->comps;
+		if (un->members) {
+			un->offset = align(u, 2);
+			un->words = un->stride * un->array;
+			u = un->offset + un->words;
+			continue;
+		}
 		un->stride = a;
 		u = align(u, un->align > a ? un->align : a);
 		un->offset = u;
@@ -1285,7 +1337,16 @@ static int emit(decl *d, layout *L, uint32_t bguid, uint32_t sguid, sbuf *b, cha
 		sb_add(b, ".param \"%s\" category=attribute type=f32 components=4 container=0 semantic=%d semantic_index=%d "
 		          "array_size=1 resource_index=%d\n", d->a[i].pname, d->a[i].semantic, d->a[i].semantic_index, 4 * i);
 	for (int i = 0; i < d->nu; i++)
-		sb_add(b, ".param \"%s\" category=uniform type=f32 components=%d container=14 semantic=0 semantic_index=0 "
+		for (int e = 0; d->u[i].members && e < d->u[i].array; e++)
+			for (int k = 0; k < d->u[i].members; k++) {
+				const member *m = &d->m[d->u[i].first + k];
+				sb_add(b, ".param \"%s[%d].%s\" category=uniform type=f32 components=%d container=14 semantic=0 "
+				          "semantic_index=0 array_size=%d resource_index=%d\n", d->u[i].pname, e, m->name, m->comps, m->rows,
+				       d->u[i].offset + e * d->u[i].stride + m->at);
+			}
+	for (int i = 0; i < d->nu; i++)
+		if (!d->u[i].members)
+			sb_add(b, ".param \"%s\" category=uniform type=f32 components=%d container=14 semantic=0 semantic_index=0 "
 		          "array_size=%d resource_index=%d\n", d->u[i].pname, d->u[i].comps, d->u[i].array, d->u[i].offset);
 	for (int i = 0; i < d->ns; i++) {
 		sampler *s = &d->s[i];

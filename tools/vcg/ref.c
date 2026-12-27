@@ -225,7 +225,10 @@ static rval uniform(const char *name, vcg_type ty, int at, vcg_loc loc)
 		for (int i = 0; i < k; i++) {
 			char nm[140];
 			vcg_type p = part_type(ty, i);
-			if (r.sidx) {
+			if (r.arr && p.base == TY_STRUCT) {
+				snprintf(nm, sizeof(nm), "%s[%d]", name, i);
+				r.sub[i] = uniform(nm, p, 0, loc);
+			} else if (r.sidx) {
 				snprintf(nm, sizeof(nm), "%s.%s", name, S.u->structs[ty.sidx].m[i].name);
 				r.sub[i] = uniform(nm, p, 0, loc);
 			} else
@@ -807,6 +810,16 @@ static rval reval(const vcg_node *n)
 	case N_IDENT:
 		return rlookup(n->name, n->loc);
 	case N_INDEX: {
+		/* an array of structs can be large: only the element asked for */
+		for (int g = 0; n->a->kind == N_IDENT && !rfind(n->a->name) && g < S.u->nglobals; g++) {
+			const vcg_global *u = &S.u->globals[g];
+			if (!u->uniform || !u->type.arr || u->type.base != TY_STRUCT || strcmp(u->name, n->a->name))
+				continue;
+			char nm[140];
+			int i = (int)reval(n->b).v[0];
+			snprintf(nm, sizeof(nm), "%s[%d]", u->name, i < 0 ? 0 : i >= u->type.arr ? u->type.arr - 1 : i);
+			return uniform(nm, part_type(u->type, 0), 0, n->loc);
+		}
 		rval a = reval(n->a), k = reval(n->b);
 		int m = a.nsub ? a.nsub : a.n, i = (int)k.v[0];
 		i = i < 0 ? 0 : i >= m ? m - 1 : i; /* what vcg does past the ends */

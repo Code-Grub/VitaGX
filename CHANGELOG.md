@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- vcg: arrays of structs as uniforms, `instances[i].color`, up to 64 KB,
+  with the parameter names and layout of Sony's compiler. Jazz2's batched
+  shaders compile: 265 of 281 shaders from ports, up from 245. The one with
+  585 instances takes 0.31 s on the Vita, Sony's compiler 1.6 s.
+- vcg: vertex shaders work out a repeated `int(i)` or `?:` once.
+- gxptool: `.structs` in the short form.
+
 ## 0.3.1
 
 - vcg: `clamp`, `saturate` and `smoothstep` apply the upper limit first, as

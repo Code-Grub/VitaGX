@@ -43,7 +43,7 @@ sphere) passed 18 of 18 in run 22.
 **Shaders from ports (Dec 26, 2026):** structs, matrices, arrays, `out`
 parameters and more (see "Values made of values" below). 228 of 281 shaders
 from four public ports and vitaGL's samples compile and behave as their
-source; hardware run 56 checked 200 of those, and run 57 vcg's own 47
+source (265 now); hardware run 56 checked 200 of those, and run 57 vcg's own 47
 (`vgx_vcgports.vpk`, VGXQ00001).
 
 ## Build and test
@@ -222,7 +222,7 @@ void main(float3 aPosition, float2 aTexcoord, float4 aColor,
 
 Not in vcg yet, with a clear error: loops whose count depends on a
 value known only when the shader runs, `break`/`continue` inside an `if` on
-such a value, arrays of structs as uniforms, `discard` in a
+such a value, `discard` in a
 vertex shader, half maths (computed as float), `bit_cast`, and more
 than 128 words of whole matrices and constants.
 
@@ -239,6 +239,20 @@ than 128 words of whole matrices and constants.
 
 An index past the ends gives the element at that end. Sony's compiler leaves
 that open; a wrong address can stop the GPU.
+
+### Arrays of structs
+
+`uniform Instance instances[585];` with `instances[i].color`, as sprite
+batches use it, up to 64 KB. The whole array stays in memory. Members and
+elements with the same index share one address and, within a group, one wait.
+
+The parameter table lists every member of every element,
+`instances[2].color`, with the names and places Sony's compiler gives them:
+members one after the other, all but scalars on an even word, and so the next
+element, unless the struct has only scalars. A program can find the first two
+elements and copy the rest of the array at that distance. Two things differ
+from Sony's: a `half` member takes a whole float, as everywhere in vcg, and
+elements that no constant index asks for are listed all the same.
 
 ### More uniforms than registers
 

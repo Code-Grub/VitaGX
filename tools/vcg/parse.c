@@ -217,8 +217,9 @@ static void array_size(vcg_type *t)
 	t->arr = -1;
 	if (!is("]")) {
 		t->arr = size_value(expr());
-		if (t->arr < 1 || t->arr > 256)
-			vcg_error(k->loc, "an array has 1 to 256 elements");
+		int most = t->base == TY_STRUCT ? 4096 : 256;
+		if (t->arr < 1 || t->arr > most)
+			vcg_error(k->loc, "an array has 1 to %d elements", most);
 	}
 	expect("]");
 	if (is("["))
