@@ -488,6 +488,8 @@ int sceGxmSetFragmentTexture(SceGxmContext *c, unsigned int i, const SceGxmTextu
 int sceGxmReserveVertexDefaultUniformBuffer(SceGxmContext *c, void **b) { (void)c; *b = gpu.vub; return 0; }
 static float g_fub[64];
 int sceGxmReserveFragmentDefaultUniformBuffer(SceGxmContext *c, void **b) { (void)c; *b = g_fub; return 0; }
+void sceGxmSetFrontPolygonMode(SceGxmContext *c, SceGxmPolygonMode m) { (void)c; (void)m; }
+void sceGxmSetBackPolygonMode(SceGxmContext *c, SceGxmPolygonMode m) { (void)c; (void)m; }
 void sceGxmSetCullMode(SceGxmContext *c, SceGxmCullMode m) { (void)c; (void)m; }
 void sceGxmSetFrontDepthFunc(SceGxmContext *c, SceGxmDepthFunc f) { (void)c; gpu.side[0].depthFunc = f; }
 void sceGxmSetBackDepthFunc(SceGxmContext *c, SceGxmDepthFunc f) { (void)c; gpu.side[1].depthFunc = f; }

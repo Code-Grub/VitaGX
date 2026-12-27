@@ -463,12 +463,31 @@ static void draw_arrays(Test *t)
 	vgxBindProgram(&g_color);
 	vgxBindVertexBuffer(0, g_arrVerts.data);
 	vgxDrawArrays(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, 4, 4);
+
+	/* Two lines across the bottom, then a quad: each needs its own GXM
+	 * polygon mode, and the quad must not keep the lines'. */
+	ColorVertex *v = vgxFrameAlloc(4 * sizeof(ColorVertex), 16);
+	if (!v)
+		return;
+	for (int i = 0; i < 4; i++) {
+		v[i].x = t->x + (i & 1 ? 120.0f : 8.0f);
+		v[i].y = t->y + (i & 2 ? 92.5f : 88.5f);
+		v[i].z = 0;
+		set_color(&v[i], i & 2 ? kRed : kBlue);
+	}
+	vgxBindVertexBuffer(0, v);
+	vgxDrawArrays(SCE_GXM_PRIMITIVE_LINES, 0, 4);
+	draw_color_quad(t->x + 112, t->y + 4, 8, 8, 0, kBlue);
 }
 
 static int check_arrays(Test *t)
 {
 	expect(t, 64, 48, kGreen, "quad");
 	expect(t, 4, 4, kBg, "outside (red if first was ignored)");
+	expect(t, 64, 88, kBlue, "first line");
+	expect(t, 64, 92, kRed, "second line");
+	expect(t, 64, 90, kBg, "between the lines");
+	expect(t, 116, 8, kBlue, "quad after the lines");
 	return done(t);
 }
 
@@ -856,7 +875,7 @@ static int check_viewport(Test *t)
 
 static Test kTests[] = {
 	{ "INDEXED", "vgxBuffer vertices and u16 indices, vgxDrawElements", draw_indexed, check_indexed },
-	{ "ARRAYS", "vgxDrawArrays strip with first = 4", draw_arrays, check_arrays },
+	{ "ARRAYS", "vgxDrawArrays strip with first = 4, then two lines and a quad", draw_arrays, check_arrays },
 	{ "FRAME MEM", "vgxFrameAlloc over 8 frames, alignment, full pool", draw_framemem, check_framemem, 8 },
 	{ "UNIFORM", "fragment uniform uTintColor set by name", draw_uniform, check_uniform },
 	{ "LINEAR TEX", "6x4 RGBA8 linear texture, rows padded to 8 texels", draw_linear, check_linear },

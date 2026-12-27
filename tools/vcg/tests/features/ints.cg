@@ -1,0 +1,11 @@
+// whole numbers known only when the shader runs, and whole number division
+uniform float2 uScreen;
+float4 main(float4 v : TEXCOORD0) : COLOR
+{
+	short x = (short)floor(v.x * 40.0);
+	int y = v.y * 9.0;
+	int n = 7 / 2;
+	float odd = (float)(x & 1);
+	float third = y % 3;
+	return float4(odd, third, n + (y >> 1), fmod(v.z * 8.0, 3.0) + (3 << 2));
+}

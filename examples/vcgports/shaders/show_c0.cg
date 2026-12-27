@@ -1,0 +1,2 @@
+// Output color0 as a color. The GPU clamps it from 0 to 1 on the way.
+float4 main(float4 c : COLOR0) : COLOR { return c; }

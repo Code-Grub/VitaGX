@@ -1,0 +1,12 @@
+// several single uniforms, and an array of them
+uniform float uA;
+uniform float uB;
+uniform float uC;
+uniform float uFade[5];
+float main(float4 v : TEXCOORD0, float w : TEXCOORD1) : COLOR
+{
+	float s = 0;
+	for (int i = 0; i < 5; i++)
+		s += uFade[i] * v.x;
+	return (v.y * uA + uB * v.z) * uC - s + uB;
+}

@@ -1,5 +1,0 @@
-// expect: atan2 is not supported yet
-float4 main(float4 c : COLOR) : COLOR
-{
-	return c * atan2(c.x, c.y);
-}

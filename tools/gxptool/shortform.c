@@ -21,7 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAXN 32
+#define MAXN 128
 #define NAMEL 64
 
 enum { B_PA, B_SA, B_O };
@@ -33,8 +33,8 @@ typedef struct {
 	int bank, base, stride, words;
 } sym;
 
-typedef struct { char name[NAMEL]; int comps, type, semantic; } attrib;
-typedef struct { char name[NAMEL]; int comps, array, offset, words, stride; } uniform;
+typedef struct { char name[NAMEL], pname[NAMEL]; int comps, type, semantic, semantic_index; } attrib;
+typedef struct { char name[NAMEL], pname[NAMEL]; int comps, array, align, offset, words, stride; } uniform;
 typedef struct { char name[NAMEL]; int unit, dependent, fetched, semantic, fmt; } sampler; /* fmt: 1 read as f32, 2 as f16 */
 typedef struct { char name[NAMEL]; uint32_t w[4]; int n, offset; } literal;
 typedef struct { int kind, index, comps, reg; char name[NAMEL]; } voutput; /* kind 0 position 1 color0 2 texcoord 3 psize */
@@ -360,10 +360,14 @@ static int parse(const char *text, decl *d, char *err, size_t errlen)
 			if (d->na == 16)
 				BAD("at most 16 attributes (4 bits each in the attribute mask)");
 			if (w.n < 2 || num(w.w[1], &a->comps) || a->comps < 1 || a->comps > 4)
-				BAD(".attribute NAME COMPONENTS (1 to 4)");
+				BAD(".attribute NAME COMPONENTS (1 to 4) [semantic=N] [semantic_index=N] [name=NAME]");
 			w.used[0] = w.used[1] = 1;
 			snprintf(a->name, NAMEL, "%s", w.w[0]);
-			const char *t = kv(&w, "type"), *se = kv(&w, "semantic");
+			const char *t = kv(&w, "type"), *se = kv(&w, "semantic"), *si = kv(&w, "semantic_index"), *pn = kv(&w, "name");
+			snprintf(a->pname, NAMEL, "%s", pn ? pn : a->name);
+			a->semantic_index = 0;
+			if (si && (num(si, &a->semantic_index) || a->semantic_index < 0 || a->semantic_index > 15))
+				BAD("bad semantic index");
 			if (t && strcmp(t, "f32"))
 				BAD("only f32 attributes for now (no sample shows another type)");
 			a->semantic = 0;
@@ -379,10 +383,14 @@ static int parse(const char *text, decl *d, char *err, size_t errlen)
 			if (d->nu == MAXN)
 				BAD("too many uniforms");
 			if (w.n < 2 || num(w.w[1], &u->comps) || u->comps < 1 || u->comps > 4)
-				BAD(".uniform NAME COMPONENTS [array=N]");
+				BAD(".uniform NAME COMPONENTS [array=N] [align=N] [name=NAME]");
 			w.used[0] = w.used[1] = 1;
 			snprintf(u->name, NAMEL, "%s", w.w[0]);
-			const char *ar = kv(&w, "array");
+			const char *ar = kv(&w, "array"), *pn = kv(&w, "name"), *al = kv(&w, "align");
+			u->align = 0;
+			if (al && (num(al, &u->align) || (u->align != 2 && u->align != 4)))
+				BAD("align is 2 or 4");
+			snprintf(u->pname, NAMEL, "%s", pn ? pn : u->name);
 			u->array = 1;
 			if (ar && (num(ar, &u->array) || u->array < 1 || u->array > 256))
 				BAD("bad array size");
@@ -577,7 +585,7 @@ out:
 typedef struct {
 	uint32_t hdr[H_FIELD_COUNT];
 	int sa_u, sa_c, size_u, size_c;  /* containers 14 and 19 */
-	int dep_sampler;                 /* index of the dependent sampler, -1 none */
+	int dep[16], ndep;               /* the dependent samplers, in order */
 	int lit_base;                    /* first literal word in the constant block */
 	int pa_decl, texunit[2];
 	uint32_t outputs1, outputs2;
@@ -592,7 +600,6 @@ static int align(int v, int a) { return (v + a - 1) / a * a; }
 static int do_layout(decl *d, layout *L, char *err, size_t errlen)
 {
 	memset(L, 0, sizeof(*L));
-	L->dep_sampler = -1;
 
 	/* default uniforms: container 14 at SA 0, in declaration order.
 	 * vec2 aligned to 2 words, vec3/vec4 to 4 (inferred: every sample has
@@ -602,7 +609,7 @@ static int do_layout(decl *d, layout *L, char *err, size_t errlen)
 		uniform *un = &d->u[i];
 		int a = un->comps >= 3 ? 4 : un->comps;
 		un->stride = a;
-		u = align(u, a);
+		u = align(u, un->align > a ? un->align : a);
 		un->offset = u;
 		un->words = un->array > 1 ? a * un->array : un->comps;
 		u += un->words;
@@ -615,10 +622,8 @@ static int do_layout(decl *d, layout *L, char *err, size_t errlen)
 	for (int i = 0; i < d->ns; i++) {
 		if (!d->s[i].dependent)
 			continue;
-		if (L->dep_sampler >= 0)
-			return fail(err, errlen, 0, "only one dependent sampler for now (no sample shows how a second one is laid out)");
-		L->dep_sampler = i;
-		c = 4;
+		L->dep[L->ndep++] = i;
+		c += 4;
 	}
 	L->sa_c = align(L->size_u, 2);
 	L->sa_u = 0;
@@ -652,8 +657,8 @@ static int do_layout(decl *d, layout *L, char *err, size_t errlen)
 	for (int i = 0; i < d->nu; i++)
 		if (add_sym(d, d->u[i].name, B_SA, L->sa_u + d->u[i].offset, d->u[i].stride, d->u[i].words, 0, err, errlen))
 			return -1;
-	if (L->dep_sampler >= 0 &&
-	    add_sym(d, d->s[L->dep_sampler].name, B_SA, L->sa_c, 4, 4, 0, err, errlen))
+	for (int i = 0; i < L->ndep; i++)
+	    if (add_sym(d, d->s[L->dep[i]].name, B_SA, L->sa_c + 4 * i, 4, 4, 0, err, errlen))
 		return -1;
 	/* scratch: right after the constant block (classicube's fog shaders put
 	 * the value their secondary program computes there) */
@@ -1146,9 +1151,12 @@ static int emit(decl *d, layout *L, uint32_t bguid, uint32_t sguid, sbuf *b, cha
 		for (int k = 0; k < d->l[i].n; k++)
 			sb_add(b, ".literal offset=%d data=0x%08x\t; %s sa%d\n", d->l[i].offset + k, d->l[i].w[k],
 			       d->l[i].name, L->sa_c + d->l[i].offset + k);
-	if (L->dep_sampler >= 0)
+	/* Which word of which texture's state goes where: texture unit * 4 + word
+	 * (Sony's three samples only have unit 0; more by hardware run 55). */
+	for (int i = 0; i < L->ndep; i++)
 		for (int k = 0; k < 4; k++)
-			sb_add(b, ".dep_sampler layout_offset=%d sa_offset=%d\t; %s state\n", k, k, d->s[L->dep_sampler].name);
+			sb_add(b, ".dep_sampler layout_offset=%d sa_offset=%d\t; %s state\n", 4 * d->s[L->dep[i]].unit + k,
+			       4 * i + k, d->s[L->dep[i]].name);
 	if (L->size_u)
 		sb_add(b, ".container index=14 src_offset=0 base_sa_offset=%d size_in_f32=%d\t; default uniforms\n", L->sa_u,
 		       L->size_u);
@@ -1157,11 +1165,11 @@ static int emit(decl *d, layout *L, uint32_t bguid, uint32_t sguid, sbuf *b, cha
 
 	sb_add(b, "\n");
 	for (int i = 0; i < d->na; i++)
-		sb_add(b, ".param \"%s\" category=attribute type=f32 components=4 container=0 semantic=%d semantic_index=0 "
-		          "array_size=1 resource_index=%d\n", d->a[i].name, d->a[i].semantic, 4 * i);
+		sb_add(b, ".param \"%s\" category=attribute type=f32 components=4 container=0 semantic=%d semantic_index=%d "
+		          "array_size=1 resource_index=%d\n", d->a[i].pname, d->a[i].semantic, d->a[i].semantic_index, 4 * i);
 	for (int i = 0; i < d->nu; i++)
 		sb_add(b, ".param \"%s\" category=uniform type=f32 components=%d container=14 semantic=0 semantic_index=0 "
-		          "array_size=%d resource_index=%d\n", d->u[i].name, d->u[i].comps, d->u[i].array, d->u[i].offset);
+		          "array_size=%d resource_index=%d\n", d->u[i].pname, d->u[i].comps, d->u[i].array, d->u[i].offset);
 	for (int i = 0; i < d->ns; i++) {
 		sampler *s = &d->s[i];
 		if (s->semantic < 0 && !s->fmt) {

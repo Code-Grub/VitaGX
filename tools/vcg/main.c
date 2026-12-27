@@ -173,7 +173,7 @@ static int behave(const char *src, const char *text, const vcg_ppopts *pp, const
 		}
 		free(rb);
 	}
-	if (vcg_reference(src, text, pp, entry, seeds, cg, err, sizeof(err))) {
+	if (vcg_reference(src, text, pp, entry, 1, seeds, cg, err, sizeof(err))) {
 		printf("FAIL  %s: the Cg reference: %s\n", base_name(src), err);
 		bad = 1;
 		seeds = 0;

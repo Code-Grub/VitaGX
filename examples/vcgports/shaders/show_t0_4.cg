@@ -1,0 +1,2 @@
+// Output texcoord0 as a color: -2 to 2 becomes 0 to 1.
+float4 main(float4 t : TEXCOORD0) : COLOR { return t * 0.25 + 0.5; }

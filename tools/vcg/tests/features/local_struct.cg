@@ -1,0 +1,25 @@
+// structs as values: copied, passed, returned, chosen by a condition
+struct Light { float3 color; float power; };
+uniform float3 uA;
+uniform float3 uB;
+
+Light make(float3 c, float p)
+{
+	Light l;
+	l.color = c;
+	l.power = p;
+	return l;
+}
+
+float3 apply(Light l, float x) { return l.color * (l.power * x); }
+
+float4 main(float4 v : TEXCOORD0) : COLOR
+{
+	Light a = make(uA, v.x), b = a, c = { uB, 0.25 };
+	b.color.yz = v.zw;
+	if (v.y > 0.5)
+		b = c;
+	else
+		b.power += 1.0;
+	return float4(apply(a, v.z) + apply(b, 2.0) + make(uB, 1.0).color, b.power);
+}

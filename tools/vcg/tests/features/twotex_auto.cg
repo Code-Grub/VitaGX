@@ -1,0 +1,6 @@
+// two textures without asking for GXP 1.4, one read at a computed place
+float4 main(float2 uv : TEXCOORD0, uniform sampler2D base, uniform sampler2D bump) : COLOR
+{
+	float2 d = tex2D(bump, uv).xy;
+	return tex2D(base, uv + d * 0.1) + d.xyxy;
+}

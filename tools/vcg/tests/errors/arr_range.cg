@@ -1,0 +1,6 @@
+// expect: index 3 is outside the array (3 elements)
+static const float k[3] = { 1, 2, 3 };
+float4 main(float4 c : COLOR) : COLOR
+{
+	return c * k[3];
+}

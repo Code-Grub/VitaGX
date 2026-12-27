@@ -1,0 +1,5 @@
+// expect: ddx is not supported yet
+float4 main(float4 c : COLOR) : COLOR
+{
+	return c * ddx(c.x);
+}

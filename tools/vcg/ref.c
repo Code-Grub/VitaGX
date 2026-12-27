@@ -11,6 +11,9 @@
  * nothing with gen.c's code generation, so a mistake there (a wrong
  * swizzle, operand, sign or register) shows up as a different result.
  *
+ * Structs, matrices and arrays are trees of values here (rval.sub), copied
+ * whole; whole numbers are worked out with integer maths.
+ *
  * It reads the language vcg compiles: +, -, *, /, unary minus, swizzles,
  * constructors and casts, min, max, saturate, clamp, lerp, tex2D, mul, dot,
  * floor, frac, helper functions, static const globals, struct parameters,
@@ -28,13 +31,16 @@
 #include <stdio.h>
 #include <string.h>
 
-typedef struct {
-	int n; /* 0 for a sampler */
+typedef struct rval rval;
+struct rval {
+	int n; /* 0 for a sampler, or when nsub is set */
 	float v[4];
 	const char *sampler;
-	int rows;       /* a matrix: rows of n columns in m */
-	float m[4][4];
-} rval;
+	int whole;      /* an int */
+	int nsub, sidx; /* a struct (sidx its type + 1), matrix or array: its parts */
+	int arr;        /* parts are an array's */
+	rval *sub;
+};
 
 typedef struct {
 	char name[64];
@@ -50,12 +56,34 @@ static struct {
 	int killed;    /* discard ran */
 	int brk, cont; /* break or continue in the loop body being run */
 	rval ret;
-	struct {
-		char name[64];
-		int sidx;
-	} sv[16];
-	int nsv;
+	int scope, nglob; /* the running function's first variable; static globals */
 } S;
+
+/* parts of values, given back when the next run starts */
+#define POOL 40000
+static rval g_pool[POOL];
+static int g_npool;
+
+static rval *parts(int n, vcg_loc loc)
+{
+	if (g_npool + n > POOL)
+		vcg_error(loc, "the reference ran out of room for structs and arrays");
+	g_npool += n;
+	return memset(&g_pool[g_npool - n], 0, sizeof(rval) * (size_t)n);
+}
+
+static rval copy(rval v, vcg_loc loc)
+{
+	if (v.nsub) {
+		rval *s = parts(v.nsub, loc);
+		for (int i = 0; i < v.nsub; i++)
+			s[i] = copy(v.sub[i], loc);
+		v.sub = s;
+	}
+	return v;
+}
+
+static int is_matrix(const rval *v) { return v->nsub && !v->sidx && !v->arr; }
 
 static rval rnum(float k, int n)
 {
@@ -69,10 +97,10 @@ static rval rnum(float k, int n)
 
 static rval rcast(rval v, int n, vcg_loc loc)
 {
+	if (v.nsub)
+		vcg_error(loc, "a struct, matrix or array where a vector is needed");
 	if (!v.n)
 		vcg_error(loc, "a sampler can only be passed to tex2D");
-	if (v.rows)
-		vcg_error(loc, "a matrix can only be used with mul() or indexed");
 	if (v.n == n)
 		return v;
 	if (v.n == 1) {
@@ -88,9 +116,73 @@ static rval rcast(rval v, int n, vcg_loc loc)
 	vcg_error(loc, "can't use a %d-component value where %d are needed", v.n, n);
 }
 
+static int nparts(vcg_type ty)
+{
+	return ty.arr ? ty.arr : ty.base == TY_STRUCT ? S.u->structs[ty.sidx].nm : ty.rows;
+}
+
+static vcg_type part_type(vcg_type ty, int i)
+{
+	if (ty.arr)
+		ty.arr = 0;
+	else if (ty.base == TY_STRUCT)
+		return S.u->structs[ty.sidx].m[i].type;
+	else
+		ty.rows = 0;
+	return ty;
+}
+
+static rval shell(vcg_type ty, vcg_loc loc)
+{
+	rval r;
+	memset(&r, 0, sizeof(r));
+	r.nsub = nparts(ty);
+	r.arr = ty.arr != 0;
+	r.sidx = !ty.arr && ty.base == TY_STRUCT ? ty.sidx + 1 : 0;
+	r.sub = parts(r.nsub, loc);
+	return r;
+}
+
+/* v converted to type ty (scalars fill structs and matrices) */
+static rval as_type(rval v, vcg_type ty, vcg_loc loc)
+{
+	int k = nparts(ty);
+	if (k) {
+		rval r = shell(ty, loc);
+		if (v.nsub ? v.nsub < k || v.sidx != r.sidx || v.arr != r.arr : v.n != 1)
+			vcg_error(loc, "a value of another type");
+		for (int i = 0; i < k; i++)
+			r.sub[i] = as_type(v.nsub ? v.sub[i] : v, part_type(ty, i), loc);
+		return r;
+	}
+	if (ty.base == TY_SAMPLER2D) {
+		if (!v.sampler)
+			vcg_error(loc, "a sampler is needed here");
+		return v;
+	}
+	v = rcast(v, ty.n, loc);
+	v.whole = ty.base == TY_INT;
+	for (int i = 0; i < v.n; i++)
+		if (ty.base == TY_INT)
+			v.v[i] = truncf(v.v[i]);
+		else if (ty.base == TY_BOOL)
+			v.v[i] = v.v[i] != 0;
+	return v;
+}
+
+static rval zero(vcg_type ty, vcg_loc loc)
+{
+	rval r;
+	memset(&r, 0, sizeof(r));
+	return ty.base == TY_SAMPLER2D ? r : as_type(rnum(0, 1), ty, loc);
+}
+
 static rvar *rfind(const char *name)
 {
-	for (int i = S.nvars - 1; i >= 0; i--)
+	for (int i = S.nvars - 1; i >= S.scope; i--)
+		if (!strcmp(S.vars[i].name, name))
+			return &S.vars[i];
+	for (int i = (S.scope < S.nglob ? S.scope : S.nglob) - 1; i >= 0; i--)
 		if (!strcmp(S.vars[i].name, name))
 			return &S.vars[i];
 	return NULL;
@@ -101,36 +193,36 @@ static void rset(const char *name, rval v, vcg_loc loc)
 	if (S.nvars == 256)
 		vcg_error(loc, "too many variables");
 	snprintf(S.vars[S.nvars].name, sizeof(S.vars[S.nvars].name), "%s", name);
-	S.vars[S.nvars++].v = v;
+	S.vars[S.nvars++].v = copy(v, loc);
 }
 
-static rval uniform(const char *name, vcg_type ty)
+/* uniform NAME, whose first vec4 row (of an array or matrix) is number at */
+static rval uniform(const char *name, vcg_type ty, int at, vcg_loc loc)
 {
+	int k = nparts(ty);
+	if (k) {
+		rval r = shell(ty, loc);
+		for (int i = 0; i < k; i++) {
+			char nm[140];
+			vcg_type p = part_type(ty, i);
+			if (r.sidx) {
+				snprintf(nm, sizeof(nm), "%s.%s", name, S.u->structs[ty.sidx].m[i].name);
+				r.sub[i] = uniform(nm, p, 0, loc);
+			} else
+				r.sub[i] = uniform(name, p, at + i * (p.rows ? p.rows : 1), loc);
+		}
+		return r;
+	}
 	rval r = rnum(0, ty.n);
 	for (int i = 0; i < ty.n; i++)
-		r.v[i] = ev_in_uniform(S.seed, name, i);
-	r.rows = ty.rows;
-	for (int k = 0; k < ty.rows; k++)
-		for (int i = 0; i < ty.n; i++)
-			r.m[k][i] = ev_in_uniform(S.seed, name, 4 * k + i);
+		r.v[i] = ev_in_uniform(S.seed, name, 4 * at + i);
 	return r;
-}
-
-/* NAME.member of a struct parameter */
-static int rmember(const vcg_node *n, char *out, size_t ol)
-{
-	if (n->kind != N_SWZ || n->a->kind != N_IDENT || rfind(n->a->name))
-		return 0;
-	for (int i = 0; i < S.nsv; i++)
-		if (!strcmp(S.sv[i].name, n->a->name)) {
-			snprintf(out, ol, "%s.%s", n->a->name, n->name);
-			return 1;
-		}
-	return 0;
 }
 
 static rval reval(const vcg_node *n);
 static void rexec(const vcg_node *n);
+
+static rval rinit(const vcg_node *n, vcg_type ty);
 
 static rval rlookup(const char *name, vcg_loc loc)
 {
@@ -148,8 +240,8 @@ static rval rlookup(const char *name, vcg_loc loc)
 			return r;
 		}
 		if (g->is_const)
-			return rcast(reval(g->init), g->type.n, g->loc);
-		return uniform(g->name, g->type);
+			return rinit(g->init, g->type);
+		return uniform(g->name, g->type, 0, loc);
 	}
 	vcg_error(loc, "unknown name %s", name);
 }
@@ -165,6 +257,17 @@ static int rswz(char c)
 
 static rval rbin(char op, rval a, rval b, vcg_loc loc)
 {
+	if (is_matrix(&a) || is_matrix(&b)) { /* element by element */
+		rval r = is_matrix(&a) ? a : b;
+		int k = r.nsub;
+		r.sub = parts(k, loc);
+		for (int i = 0; i < k; i++)
+			r.sub[i] = rbin(op, is_matrix(&a) ? a.sub[i] : a, is_matrix(&b) ? b.sub[i] : b, loc);
+		return r;
+	}
+	int whole = a.whole && b.whole;
+	if (!whole && strchr("%ASR", op)) /* A is &, S << and R >> */
+		vcg_error(loc, "%% & << and >> are for whole numbers");
 	int n = a.n > b.n ? a.n : b.n;
 	if (!a.n || !b.n)
 		vcg_error(loc, "a sampler can only be passed to tex2D");
@@ -177,7 +280,16 @@ static rval rbin(char op, rval a, rval b, vcg_loc loc)
 		case '+': a.v[i] = a.v[i] + b.v[i]; break;
 		case '-': a.v[i] = a.v[i] - b.v[i]; break;
 		case '*': a.v[i] = a.v[i] * b.v[i]; break;
-		case '/': a.v[i] = a.v[i] * (1.0f / b.v[i]); break;
+		case '/':
+			if (whole)
+				a.v[i] = (float)((long long)a.v[i] / (long long)b.v[i]);
+			else
+				a.v[i] = a.v[i] * (1.0f / b.v[i]);
+			break;
+		case '%': a.v[i] = (float)((long long)a.v[i] % (long long)b.v[i]); break;
+		case 'A': a.v[i] = (float)((long long)a.v[i] & (long long)b.v[i]); break;
+		case 'S': a.v[i] = (float)((long long)a.v[i] * (1LL << (int)b.v[i])); break;
+		case 'R': a.v[i] = (float)((long long)a.v[i] >> (int)b.v[i]); break;
 		case '<': a.v[i] = a.v[i] < b.v[i] ? a.v[i] : b.v[i]; break; /* min */
 		case '>': a.v[i] = a.v[i] > b.v[i] ? a.v[i] : b.v[i]; break; /* max */
 		/* comparisons and logic: 1.0 true, 0.0 false */
@@ -190,6 +302,7 @@ static rval rbin(char op, rval a, rval b, vcg_loc loc)
 		case '&': a.v[i] = a.v[i] != 0 && b.v[i] != 0; break;
 		default: a.v[i] = a.v[i] != 0 || b.v[i] != 0; break; /* '|' */
 		}
+	a.whole = whole;
 	return a;
 }
 
@@ -211,21 +324,38 @@ static rval rarg(const vcg_node *n, int i, int want)
 	return v;
 }
 
+/* where an assignment or an out argument goes */
+typedef struct {
+	rval *v;
+	int idx[4], len; /* lanes of a vector; 0: all of v */
+} place;
+static place rplace(const vcg_node *n);
+static void rput(const place *p, rval r, vcg_loc loc);
+
 static rval rcall(const vcg_node *n)
 {
 	const char *f = n->name;
+	if (n->is_ctor && nparts(n->type)) {
+		if (n->nlist == 1)
+			return as_type(reval(n->list[0]), n->type, n->loc);
+		vcg_node l = *n;
+		l.kind = N_LIST;
+		return rinit(&l, n->type);
+	}
 	if (n->is_ctor && (n->type.base == TY_BOOL || n->type.base == TY_INT)) {
 		vcg_node c = *n;
 		c.type.base = TY_FLOAT;
 		rval r = rcall(&c);
 		for (int i = 0; i < r.n; i++)
 			r.v[i] = n->type.base == TY_BOOL ? (float)(r.v[i] != 0) : truncf(r.v[i]);
+		r.whole = n->type.base == TY_INT;
 		return r;
 	}
 	if (n->is_ctor) {
 		int want = n->type.n;
 		if (n->nlist == 1) {
 			rval v = reval(n->list[0]);
+			v.whole = 0;
 			if (v.n == 1 || v.n >= want)
 				return rcast(v, want, n->loc);
 		}
@@ -256,25 +386,86 @@ static rval rcall(const vcg_node *n)
 	if (!strcmp(f, "mul")) {
 		if (n->nlist != 2)
 			vcg_error(n->loc, "mul takes 2 arguments");
-		rval a = reval(n->list[0]), b = reval(n->list[1]), r;
-		if (a.rows && !b.rows) { /* mul(M, v): dot products with the rows */
-			r = rnum(0, a.rows);
-			for (int k = 0; k < a.rows; k++)
-				for (int i = 0; i < a.n; i++)
-					r.v[k] += a.m[k][i] * b.v[i];
-			return r;
+		rval a = reval(n->list[0]), b = reval(n->list[1]);
+		int am = is_matrix(&a), bm = is_matrix(&b);
+		/* a vector is a matrix of one row on the left, one column on the right */
+		int R = am ? a.nsub : 1, K = am ? a.sub[0].n : a.n, C = bm ? b.sub[0].n : 1;
+		if ((!am && a.n == 1) || (!bm && b.n == 1))
+			return rbin('*', a, b, n->loc);
+		if (K != (bm ? b.nsub : b.n))
+			vcg_error(n->loc, "mul of sizes that don't fit");
+		rval r = rnum(0, am && bm ? 0 : am ? R : C);
+		if (am && bm) {
+			r.nsub = R;
+			r.sub = parts(R, n->loc);
 		}
-		if (b.rows && !a.rows) { /* mul(v, M): v[i] times row i */
-			r = rnum(0, b.n);
-			for (int k = 0; k < b.rows; k++)
-				for (int i = 0; i < b.n; i++)
-					r.v[i] += a.v[k] * b.m[k][i];
-			return r;
+		for (int i = 0; i < R; i++)
+			for (int j = 0; j < C; j++) {
+				float x = 0;
+				for (int k = 0; k < K; k++)
+					x += (am ? a.sub[i].v[k] : a.v[k]) * (bm ? b.sub[k].v[j] : b.v[k]);
+				if (am && bm) {
+					r.sub[i].n = C;
+					r.sub[i].v[j] = x;
+				} else
+					r.v[am ? i : j] = x;
+			}
+		return r;
+	}
+	if (!strcmp(f, "transpose")) {
+		rval a = reval(n->list[0]), r;
+		if (n->nlist != 1 || !is_matrix(&a))
+			vcg_error(n->loc, "transpose takes a matrix");
+		r = a;
+		r.nsub = a.sub[0].n;
+		r.sub = parts(r.nsub, n->loc);
+		for (int i = 0; i < r.nsub; i++) {
+			r.sub[i].n = a.nsub;
+			for (int j = 0; j < a.nsub; j++)
+				r.sub[i].v[j] = a.sub[j].v[i];
 		}
-		vcg_error(n->loc, "mul takes a matrix and a vector");
+		return r;
+	}
+	if (!strcmp(f, "atan2")) {
+		rval a = rarg(n, 0, 2), b = rarg(n, 1, 2);
+		int k = a.n > b.n ? a.n : b.n;
+		a = rcast(a, k, n->loc);
+		b = rcast(b, k, n->loc);
+		for (int i = 0; i < k; i++)
+			a.v[i] = atan2f(a.v[i], b.v[i]);
+		return a;
+	}
+	if (!strcmp(f, "atan") || !strcmp(f, "asin") || !strcmp(f, "acos")) {
+		rval a = rarg(n, 0, 1);
+		for (int i = 0; i < a.n; i++) {
+			float x = a.v[i];
+			/* Cg leaves asin(2) open; vcg answers as for 1 */
+			float in = x < -1 ? -1 : x > 1 ? 1 : x;
+			a.v[i] = f[1] == 't' ? atanf(x) : f[1] == 's' ? asinf(in) : acosf(in);
+		}
+		return a;
+	}
+	if (!strcmp(f, "fmod")) {
+		rval a = rarg(n, 0, 2), b = rarg(n, 1, 2);
+		int k = a.n > b.n ? a.n : b.n;
+		a = rcast(a, k, n->loc);
+		b = rcast(b, k, n->loc);
+		a.whole = 0;
+		for (int i = 0; i < k; i++)
+			a.v[i] -= b.v[i] * truncf(a.v[i] * (1.0f / b.v[i]));
+		return a;
+	}
+	if (!strcmp(f, "trunc")) {
+		rval a = rarg(n, 0, 1);
+		for (int i = 0; i < a.n; i++)
+			a.v[i] = truncf(a.v[i]);
+		return a;
 	}
 	if (!strcmp(f, "dot")) {
 		rval a = rarg(n, 0, 2), b = rarg(n, 1, 2), r = rnum(0, 1);
+		int k = a.n > b.n ? a.n : b.n;
+		a = rcast(a, k, n->loc);
+		b = rcast(b, k, n->loc);
 		for (int i = 0; i < a.n; i++)
 			r.v[0] += a.v[i] * b.v[i];
 		return r;
@@ -387,26 +578,36 @@ static rval rcall(const vcg_node *n)
 		if (strcmp(fn->name, f))
 			continue;
 		rval args[24];
+		static place outs[34][24];
 		if (n->nlist != fn->nparams)
 			vcg_error(n->loc, "%s takes %d arguments", f, fn->nparams);
 		if (++S.depth > 32)
 			vcg_error(n->loc, "functions nested too deep");
+		place *o = outs[S.depth];
 		for (int k = 0; k < fn->nparams; k++) {
-			args[k] = reval(n->list[k]);
-			if (fn->params[k].type.base != TY_SAMPLER2D)
-				args[k] = rcast(args[k], fn->params[k].type.n, n->list[k]->loc);
+			const vcg_param *p = &fn->params[k];
+			if (p->is_out)
+				o[k] = rplace(n->list[k]);
+			args[k] = p->is_out && !p->is_in ? zero(p->type, p->loc) : as_type(reval(n->list[k]), p->type, n->list[k]->loc);
 		}
-		int save = S.nvars;
+		int save = S.nvars, scope = S.scope;
+		S.scope = save;
 		for (int k = 0; k < fn->nparams; k++)
 			rset(fn->params[k].name, args[k], fn->params[k].loc);
 		S.returned = 0;
 		rexec(fn->body);
-		if (!S.returned)
+		if (!S.returned && fn->ret.base != TY_VOID)
 			vcg_error(fn->loc, "%s ends without return", f);
-		S.returned = 0;
+		rval res = fn->ret.base == TY_VOID ? rnum(0, 0) : as_type(S.ret, fn->ret, n->loc);
+		if (!S.killed)
+			S.returned = 0;
 		S.nvars = save;
+		S.scope = scope;
+		for (int k = 0; k < fn->nparams; k++)
+			if (fn->params[k].is_out)
+				rput(&o[k], S.vars[save + k].v, n->loc);
 		S.depth--;
-		return rcast(S.ret, fn->ret.n, n->loc);
+		return res;
 	}
 	if (!strcmp(f, "sin") || !strcmp(f, "cos") || !strcmp(f, "tan")) {
 		rval a = rarg(n, 0, 1);
@@ -417,29 +618,90 @@ static rval rcall(const vcg_node *n)
 	vcg_error(n->loc, "the reference does not know %s", f);
 }
 
+static int member(const rval *v, const char *name, vcg_loc loc)
+{
+	const vcg_struct *st = &S.u->structs[v->sidx - 1];
+	for (int i = 0; i < st->nm; i++)
+		if (!strcmp(st->m[i].name, name))
+			return i;
+	vcg_error(loc, "no member %s", name);
+}
+
+static int flat(const vcg_node *n, float *o, int k, int max)
+{
+	if (n->kind == N_LIST) {
+		for (int i = 0; i < n->nlist; i++)
+			k = flat(n->list[i], o, k, max);
+		return k;
+	}
+	rval v = reval(n);
+	for (int i = 0; i < v.n; i++, k++)
+		if (k < max)
+			o[k] = v.v[i];
+	return k;
+}
+
+/* { ... } or an expression as the first value of a type */
+static rval rinit(const vcg_node *n, vcg_type ty)
+{
+	if (n->kind != N_LIST)
+		return as_type(reval(n), ty, n->loc);
+	int k = nparts(ty);
+	if (k && n->nlist == k) {
+		rval r = shell(ty, n->loc);
+		for (int i = 0; i < k; i++)
+			r.sub[i] = rinit(n->list[i], part_type(ty, i));
+		return r;
+	}
+	float f[256 * 4];
+	int want = (k ? k : 1) * ty.n;
+	if (want > 1024 || flat(n, f, 0, want) != want)
+		vcg_error(n->loc, "the list has the wrong length");
+	if (!k) {
+		rval r = rnum(0, ty.n);
+		memcpy(r.v, f, sizeof(float) * (size_t)ty.n);
+		return as_type(r, ty, n->loc);
+	}
+	rval r = shell(ty, n->loc);
+	for (int i = 0; i < k; i++) {
+		r.sub[i] = rnum(0, ty.n);
+		memcpy(r.sub[i].v, f + i * ty.n, sizeof(float) * (size_t)ty.n);
+		r.sub[i] = as_type(r.sub[i], part_type(ty, i), n->loc);
+	}
+	return r;
+}
+
 static rval reval(const vcg_node *n)
 {
 	switch (n->kind) {
 	case N_NUM:
-		return rnum((float)n->num, 1);
+	{
+		rval r = rnum((float)n->num, 1);
+		r.whole = n->is_int;
+		return r;
+	}
 	case N_IDENT:
 		return rlookup(n->name, n->loc);
 	case N_INDEX: {
-		rval a = reval(n->a), k = reval(n->b), r;
+		rval a = reval(n->a), k = reval(n->b);
 		int i = (int)k.v[0];
-		if (!a.rows && a.n && i >= 0 && i < a.n)
-			return rnum(a.v[i], 1);
-		if (!a.rows || i < 0 || i >= a.rows)
-			vcg_error(n->loc, "bad matrix row");
-		r = rnum(0, a.n);
-		memcpy(r.v, a.m[i], sizeof(r.v));
-		return r;
+		if (i < 0 || i >= (a.nsub ? a.nsub : a.n))
+			vcg_error(n->loc, "bad index");
+		if (a.nsub)
+			return a.sub[i];
+		return rnum(a.v[i], 1);
 	}
 	case N_SWZ: {
-		char path[140];
-		if (rmember(n, path, sizeof(path)))
-			return rlookup(path, n->loc);
 		rval a = reval(n->a), r = rnum(0, 0);
+		if (a.sidx)
+			return a.sub[member(&a, n->name, n->loc)];
+		if (is_matrix(&a)) {
+			for (const char *p = n->name; *p == '_' && r.n < 4; p += p[1] == 'm' ? 4 : 3) {
+				int m = p[1] == 'm';
+				r.v[r.n++] = a.sub[p[1 + m] - (m ? '0' : '1')].v[p[2 + m] - (m ? '0' : '1')];
+			}
+			return r;
+		}
 		int len = (int)strlen(n->name);
 		if (!a.n || len < 1 || len > 4)
 			vcg_error(n->loc, "bad swizzle");
@@ -454,6 +716,8 @@ static rval reval(const vcg_node *n)
 	}
 	case N_UNARY: {
 		rval a = reval(n->a);
+		if (n->op[0] == '-' && is_matrix(&a))
+			return rbin('*', a, rnum(-1, 1), n->loc);
 		if (n->op[0] == '-')
 			for (int i = 0; i < a.n; i++)
 				a.v[i] = -a.v[i];
@@ -467,7 +731,8 @@ static rval reval(const vcg_node *n)
 	case N_BIN: {
 		static const struct { const char *op; char c; } ops[] = {
 			{ "+", '+' }, { "-", '-' }, { "*", '*' }, { "/", '/' }, { "<", 'l' }, { "<=", 'L' }, { ">", 'g' },
-			{ ">=", 'G' }, { "==", 'e' }, { "!=", 'n' }, { "&&", '&' }, { "||", '|' },
+			{ ">=", 'G' }, { "==", 'e' }, { "!=", 'n' }, { "&&", '&' }, { "||", '|' }, { "%", '%' },
+			{ "&", 'A' }, { "<<", 'S' }, { ">>", 'R' },
 		};
 		for (unsigned k = 0; k < sizeof(ops) / sizeof(ops[0]); k++)
 			if (!strcmp(n->op, ops[k].op))
@@ -476,6 +741,8 @@ static rval reval(const vcg_node *n)
 	}
 	case N_COND: {
 		rval c = reval(n->a), a = reval(n->b), b = reval(n->c);
+		if (a.nsub || b.nsub)
+			return c.v[0] != 0 ? a : b;
 		int k = a.n > b.n ? a.n : b.n;
 		if (c.n > k)
 			k = c.n;
@@ -493,43 +760,88 @@ static rval reval(const vcg_node *n)
 	}
 }
 
+static place rplace(const vcg_node *n)
+{
+	place p;
+	memset(&p, 0, sizeof(p));
+	if (n->kind == N_IDENT) {
+		rvar *x = rfind(n->name);
+		if (!x)
+			vcg_error(n->loc, "can only assign to a local variable");
+		p.v = &x->v;
+		return p;
+	}
+	if (n->kind != N_SWZ && n->kind != N_INDEX)
+		vcg_error(n->loc, "can only assign to a variable or a part of one");
+	p = rplace(n->a);
+	int idx[4], len = 0;
+	if (n->kind == N_INDEX) {
+		int i = (int)reval(n->b).v[0];
+		if (p.v->nsub) {
+			if (i < 0 || i >= p.v->nsub)
+				vcg_error(n->loc, "bad index");
+			p.v = &p.v->sub[i];
+			return p;
+		}
+		idx[len++] = i;
+	} else if (p.v->sidx) {
+		p.v = &p.v->sub[member(p.v, n->name, n->loc)];
+		return p;
+	} else
+		for (const char *s = n->name; *s && len < 4; s++)
+			idx[len++] = rswz(*s);
+	for (int i = 0; i < len; i++) {
+		if (idx[i] < 0 || idx[i] >= (p.len ? p.len : p.v->n))
+			vcg_error(n->loc, "bad write mask");
+		if (p.len)
+			idx[i] = p.idx[idx[i]];
+	}
+	memcpy(p.idx, idx, sizeof(idx));
+	p.len = len;
+	return p;
+}
+
+static rval rget(const place *p)
+{
+	rval r = *p->v;
+	if (p->len) {
+		r.n = p->len;
+		for (int i = 0; i < p->len; i++)
+			r.v[i] = p->v->v[p->idx[i]];
+	}
+	return r;
+}
+
+static void rput(const place *p, rval r, vcg_loc loc)
+{
+	rval *v = p->v;
+	if (v->nsub) {
+		if (!r.nsub && r.n == 1) {
+			for (int i = 0; i < v->nsub; i++) {
+				place q = { &v->sub[i], { 0 }, 0 };
+				rput(&q, r, loc);
+			}
+			return;
+		}
+		if (r.nsub != v->nsub || r.sidx != v->sidx || r.arr != v->arr)
+			vcg_error(loc, "a value of another type");
+		r = copy(r, loc);
+		memcpy(v->sub, r.sub, sizeof(rval) * (size_t)v->nsub);
+		return;
+	}
+	int len = p->len ? p->len : v->n;
+	r = rcast(r, len, loc);
+	for (int i = 0; i < len; i++)
+		v->v[p->len ? p->idx[i] : i] = v->whole ? truncf(r.v[i]) : r.v[i];
+}
+
 static void rassign(const vcg_node *n)
 {
-	const vcg_node *l = n->a;
-	char path[140];
-	const char *name = NULL, *mask = NULL;
-	if (l->kind == N_IDENT)
-		name = l->name;
-	else if (l->kind == N_SWZ && rmember(l, path, sizeof(path)))
-		name = path;
-	else if (l->kind == N_SWZ && l->a->kind == N_IDENT)
-		name = l->a->name, mask = l->name;
-	else if (l->kind == N_SWZ && rmember(l->a, path, sizeof(path)))
-		name = path, mask = l->name;
-	rvar *x = name ? rfind(name) : NULL;
-	if (!x)
-		vcg_error(n->loc, "can only assign to a local variable");
-	int idx[4], len;
-	if (mask) {
-		len = (int)strlen(mask);
-		for (int i = 0; i < len; i++)
-			if ((idx[i] = rswz(mask[i])) < 0 || idx[i] >= x->v.n)
-				vcg_error(l->loc, "bad write mask");
-	} else {
-		len = x->v.n;
-		for (int i = 0; i < len; i++)
-			idx[i] = i;
-	}
-	rval cur = rnum(0, len), r = reval(n->b);
-	for (int i = 0; i < len; i++)
-		cur.v[i] = x->v.v[idx[i]];
+	place p = rplace(n->a);
+	rval cur = rget(&p), r = reval(n->b);
 	if (n->op[0] != '=')
 		r = rbin(n->op[0], cur, r, n->loc);
-	(void)path;
-	r = rcast(r, len, n->loc);
-	x = rfind(name); /* calls may have moved the variable table */
-	for (int i = 0; i < len; i++)
-		x->v.v[idx[i]] = r.v[i];
+	rput(&p, r, n->loc);
 }
 
 static void rloop(const vcg_node *n)
@@ -570,14 +882,7 @@ static void rexec(const vcg_node *n)
 	case N_DECL:
 		for (const vcg_node *d = n; d; d = d->next) {
 			rval v;
-			if (d->type.base == TY_SAMPLER2D)
-				v = reval(d->a);
-			else
-				v = d->a ? rcast(reval(d->a), d->type.n, d->loc) : rnum(0, d->type.n);
-			for (int i = 0; d->type.base == TY_BOOL && i < v.n; i++)
-				v.v[i] = v.v[i] != 0;
-			for (int i = 0; d->type.base == TY_INT && i < v.n; i++)
-				v.v[i] = truncf(v.v[i]);
+			v = d->a ? rinit(d->a, d->type) : zero(d->type, d->loc);
 			rset(d->name, v, d->loc);
 		}
 		return;
@@ -606,7 +911,8 @@ static void rexec(const vcg_node *n)
 		rassign(n);
 		return;
 	case N_RETURN:
-		S.ret = reval(n->a);
+		if (n->a)
+			S.ret = reval(n->a);
 		S.returned = 1;
 		return;
 	case N_EXPR:
@@ -664,27 +970,94 @@ static const char *out_name(const char *sem, char *buf, size_t n)
 	return buf;
 }
 
-static int is_vertex(const vcg_unit *u, const vcg_func *f)
+/* member j's semantic, as gen.c's documentation has it */
+static void member_semantic(const vcg_struct *st, int j, const char *sem, char *o, size_t ol)
 {
-	char s[32];
-	upper(s, sizeof(s), f->sem);
-	if (!strcmp(s, "POSITION") || !strcmp(s, "POSITION0"))
-		return 1;
-	for (int i = 0; i < f->nparams; i++)
-		if (f->params[i].is_out)
-			return 1;
-	(void)u;
-	return 0;
+	char base[32];
+	upper(base, sizeof(base), sem);
+	int first = !strncmp(base, "TEXCOORD", 8) ? (base[8] ? base[8] - '0' : 0) : -1;
+	if (st->m[j].sem[0])
+		snprintf(o, ol, "%s", st->m[j].sem);
+	else if (first >= 0)
+		snprintf(o, ol, "TEXCOORD%d", first + j);
+	else
+		snprintf(o, ol, "%s", sem);
 }
 
-static void add_out(ev_out *out, const char *what, const rval *v, vcg_loc loc)
+static int has_position(const vcg_unit *u, vcg_type ty, const char *sem)
+{
+	char s[32];
+	upper(s, sizeof(s), sem);
+	int r = !strcmp(s, "POSITION") || !strcmp(s, "POSITION0");
+	for (int j = 0; ty.base == TY_STRUCT && j < u->structs[ty.sidx].nm; j++) {
+		upper(s, sizeof(s), u->structs[ty.sidx].m[j].sem);
+		r |= !strcmp(s, "POSITION") || !strcmp(s, "POSITION0");
+	}
+	return r;
+}
+
+static int is_vertex(const vcg_unit *u, const vcg_func *f)
+{
+	int r = has_position(u, f->ret, f->sem);
+	for (int i = 0; i < f->nparams; i++)
+		r |= f->params[i].is_out && has_position(u, f->params[i].type, f->params[i].sem);
+	return r;
+}
+
+/* an input of the entry function */
+static rval input(const char *name, vcg_type ty, const char *sem, int vertex, vcg_loc loc)
+{
+	char nm[140], s[40];
+	if (ty.base == TY_STRUCT) {
+		const vcg_struct *st = &S.u->structs[ty.sidx];
+		rval r = shell(ty, loc);
+		for (int j = 0; j < st->nm; j++) {
+			snprintf(nm, sizeof(nm), "%s.%s", name, st->m[j].name);
+			member_semantic(st, j, sem, s, sizeof(s));
+			r.sub[j] = input(nm, st->m[j].type, s, vertex, loc);
+		}
+		return r;
+	}
+	rval v = rnum(0, ty.n);
+	if (vertex)
+		for (int c = 0; c < ty.n; c++)
+			v.v[c] = ev_in_attribute(S.seed, name, c);
+	else if (sem_name(sem, nm, sizeof(nm)))
+		for (int c = 0; c < ty.n; c++)
+			v.v[c] = ev_in_varying(S.seed, nm, c);
+	/* anything else is something vcg must not have read */
+	return v;
+}
+
+static void add_out(ev_out *out, const char *what, rval v, vcg_loc loc)
 {
 	if (out->nout == EV_MAXOUT)
 		vcg_error(loc, "too many outputs");
+	/* sizes the hardware doesn't get are filled up: 0, and 1 for alpha */
+	int n = v.n, full = !strcmp(what, "color0") ? 4 : !strncmp(what, "texcoord", 8) ? (n <= 2 ? 2 : 4) : n;
+	for (int i = n; i < full; i++)
+		v.v[i] = what[0] == 'c' && i == 3 ? 1.0f : 0.0f;
 	snprintf(out->o[out->nout].what, sizeof(out->o[out->nout].what), "%s", what);
-	out->o[out->nout].n = v->n;
-	memcpy(out->o[out->nout].v, v->v, sizeof(v->v));
+	out->o[out->nout].n = full;
+	memcpy(out->o[out->nout].v, v.v, sizeof(v.v));
 	out->nout++;
+}
+
+/* every output in an out parameter or result */
+static void add_outs(ev_out *out, rval v, vcg_type ty, const char *sem, vcg_loc loc)
+{
+	char w[16], s[40];
+	if (ty.base == TY_STRUCT) {
+		const vcg_struct *st = &S.u->structs[ty.sidx];
+		for (int j = 0; j < st->nm; j++) {
+			member_semantic(st, j, sem, s, sizeof(s));
+			add_outs(out, v.sub[j], st->m[j].type, s, loc);
+		}
+		return;
+	}
+	if (!out_name(sem, w, sizeof(w)))
+		vcg_error(loc, "the reference does not know output semantic %s", sem);
+	add_out(out, w, rcast(v, ty.n, loc), loc);
 }
 
 void vcg_ref_run(const vcg_unit *u, const char *entry, uint32_t seed, ev_out *out)
@@ -701,36 +1074,27 @@ void vcg_ref_run(const vcg_unit *u, const char *entry, uint32_t seed, ev_out *ou
 	memset(out, 0, sizeof(*out));
 	S.u = u;
 	S.seed = seed;
+	g_npool = 0;
 	int vertex = is_vertex(u, f);
+	for (int i = 0; i < u->nglobals; i++) {
+		const vcg_global *g = &u->globals[i];
+		if (!g->is_var)
+			continue;
+		rset(g->name, g->init ? rinit(g->init, g->type) : zero(g->type, g->loc), g->loc);
+		S.nglob = S.scope = S.nvars;
+	}
+	S.scope = 0;
 	for (int i = 0; i < f->nparams; i++) {
 		const vcg_param *p = &f->params[i];
-		rval v = rnum(0, p->type.n);
-		char nm[16];
-		if (p->type.base == TY_STRUCT) {
-			const vcg_struct *st = &u->structs[p->type.sidx];
-			snprintf(S.sv[S.nsv].name, sizeof(S.sv[S.nsv].name), "%s", p->name);
-			S.sv[S.nsv++].sidx = p->type.sidx;
-			for (int j = 0; j < st->nm; j++) {
-				char mn[140];
-				snprintf(mn, sizeof(mn), "%s.%s", p->name, st->m[j].name);
-				rset(mn, p->uniform ? uniform(mn, st->m[j].type) : rnum(0, st->m[j].type.n), p->loc);
-			}
-			continue;
-		}
+		rval v = rnum(0, 0);
 		if (p->type.base == TY_SAMPLER2D)
 			v.sampler = p->name;
 		else if (p->is_out)
-			v = rnum(0, p->type.n);
+			v = zero(p->type, p->loc);
 		else if (p->uniform)
-			v = uniform(p->name, p->type);
-		else if (vertex)
-			for (int c = 0; c < p->type.n; c++)
-				v.v[c] = ev_in_attribute(seed, p->name, c);
-		else if (sem_name(p->sem, nm, sizeof(nm)))
-			for (int c = 0; c < p->type.n; c++)
-				v.v[c] = ev_in_varying(seed, nm, c);
+			v = uniform(p->name, p->type, 0, p->loc);
 		else
-			vcg_error(p->loc, "input %s: semantic %s is not one the reference knows", p->name, p->sem);
+			v = input(p->name, p->type, p->sem, vertex, p->loc);
 		rset(p->name, v, p->loc);
 	}
 	rexec(f->body);
@@ -739,47 +1103,28 @@ void vcg_ref_run(const vcg_unit *u, const char *entry, uint32_t seed, ev_out *ou
 			out->killed = 1;
 			return;
 		}
-		if (!S.returned)
-			vcg_error(f->loc, "%s ends without return", f->name);
-		rval r = rcast(S.ret, 4, f->loc);
-		memcpy(out->v, r.v, sizeof(r.v));
+		ev_out all;
+		memset(&all, 0, sizeof(all));
+		for (int i = 0; i < f->nparams; i++)
+			if (f->params[i].is_out)
+				add_outs(&all, rfind(f->params[i].name)->v, f->params[i].type, f->params[i].sem, f->loc);
+		if (f->ret.base != TY_VOID) {
+			if (!S.returned)
+				vcg_error(f->loc, "%s ends without return", f->name);
+			add_outs(&all, as_type(S.ret, f->ret, f->loc), f->ret, f->sem[0] || f->ret.base == TY_STRUCT ? f->sem : "COLOR",
+			         f->loc);
+		}
+		memcpy(out->v, all.o[0].v, sizeof(out->v));
 		return;
 	}
 	/* vertex outputs: out parameters (struct members by their semantic) and
-	 * a POSITION result */
-	for (int i = 0; i < f->nparams; i++) {
-		const vcg_param *p = &f->params[i];
-		char w[16];
-		if (!p->is_out)
-			continue;
-		if (p->type.base == TY_STRUCT) {
-			const vcg_struct *st = &u->structs[p->type.sidx];
-			char base[32];
-			upper(base, sizeof(base), p->sem);
-			int bidx = !strncmp(base, "TEXCOORD", 8) ? (base[8] ? base[8] - '0' : 0) : -1;
-			for (int j = 0; j < st->nm; j++) {
-				char mn[140], sem[40];
-				snprintf(mn, sizeof(mn), "%s.%s", p->name, st->m[j].name);
-				if (st->m[j].sem[0])
-					snprintf(sem, sizeof(sem), "%s", st->m[j].sem);
-				else if (bidx >= 0)
-					snprintf(sem, sizeof(sem), "TEXCOORD%d", bidx + j);
-				else
-					snprintf(sem, sizeof(sem), "%s", p->sem);
-				if (!out_name(sem, w, sizeof(w)))
-					vcg_error(p->loc, "the reference does not know output semantic %s", sem);
-				add_out(out, w, &rfind(mn)->v, p->loc);
-			}
-			continue;
-		}
-		if (!out_name(p->sem, w, sizeof(w)))
-			vcg_error(p->loc, "the reference does not know output semantic %s", p->sem);
-		add_out(out, w, &rfind(p->name)->v, p->loc);
-	}
+	 * the result */
+	for (int i = 0; i < f->nparams; i++)
+		if (f->params[i].is_out)
+			add_outs(out, rfind(f->params[i].name)->v, f->params[i].type, f->params[i].sem, f->params[i].loc);
 	if (f->ret.base != TY_VOID) {
 		if (!S.returned)
 			vcg_error(f->loc, "%s ends without return", f->name);
-		rval r = rcast(S.ret, 4, f->loc);
-		add_out(out, "position", &r, f->loc);
+		add_outs(out, as_type(S.ret, f->ret, f->loc), f->ret, f->sem, f->loc);
 	}
 }

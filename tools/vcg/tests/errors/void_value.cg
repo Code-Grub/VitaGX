@@ -1,0 +1,6 @@
+// expect: f returns nothing
+void f(float x) { }
+float4 main(float4 c : COLOR) : COLOR
+{
+	return c * f(c.x);
+}

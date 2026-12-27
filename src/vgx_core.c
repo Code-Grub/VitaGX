@@ -713,6 +713,9 @@ static void set_default_state(vgxRenderTarget *t)
 	sceGxmSetViewport(ctx, hw, hw, hh, -hh, 0.5f, 0.5f);
 
 	sceGxmSetCullMode(ctx, SCE_GXM_CULL_NONE);
+	/* The last scene may have ended with lines or points. */
+	sceGxmSetFrontPolygonMode(ctx, SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
+	sceGxmSetBackPolygonMode(ctx, SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
 	sceGxmSetRegionClip(ctx, SCE_GXM_REGION_CLIP_NONE, 0, 0, 0, 0);
 	sceGxmSetFrontDepthFunc(ctx, SCE_GXM_DEPTH_FUNC_LESS_EQUAL);
 	sceGxmSetFrontDepthWriteEnable(ctx, SCE_GXM_DEPTH_WRITE_ENABLED);

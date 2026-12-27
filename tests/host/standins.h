@@ -44,6 +44,8 @@ typedef struct {
 	unsigned int texMips;         /* mip count of the last texture init */
 	const void *palette;          /* last sceGxmTextureSetPalette */
 	int texInit;                  /* last texture init: 'L'inear, 'S'wizzled, 'A'rbitrary */
+	SceGxmPolygonMode polygon[2]; /* front, back */
+	int setPolygon;               /* front ones set */
 	int setStencil;   /* stencil func calls, both faces */
 	int padOddArrays; /* stand-in layout: pad arrays of odd-sized vectors */
 

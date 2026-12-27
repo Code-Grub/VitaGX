@@ -15,6 +15,15 @@ if(NOT MSVC)
   target_link_libraries(vcg m)
 endif()
 
+# Test cases for examples/vcgports: shaders, inputs and the answers their
+# source gives (see the comment in tests/hwcases.c).
+add_executable(hwcases EXCLUDE_FROM_ALL tests/hwcases.c pp.c parse.c gen.c ref.c
+  ${GXPTOOL_DIR}/gxp.c ${GXPTOOL_DIR}/usse.c ${GXPTOOL_DIR}/gxptext.c ${GXPTOOL_DIR}/shortform.c ${GXPTOOL_DIR}/eval.c)
+set_target_properties(hwcases PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
+if(NOT MSVC)
+  target_link_libraries(hwcases m)
+endif()
+
 enable_testing()
 set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 set(TD ${GXPTOOL_DIR}/testdata)
@@ -163,6 +172,15 @@ foreach(src ${FPACK_SRC})
   get_filename_component(dir ${src} DIRECTORY)
   add_test(NAME flow_${stem} COMMAND vcg ${src} --check ${dir}/${stem}.gxp)
   add_test(NAME feval_${stem} COMMAND vcg ${src} --eval)
+endforeach()
+
+# The ports pack's helper shaders (examples/vcgports/shaders): what it passes
+# inputs in with, and shows outputs with.
+set(PPACK ${ROOT}/examples/vcgports/shaders)
+file(GLOB PPACK_SRC ${PPACK}/*.cg)
+foreach(src ${PPACK_SRC})
+  get_filename_component(stem ${src} NAME_WE)
+  add_test(NAME ports_${stem} COMMAND vcg ${src} --check ${PPACK}/${stem}.gxp)
 endforeach()
 
 # The stage 3 bench (examples/bench/shaders): committed as .gxp files.

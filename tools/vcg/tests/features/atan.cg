@@ -1,0 +1,6 @@
+// atan2, atan, asin and acos; dot with a single value
+float4 main(float4 v : TEXCOORD0) : COLOR
+{
+	float2 a = atan2(v.xy, v.zw);
+	return float4(a.x, atan(v.y * 4.0), asin(v.z) + dot(v.x, v), acos(v.w));
+}

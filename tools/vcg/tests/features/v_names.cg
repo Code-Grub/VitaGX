@@ -1,0 +1,19 @@
+// attributes named like outputs, uniforms and registers, and outputs of
+// one and three components (sent as two and four)
+void main(
+	float3 position,
+	float2 texcoord0,
+	float r1,
+	uniform float4x4 wvp,
+	float4 out gl_Position : POSITION,
+	half2 out Out_Tex0 : TEXCOORD0,
+	float3 out normal : TEXCOORD1,
+	out float fog : TEXCOORD2,
+	out float3 color0 : COLOR)
+{
+	gl_Position = mul(float4(position, 1.f), wvp);
+	Out_Tex0 = texcoord0 * 0.5h;
+	normal = position.zyx;
+	fog = r1 * 2.0;
+	color0 = position * r1;
+}

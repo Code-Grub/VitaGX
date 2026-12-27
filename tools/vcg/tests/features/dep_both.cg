@@ -1,0 +1,7 @@
+// three textures read at computed places, and one where it is given
+float4 main(float2 uv : TEXCOORD0, uniform sampler2D t0, uniform sampler2D t1, uniform sampler2D t2, uniform sampler2D t3)
+	: COLOR
+{
+	float4 a = tex2D(t2, uv * 0.6 + 0.2), b = tex2D(t0, uv.yx), c = tex2D(t3, a.xy + 0.05), d = tex2D(t1, uv);
+	return float4(a.z, b.z, c.z, d.z);
+}

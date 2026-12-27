@@ -177,10 +177,10 @@ enum { VC_RCP, VC_RSQ, VC_EXP, VC_LOG };
 enum { OP_MUL, OP_ADD, OP_MIN, OP_MAX, OP_FRC };
 
 #define NW 256
-#define MAXI 256
+#define MAXI 1024
 #define MAXFI 16
 #define MAXU 64
-#define MAXL 128
+#define MAXL  256
 
 typedef struct {
 	int bank, n;
@@ -239,8 +239,8 @@ struct ev_prog {
 	} lit[MAXL];
 	int nlit;
 	int out_reg, out_f32;
-	int dep_sa;              /* SA register of the dependent sampler's state, -1 none */
-	char dep_sampler[64];    /* its parameter name */
+	int ndep;                /* dependent samplers: SA register of the state, name */
+	struct { int sa; char name[64]; } dep[16];
 	char warn[16384];
 	int nwarn;
 	int dry; /* collecting warnings on the dry run */
@@ -821,34 +821,30 @@ ev_prog *ev_load(const gxp_program *p, const char *label, int flags, char *err, 
 		BAD("uniform buffers are not modeled");
 	if (p->hdr[H_PRIMARY_PHASE_COUNT] != 1 && p->hdr[H_PRIMARY_PHASE_COUNT] != 2)
 		BAD("programs with %u phases are not modeled", (unsigned)p->hdr[H_PRIMARY_PHASE_COUNT]);
-	/* a dependent sampler (smp in the code): its state words sit in the
-	 * constant block at the dep_sampler sa_offset; it is the one sampler
-	 * parameter whose texture unit is read in the code (texunit_flags bit 1) */
-	e->dep_sa = -1;
-	if (p->hdr[H_DEP_SAMPLER_COUNT]) {
-		const gxp_container *c19 = NULL;
-		for (uint32_t i = 0; i < p->hdr[H_CONTAINER_COUNT]; i++)
-			if (p->containers[i].index == 19)
-				c19 = &p->containers[i];
+	/* dependent samplers (smp in the code): the state words of texture unit u
+	 * sit in the constant block where the dep_sampler entry for layout offset
+	 * 4 * u says */
+	const gxp_container *c19 = NULL;
+	for (uint32_t i = 0; i < p->hdr[H_CONTAINER_COUNT]; i++)
+		if (p->containers[i].index == 19)
+			c19 = &p->containers[i];
+	for (uint32_t i = 0; i < p->hdr[H_DEP_SAMPLER_COUNT]; i++) {
+		unsigned at = p->dep_samplers[i].resource_index_layout_offset, sa = p->dep_samplers[i].sa_offset;
 		if (!c19)
 			BAD("a dependent sampler without a constant block");
-		e->dep_sa = (int)(c19->base_sa_offset + p->dep_samplers[0].sa_offset);
-		int found = 0;
-		for (uint32_t k = 0; k < p->hdr[H_PARAMETER_COUNT]; k++) {
-			const gxp_param *q = &p->params[k];
-			if (q->category != 2)
-				continue;
-			unsigned u = q->resource_index;
-			uint32_t fl = u < 8 ? p->hdr[H_TEXUNIT_FLAGS0] : p->hdr[H_TEXUNIT_FLAGS1];
-			if (fl >> (4 * (u % 8)) & 2) {
-				if (found)
-					BAD("more than one dependent sampler is not modeled");
-				snprintf(e->dep_sampler, sizeof(e->dep_sampler), "%s", q->name);
-				found = 1;
-			}
-		}
-		if (!found)
-			BAD("a dependent sampler, but no sampler parameter is marked as read in the code");
+		if (at % 4 != sa % 4)
+			BAD("dependent sampler state words out of order");
+		if (at % 4)
+			continue;
+		if (e->ndep == 16)
+			BAD("too many dependent samplers");
+		e->dep[e->ndep].sa = (int)(c19->base_sa_offset + sa);
+		for (uint32_t k = 0; k < p->hdr[H_PARAMETER_COUNT]; k++)
+			if (p->params[k].category == 2 && p->params[k].resource_index == at / 4)
+				snprintf(e->dep[e->ndep].name, sizeof(e->dep[0].name), "%s", p->params[k].name);
+		if (!e->dep[e->ndep].name[0])
+			BAD("dependent sampler state for texture unit %u, which no parameter has", at / 4);
+		e->ndep++;
 	}
 	for (uint32_t i = 0; i < p->hdr[H_CONTAINER_COUNT]; i++)
 		if (p->containers[i].index != 14 && p->containers[i].index != 19)
@@ -1006,9 +1002,9 @@ uniforms:;
 	for (int k = 0; k < e->ninst; k++) {
 		if (e->in[k].kind == K_SPEC && e->is_vertex && k != e->ninst - 1)
 			BAD("spec is only modeled as the last instruction of a vertex program");
-		if ((e->in[k].kind == K_SMP || e->in[k].kind == K_KILL || e->in[k].kind == K_TST) && e->is_vertex)
+		if ((e->in[k].kind == K_SMP || e->in[k].kind == K_KILL) && e->is_vertex)
 			BAD("not modeled in vertex programs: %s", e->in[k].text);
-		if (e->in[k].kind == K_SMP && e->dep_sa < 0)
+		if (e->in[k].kind == K_SMP && !e->ndep)
 			BAD("%s reads a texture, but the program has no dependent sampler", e->in[k].text);
 	}
 
@@ -1328,12 +1324,14 @@ static int step(run *R)
 		const ev_prog *e = R->e;
 		uint32_t wu, wv;
 		float t[4];
-		if (I->s[1].n != e->dep_sa)
-			return fail(R->err, R->errlen, "%s: sampler state at sa%d, but the dependent sampler's is at sa%d",
-			            I->text, I->s[1].n, e->dep_sa);
+		int ds = 0;
+		while (ds < e->ndep && e->dep[ds].sa != I->s[1].n)
+			ds++;
+		if (ds == e->ndep)
+			return fail(R->err, R->errlen, "%s: no dependent sampler's state is at sa%d", I->text, I->s[1].n);
 		if (rd_word(R, I->s[0].bank, I->s[0].n, &wu) || rd_word(R, I->s[0].bank, I->s[0].n + 1, &wv))
 			return -1;
-		ev_in_sample(R->seed, e->dep_sampler, wf(wu), wf(wv), t);
+		ev_in_sample(R->seed, e->dep[ds].name, wf(wu), wf(wv), t);
 		if (I->d.n + 4 > NW)
 			return fail(R->err, R->errlen, "register out of range in %s", I->text);
 		for (int l = 0; l < 4; l++) {

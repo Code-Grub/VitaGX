@@ -1,0 +1,32 @@
+// attributes and outputs in structs, a result returned as a struct, and a
+// return from the middle
+uniform float4x4 uProjection;
+uniform float2 uSize;
+
+struct VsInput {
+	float2 aPosition : POSITION;
+	float2 aTexCoord : TEXCOORD0;
+	float4 aColor : TEXCOORD1;
+};
+
+struct VsOutput {
+	float4 position : POSITION;
+	float2 uv : TEXCOORD0;
+	float4 color : COLOR0;
+};
+
+static float4 gl_Position;
+
+VsOutput main(VsInput input)
+{
+	VsOutput o;
+	gl_Position = mul(float4(input.aPosition * uSize, 0.0, 1.0), uProjection);
+	o.position = gl_Position;
+	o.uv = input.aTexCoord;
+	o.color = input.aColor;
+	if (uSize.x > 0.5)
+		return o;
+	o.uv.y = 1.0 - o.uv.y;
+	o.color.rgb *= 0.5;
+	return o;
+}

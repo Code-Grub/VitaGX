@@ -34,8 +34,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAXB 480
-#define MAXOPS 768
+#define MAXB 1200
+#define MAXOPS 1536
 #define MAXVARS 256
 #define MAXC 1024
 
@@ -51,8 +51,18 @@ typedef struct {
 	int ty; /* TY_FLOAT (half and fixed are computed as float), TY_BOOL, TY_SAMPLER2D */
 	comp c[4];
 	int sampler;
-	int mat1; /* a matrix uniform: its base + 1 (0 = not a matrix) */
+	int mat1; /* a matrix or array uniform: its base + 1 (0 = neither) */
+	int agg;  /* a struct, matrix or array built in the shader: G.ag index + 1 */
+	int isint; /* holds a whole number (int variables, 7, floor() of an int) */
 } val;
+
+/* A value made of values. They are never changed once built, so copying a
+ * struct is copying its number: writing to a member builds a new one. */
+enum { A_STRUCT, A_MATRIX, A_ARRAY };
+typedef struct {
+	int kind, sidx, n; /* struct index; members, rows or elements */
+	val *m;
+} agg;
 
 /* B_SPILL: a temporary kept in r registers (when i0-i2 run out, or when it
  * lives across a texture read); B_DTEX: a texel read in the code with
@@ -83,9 +93,13 @@ typedef struct {
 	float lit[4];
 	int used, reg;
 	int f16;    /* texel fetched as f16 (only the "return tex2D(...)" case) */
-	int rows;   /* matrix uniform: rows (n is the columns) */
+	int rows;   /* matrix uniform: rows (n is the columns); array uniform: elements,
+	             * for an array of matrices the rows of all of them */
+	int isarr;  /* array uniform */
+	int mrows;  /* array of matrices: rows of one */
 	int parent; /* matrix row: the matrix's base + 1 */
 	int asem;   /* vertex attribute: semantic code (0 none) */
+	int asemi;  /* and its index */
 } base;
 
 typedef struct {
@@ -132,13 +146,18 @@ typedef struct {
 typedef struct {
 	char name[64];
 	val v;
-	int out;        /* vertex output: index into G.vo + 1 */
-	unsigned wmask; /* lanes written so far (outputs) */
+	uint64_t wmask; /* lanes written so far, 4 bits per struct member (outputs) */
+	/* The value matters after the function returns (out parameters, static
+	 * globals, outputs): a write after a return some pixels took must not
+	 * change it for them. */
+	int esc, global;
 } var;
 
 /* a vertex output */
 typedef struct {
 	int kind, index, n; /* kind 0 position, 1 color0, 2 texcoord, 3 psize */
+	int tn;             /* components written; n - tn are filled in */
+	int member;         /* member of the struct var holds, or -1 */
 	char sname[16];     /* short-form name: position, color0, texcoordN, psize */
 	char var[72];       /* the variable that holds it */
 	int reg;            /* first o register */
@@ -159,17 +178,17 @@ static struct {
 	int depth;
 	int returned;
 	val ret;
-	const vcg_func *entry;
+	const vcg_func *entry, *fn; /* the function being run */
 	int is_vertex;
 	val roots[16]; /* values the program writes out (fragment: the color) */
 	int nroots;
 	vout vo[16];
 	int nvo;
-	struct {
-		char name[64];
-		int sidx;
-	} sv[16]; /* struct variables (entry parameters), flattened to NAME.member */
-	int nsv;
+	int nglobv;     /* vars[0..nglobv): static globals, seen by every function */
+	agg *ag;
+	int nag, cag;
+	char poison[16][160]; /* inputs that can't be read, and why */
+	int npoison;
 	/* conditions */
 	struct {
 		int kind, k, a, b, cmp, half;
@@ -182,6 +201,7 @@ static struct {
 	 * returned yet; callpath is the absolute condition of the call site (for
 	 * discard). rets are the function's returns so far, in order. */
 	int path, alive, callpath;
+	int callalive;  /* the functions calling this one have not returned */
 	int killc;      /* discard: the pixel is discarded when this holds */
 	int brk, cont;  /* break or continue seen in the loop body being run */
 	int rtdepth;    /* runtime ifs being evaluated (break inside one is an error) */
@@ -264,10 +284,65 @@ static int all_equal_const(const val *v, float k)
 	return 1;
 }
 
+static int is_arr(const val *v)
+{
+	return v->mat1 ? G.b[v->mat1 - 1].isarr : v->agg && G.ag[v->agg - 1].kind == A_ARRAY;
+}
+
+static int is_mat(const val *v)
+{
+	return v->mat1 ? !G.b[v->mat1 - 1].isarr : v->agg && G.ag[v->agg - 1].kind == A_MATRIX;
+}
+
+/* v must be a scalar or vector (or a sampler, which callers check) */
 static void no_matrix(const val *v, vcg_loc loc)
 {
-	if (v->mat1)
+	if (v->ty == TY_VOID)
+		vcg_error(loc, "%s", G.poison[v->sampler]);
+	if (is_mat(v))
 		vcg_error(loc, "a matrix can only be used with mul() or indexed with [row]");
+	if (is_arr(v))
+		vcg_error(loc, "an array can only be used one element at a time");
+	if (v->agg)
+		vcg_error(loc, "a struct can only be copied, passed on, or used one member at a time");
+}
+
+/* a value that can't be used, and what to say when it is */
+static val bad_val(const char *why)
+{
+	val v;
+	memset(&v, 0, sizeof(v));
+	v.ty = TY_VOID;
+	for (v.sampler = 0; v.sampler < G.npoison; v.sampler++)
+		if (!strcmp(G.poison[v.sampler], why))
+			return v;
+	if (G.npoison == 16)
+		v.sampler = 15;
+	else
+		G.npoison++;
+	snprintf(G.poison[v.sampler], sizeof(G.poison[0]), "%s", why);
+	return v;
+}
+
+static val new_agg(int kind, int sidx, int n)
+{
+	if (G.nag == G.cag) {
+		agg *a = vcg_alloc(sizeof(agg) * (size_t)(G.cag * 2 + 256));
+		if (G.nag)
+			memcpy(a, G.ag, sizeof(agg) * (size_t)G.nag);
+		G.ag = a;
+		G.cag = G.cag * 2 + 256;
+	}
+	agg *g = &G.ag[G.nag++];
+	g->kind = kind;
+	g->sidx = sidx;
+	g->n = n;
+	g->m = vcg_alloc(sizeof(val) * (size_t)n);
+	val v;
+	memset(&v, 0, sizeof(v));
+	v.ty = TY_FLOAT;
+	v.agg = G.nag;
+	return v;
 }
 
 static val bcast(val v, int n, vcg_loc loc)
@@ -441,7 +516,7 @@ static irop *add_op(int op, int dst, unsigned mask, vcg_loc loc)
 
 static int same_val(const val *a, const val *b)
 {
-	if (a->n != b->n || a->mat1 != b->mat1)
+	if (a->n != b->n || a->mat1 != b->mat1 || a->agg != b->agg)
 		return 0;
 	for (int i = 0; i < a->n; i++)
 		if (a->c[i].base != b->c[i].base || (a->c[i].base >= 0 ? a->c[i].ch != b->c[i].ch : a->c[i].k != b->c[i].k))
@@ -480,7 +555,16 @@ static float fold1(int op, float a, float b, int neg)
 static val to_float(val v, vcg_loc loc);
 
 /* a OP b; neg negates a (so a - b is binop(O_ADD, b, a, 1)) */
+static val binop1(int op, val a, val b, int neg, vcg_loc loc);
 static val binop(int op, val a, val b, int neg, vcg_loc loc)
+{
+	int whole = a.isint && b.isint;
+	val r = binop1(op, a, b, neg, loc);
+	r.isint = whole;
+	return r;
+}
+
+static val binop1(int op, val a, val b, int neg, vcg_loc loc)
 {
 	a = to_float(a, loc);
 	b = to_float(b, loc);
@@ -557,6 +641,7 @@ static float fold_un(int op, float x)
  * channel (the vcomp group writes one lane and reads one channel) */
 static val vunary(int op, val v, vcg_loc loc)
 {
+	v.isint = 0;
 	v = to_float(v, loc);
 	no_matrix(&v, loc);
 	if (v.ty == TY_SAMPLER2D)
@@ -596,6 +681,7 @@ static val vunary(int op, val v, vcg_loc loc)
 /* a / b; a constant b folds into a multiply, otherwise a * rcp(b) */
 static val vdiv(val a, val b, vcg_loc loc)
 {
+	a.isint = b.isint = 0;
 	no_matrix(&a, loc);
 	no_matrix(&b, loc);
 	if (all_const(&b)) {
@@ -614,6 +700,7 @@ static val vdiv(val a, val b, vcg_loc loc)
 /* frac(v) = v - floor(v), the frc instruction */
 static val vfrc(val v, vcg_loc loc)
 {
+	v.isint = 0;
 	v = bcast(v, v.n, loc);
 	if (all_const(&v)) {
 		for (int i = 0; i < v.n; i++)
@@ -698,7 +785,7 @@ static val mul_vm(val v, int m, vcg_loc loc)
 		int i = one >= 0 ? R - 1 - k : k;
 		if (i == one || (v.c[i].base < 0 && v.c[i].k == 0.0f))
 			continue;
-		b = bcast((val){ 1, TY_FLOAT, { v.c[i] }, 0, 0 }, C, loc);
+		b = bcast((val){ 1, TY_FLOAT, { v.c[i] }, 0, 0, 0, 0 }, C, loc);
 		if (!have) {
 			acc = binop(O_MUL, mat_row(m, i, loc), b, 0, loc);
 			have = 1;
@@ -783,7 +870,8 @@ static val to_bool(val v, vcg_loc loc)
 static val vsel(val c, val a, val b, vcg_loc loc)
 {
 	c = to_bool(c, loc);
-	if (a.ty == TY_SAMPLER2D || b.ty == TY_SAMPLER2D || a.mat1 || b.mat1)
+	if (a.ty == TY_SAMPLER2D || b.ty == TY_SAMPLER2D || a.mat1 || b.mat1 || a.agg || b.agg || a.ty == TY_VOID ||
+	    b.ty == TY_VOID)
 		vcg_error(loc, "?: and if can only choose between scalar and vector values");
 	int n = a.n > b.n ? a.n : b.n;
 	if (c.n > n)
@@ -803,6 +891,7 @@ static val vsel(val c, val a, val b, vcg_loc loc)
 	b = bcast(b, n, loc);
 	c = bool_bcast(c, n, loc);
 	val r = a;
+	r.isint = a.isint && b.isint;
 	unsigned m = 0;
 	for (int i = 0; i < n; i++) {
 		int h = c.c[i].cn;
@@ -919,8 +1008,25 @@ static val vcmp(int cmp, val a, val b, vcg_loc loc)
 
 /* the merge of two values of a variable after an if: then-value where h
  * holds, else-value elsewhere */
+static val to_agg(val v, vcg_loc loc);
+
 static val vmerge(int h, val t, val e, vcg_loc loc)
 {
+	if (t.ty == TY_VOID || e.ty == TY_VOID)
+		return t.ty == TY_VOID ? t : e;
+	if (t.agg && t.agg == e.agg)
+		return t;
+	if ((t.agg || e.agg) || ((t.mat1 || e.mat1) && t.mat1 != e.mat1)) {
+		t = to_agg(t, loc);
+		e = to_agg(e, loc);
+		int n = G.ag[t.agg - 1].n;
+		val r = new_agg(G.ag[t.agg - 1].kind, G.ag[t.agg - 1].sidx, n);
+		for (int i = 0; i < n; i++) {
+			val x = vmerge(h, G.ag[t.agg - 1].m[i], G.ag[e.agg - 1].m[i], loc);
+			G.ag[r.agg - 1].m[i] = x;
+		}
+		return r;
+	}
 	if (t.ty == TY_SAMPLER2D || e.ty == TY_SAMPLER2D || t.mat1 || e.mat1) {
 		if (t.ty == TY_SAMPLER2D && e.ty == TY_SAMPLER2D && t.sampler == e.sampler)
 			return t;
@@ -951,6 +1057,9 @@ static var *find_var(const char *name)
 	for (int i = G.nvars - 1; i >= G.scope; i--)
 		if (strcmp(G.vars[i].name, name) == 0)
 			return &G.vars[i];
+	for (int i = (G.scope < G.nglobv ? G.scope : G.nglobv) - 1; i >= 0; i--)
+		if (strcmp(G.vars[i].name, name) == 0)
+			return &G.vars[i];
 	return NULL;
 }
 
@@ -959,6 +1068,7 @@ static void set_var(const char *name, val v, vcg_loc loc)
 	if (G.nvars == MAXVARS)
 		vcg_error(loc, "too many variables");
 	var *x = &G.vars[G.nvars++];
+	memset(x, 0, sizeof(*x));
 	snprintf(x->name, sizeof(x->name), "%s", name);
 	x->v = v;
 }
@@ -976,42 +1086,92 @@ static int reg_like(const char *s)
 	return 0;
 }
 
+/* The name the short-form code uses for NAME: dots become '_', and a '_' goes
+ * in front of one that is a register's, an output's or taken. The parameter
+ * table keeps the name as it is. */
+static void code_name(const char *name, char *o, size_t ol)
+{
+	static const char *const outs[] = { "position", "color0", "psize" };
+	char s[72];
+	snprintf(s, sizeof(s), "%.63s", name);
+	for (char *q = s; *q; q++)
+		if (*q == '.')
+			*q = '_';
+	for (int again = 1; again;) {
+		again = reg_like(s) || (G.is_vertex && !strncmp(s, "texcoord", 8) && s[8] >= '0' && s[8] <= '9' && !s[9]);
+		for (int i = 0; G.is_vertex && i < 3; i++)
+			again |= !strcmp(s, outs[i]);
+		for (int i = 0; i < G.nb; i++)
+			again |= (G.b[i].kind == B_UNIFORM || G.b[i].kind == B_INPUT) && !strcmp(G.b[i].name, s);
+		if (again) {
+			memmove(s + 1, s, sizeof(s) - 1);
+			s[0] = '_';
+			s[63] = 0;
+		}
+	}
+	snprintf(o, ol, "%s", s);
+}
+
 /* name may be a struct member path (IN.texture_size): the parameter table
  * keeps the dot, the short-form code writes it with '_' */
 static val uniform_val(const char *name, vcg_type ty, int order, vcg_loc loc)
 {
 	char code[64];
-	snprintf(code, sizeof(code), "%s", name);
-	for (char *q = code; *q; q++)
-		if (*q == '.')
-			*q = '_';
+	if (ty.base == TY_STRUCT) {
+		if (ty.arr)
+			vcg_error(loc, "uniform %s: arrays of structs are not supported", name);
+		const vcg_struct *st = &G.u->structs[ty.sidx];
+		val v = new_agg(A_STRUCT, ty.sidx, st->nm);
+		for (int j = 0; j < st->nm; j++) {
+			char nm[140];
+			snprintf(nm, sizeof(nm), "%s.%s", name, st->m[j].name);
+			if (strlen(nm) >= 64)
+				vcg_error(loc, "name %s is too long", nm);
+			if (st->m[j].type.base == TY_SAMPLER2D || st->m[j].type.base == TY_SAMPLER_OTHER)
+				vcg_error(st->loc, "samplers inside structs are not supported");
+			val x = uniform_val(nm, st->m[j].type, order + j, loc);
+			G.ag[v.agg - 1].m[j] = x;
+		}
+		return v;
+	}
 	for (int i = 0; i < G.nb; i++)
 		if (G.b[i].kind == B_UNIFORM && !G.b[i].parent && strcmp(G.b[i].decl, name) == 0) {
 			val v = vbase(i);
+			v.isint = ty.base == TY_INT;
 			if (G.b[i].rows)
 				v.mat1 = i + 1;
 			return v;
 		}
-	if (ty.base == TY_STRUCT)
-		vcg_error(loc, "uniform %s: a struct here needs a member (%s.name)", name, name);
 	if (ty.base == TY_INT || ty.base == TY_BOOL)
 		vcg_error(loc, "uniform %s: only float, half and fixed uniforms are supported", name);
 	if (ty.rows && ty.n < 2)
 		vcg_error(loc, "uniform %s: matrices need 2 to 4 columns", name);
-	if (reg_like(code))
-		vcg_error(loc, "uniform name %s clashes with a register name in gxptool short form; rename it", name);
-	for (int i = 0; i < G.nb; i++)
-		if (G.b[i].kind == B_UNIFORM && !G.b[i].parent && strcmp(G.b[i].name, code) == 0)
-			vcg_error(loc, "uniform %s is written %s in the short-form code, like another uniform; rename it", name,
-			          code);
+	code_name(name, code, sizeof(code));
 	int b = new_base(B_UNIFORM, ty.n, code, loc);
 	snprintf(G.b[b].decl, sizeof(G.b[b].decl), "%s", name);
 	G.b[b].order = order;
-	G.b[b].rows = ty.rows;
+	G.b[b].rows = ty.arr ? ty.arr * (ty.rows ? ty.rows : 1) : ty.rows;
+	G.b[b].isarr = ty.arr != 0;
+	G.b[b].mrows = ty.rows;
 	val v = vbase(b);
-	if (ty.rows)
+	if (G.b[b].rows)
 		v.mat1 = b + 1;
 	return v;
+}
+
+/* the declared name when the code's differs by more than its dots */
+static const char *param_name(int b, char *o, size_t ol)
+{
+	char s[64];
+	snprintf(s, sizeof(s), "%s", G.b[b].decl);
+	for (char *q = s; *q; q++)
+		if (*q == '.')
+			*q = '_';
+	if (!strcmp(s, G.b[b].name))
+		snprintf(o, ol, "%s", G.b[b].kind == B_UNIFORM ? G.b[b].decl : G.b[b].name);
+	else
+		snprintf(o, ol, "%s", G.b[b].name);
+	return o;
 }
 
 static val sampler_val(const char *name, int order, vcg_loc loc)
@@ -1036,38 +1196,327 @@ static val sampler_val(const char *name, int order, vcg_loc loc)
 	return v;
 }
 
-static int struct_var(const char *name)
+static val eval(const vcg_node *n);
+static val conv(val v, vcg_type ty, vcg_loc loc);
+static val init_val(const vcg_node *n, vcg_type ty);
+static val mat_row(int m, int r, vcg_loc loc);
+
+/* ---- structs, matrices and arrays ------------------------------------------ */
+
+static int count(const val *v)
 {
-	for (int i = 0; i < G.nsv; i++)
-		if (strcmp(G.sv[i].name, name) == 0)
-			return G.sv[i].sidx;
-	return -1;
+	if (v->agg)
+		return G.ag[v->agg - 1].n;
+	const base *b = &G.b[v->mat1 - 1];
+	return b->mrows && b->isarr ? b->rows / b->mrows : b->rows;
 }
 
-/* n is NAME.member with NAME a struct parameter: the flattened name */
-static int member_path(const vcg_node *n, char *out, size_t ol)
+/* member, row or element i */
+static val part(const val *v, int i, vcg_loc loc)
 {
-	if (n->kind != N_SWZ || n->a->kind != N_IDENT || find_var(n->a->name))
-		return 0;
-	int k = struct_var(n->a->name);
-	if (k < 0)
-		return 0;
-	const vcg_struct *st = &G.u->structs[k];
-	for (int i = 0; i < st->nm; i++)
-		if (strcmp(st->m[i].name, n->name) == 0) {
-			snprintf(out, ol, "%s.%s", n->a->name, n->name);
-			return 1;
-		}
-	vcg_error(n->loc, "struct %s (%s) has no member %s", st->name, n->a->name, n->name);
+	if (v->agg)
+		return G.ag[v->agg - 1].m[i];
+	int k = G.b[v->mat1 - 1].mrows;
+	if (G.b[v->mat1 - 1].isarr && G.b[v->mat1 - 1].n == 1) {
+		/* float k[N] is packed; operands name even registers, so element 3 is
+		 * .y of the pair at 2 */
+		val p = mat_row(v->mat1 - 1, i & ~1, loc);
+		G.b[p.c[0].base].n = 2;
+		p.c[0].ch = i & 1;
+		p.n = 1;
+		return p;
+	}
+	if (!G.b[v->mat1 - 1].isarr || !k)
+		return mat_row(v->mat1 - 1, i, loc);
+	val r = new_agg(A_MATRIX, 0, k);
+	for (int j = 0; j < k; j++) {
+		val x = mat_row(v->mat1 - 1, i * k + j, loc);
+		G.ag[r.agg - 1].m[j] = x;
+	}
+	return r;
 }
+
+static int columns(const val *v)
+{
+	return v->agg ? G.ag[v->agg - 1].m[0].n : G.b[v->mat1 - 1].n;
+}
+
+/* a matrix or array uniform as a value whose parts can be replaced */
+static val to_agg(val v, vcg_loc loc)
+{
+	if (v.agg)
+		return v;
+	if (!v.mat1)
+		vcg_error(loc, "a value is a struct, matrix or array on one side only");
+	int n = count(&v);
+	val r = new_agg(is_arr(&v) ? A_ARRAY : A_MATRIX, 0, n);
+	for (int i = 0; i < n; i++) {
+		val x = part(&v, i, loc);
+		G.ag[r.agg - 1].m[i] = x;
+	}
+	return r;
+}
+
+static val with_part(val v, int i, val x, vcg_loc loc)
+{
+	v = to_agg(v, loc);
+	agg g = G.ag[v.agg - 1];
+	val r = new_agg(g.kind, g.sidx, g.n);
+	memcpy(G.ag[r.agg - 1].m, g.m, sizeof(val) * (size_t)g.n);
+	G.ag[r.agg - 1].m[i] = x;
+	return r;
+}
+
+static vcg_type member_type(vcg_type ty, int i)
+{
+	if (ty.arr)
+		ty.arr = 0;
+	else if (ty.base == TY_STRUCT)
+		ty = G.u->structs[ty.sidx].m[i].type;
+	else
+		ty.rows = 0;
+	return ty;
+}
+
+/* parts of a type: 0 for scalars and vectors */
+static int type_parts(vcg_type ty)
+{
+	return ty.arr ? ty.arr : ty.base == TY_STRUCT ? G.u->structs[ty.sidx].nm : ty.rows;
+}
+
+static int type_kind(vcg_type ty) { return ty.arr ? A_ARRAY : ty.base == TY_STRUCT ? A_STRUCT : A_MATRIX; }
+
+/* What a variable without a value holds: Cg leaves it undefined; 0 is safe. */
+static val zero_val(vcg_type ty, vcg_loc loc)
+{
+	int n = type_parts(ty);
+	if (n) {
+		val r = new_agg(type_kind(ty), ty.sidx, n);
+		for (int i = 0; i < n; i++) {
+			val x = zero_val(member_type(ty, i), loc);
+			G.ag[r.agg - 1].m[i] = x;
+		}
+		return r;
+	}
+	if (ty.base == TY_SAMPLER2D)
+		return bad_val("a sampler is used before it has a value");
+	if (ty.base == TY_SAMPLER_OTHER || ty.base == TY_VOID)
+		vcg_error(loc, "a variable can't have this type");
+	if (ty.base == TY_BOOL)
+		return vbool(C_FALSE, ty.n);
+	val r = vconst(0, ty.n);
+	r.isint = ty.base == TY_INT;
+	return r;
+}
+
+/* towards zero */
+static val vtrunc(val v, vcg_loc loc)
+{
+	if (v.isint)
+		return v;
+	if (all_const(&v)) {
+		for (int i = 0; i < v.n; i++)
+			v.c[i].k = truncf(v.c[i].k);
+	} else {
+		/* -frac(-x) more than x below zero, frac(x) less above it */
+		val up = binop(O_ADD, v, vfrc(binop(O_ADD, v, vconst(0, v.n), 1, loc), loc), 0, loc);
+		val down = binop(O_ADD, vfrc(v, loc), v, 1, loc);
+		v = vsel(vcmp(CMP_LT, v, vconst(0, 1), loc), up, down, loc);
+	}
+	v.isint = 1;
+	return v;
+}
+
+/* v as a value of type ty */
+static val conv(val v, vcg_type ty, vcg_loc loc)
+{
+	int n = type_parts(ty);
+	if (v.ty == TY_VOID && !n && ty.base == TY_SAMPLER2D)
+		no_matrix(&v, loc);
+	if (n) {
+		int scalar = !v.agg && !v.mat1 && v.n == 1 && v.ty != TY_SAMPLER2D && v.ty != TY_VOID;
+		if (scalar) { /* (Output)0, float3x3 m = 0 */
+			val r = new_agg(type_kind(ty), ty.sidx, n);
+			for (int i = 0; i < n; i++) {
+				val x = conv(v, member_type(ty, i), loc);
+				G.ag[r.agg - 1].m[i] = x;
+			}
+			return r;
+		}
+		if (ty.arr ? !is_arr(&v) || count(&v) != n
+		           : ty.base == TY_STRUCT ? !v.agg || G.ag[v.agg - 1].kind != A_STRUCT || G.ag[v.agg - 1].sidx != ty.sidx
+		                                  : !is_mat(&v))
+			vcg_error(loc, "this value is not the %s needed here",
+			          ty.arr ? "array" : ty.base == TY_STRUCT ? G.u->structs[ty.sidx].name : "matrix");
+		if (!ty.arr && ty.base != TY_STRUCT) {
+			if (count(&v) < ty.rows || columns(&v) < ty.n)
+				vcg_error(loc, "a %dx%d matrix is too small for a %dx%d one", count(&v), columns(&v), ty.rows, ty.n);
+			if (count(&v) > ty.rows || columns(&v) > ty.n) { /* (float3x3)world */
+				val r = new_agg(A_MATRIX, 0, n);
+				for (int i = 0; i < n; i++) {
+					val x = part(&v, i, loc);
+					G.ag[r.agg - 1].m[i] = bcast(x, ty.n, loc);
+				}
+				return r;
+			}
+		}
+		return v;
+	}
+	if (ty.base == TY_SAMPLER2D || ty.base == TY_SAMPLER_OTHER) {
+		if (v.ty != TY_SAMPLER2D)
+			vcg_error(loc, "a sampler is needed here");
+		return v;
+	}
+	if (ty.base == TY_BOOL) {
+		no_matrix(&v, loc);
+		return bool_bcast(to_bool(v, loc), ty.n, loc);
+	}
+	no_matrix(&v, loc);
+	v = bcast(to_float(v, loc), ty.n, loc);
+	if (ty.base == TY_INT)
+		return vtrunc(v, loc);
+	v.isint = 0;
+	return v;
+}
+
+/* the scalars of a { ... }, in order, as far as needed */
+static int flatten(const vcg_node *n, comp *c, int k, int max)
+{
+	if (n->kind == N_LIST) {
+		for (int i = 0; i < n->nlist; i++)
+			k = flatten(n->list[i], c, k, max);
+		return k;
+	}
+	val v = eval(n);
+	no_matrix(&v, n->loc);
+	v = to_float(v, n->loc);
+	for (int i = 0; i < v.n; i++, k++)
+		if (k < max)
+			c[k] = v.c[i];
+	return k;
+}
+
+/* the first value of something of type ty */
+static val init_val(const vcg_node *n, vcg_type ty)
+{
+	if (n->kind != N_LIST)
+		return conv(eval(n), ty, n->loc);
+	int parts = type_parts(ty);
+	if (parts && n->nlist == parts && !(ty.rows && !ty.arr && n->nlist * 1 != ty.rows)) {
+		val r = new_agg(type_kind(ty), ty.sidx, parts);
+		for (int i = 0; i < parts; i++) {
+			val x = init_val(n->list[i], member_type(ty, i));
+			G.ag[r.agg - 1].m[i] = x;
+		}
+		return r;
+	}
+	/* a flat list: { 1, 0, 0, 1 } for a float2x2, or for float2 k[2] */
+	vcg_type el = ty;
+	int per = ty.n;
+	if (parts) {
+		el = member_type(ty, 0);
+		if (ty.base == TY_STRUCT || type_parts(el))
+			vcg_error(n->loc, "this list has %d values where %d are needed", n->nlist, parts);
+	}
+	int want = parts ? parts * per : per;
+	comp *c = vcg_alloc(sizeof(comp) * (size_t)want);
+	int k = flatten(n, c, 0, want);
+	if (k != want)
+		vcg_error(n->loc, "this list has %d values where %d are needed", k, want);
+	val r = parts ? new_agg(type_kind(ty), ty.sidx, parts) : vconst(0, per);
+	for (int i = 0; i < (parts ? parts : 1); i++) {
+		val x = vconst(0, per);
+		for (int j = 0; j < per; j++)
+			x.c[j] = c[i * per + j];
+		x = conv(x, el, n->loc);
+		if (!parts)
+			return x;
+		G.ag[r.agg - 1].m[i] = x;
+	}
+	return r;
+}
+
+static int member_index(const val *v, const char *name, vcg_loc loc)
+{
+	const vcg_struct *st = &G.u->structs[G.ag[v->agg - 1].sidx];
+	for (int i = 0; i < st->nm; i++)
+		if (!strcmp(st->m[i].name, name))
+			return i;
+	vcg_error(loc, "struct %s has no member %s", st->name, name);
+}
+
+static int is_struct(const val *v) { return v->agg && G.ag[v->agg - 1].kind == A_STRUCT; }
+
+/* [k] of an array, matrix or vector: k as a number */
+static int index_of(const val *a, val k, vcg_loc loc)
+{
+	k = to_float(k, loc);
+	int known = k.n == 1 && all_const(&k), n = a->mat1 || a->agg ? count(a) : a->n;
+	int i = known ? (int)k.c[0].k : 0, ok = known && (float)i == k.c[0].k && i >= 0 && i < n;
+	if (is_arr(a)) {
+		if (!known)
+			vcg_error(loc, "an array index must be known when the shader is compiled (constants and loop counters)");
+		if (!ok)
+			vcg_error(loc, "index %g is outside the array (%d elements)", k.c[0].k, n);
+	} else if (!ok)
+		vcg_error(loc, "a %s index must be a constant from 0 to %d", is_mat(a) ? "matrix row" : "vector", n - 1);
+	return i;
+}
+
+static val vdot(val a, val b, vcg_loc loc)
+{
+	val p = binop(O_MUL, a, b, 0, loc), r = p;
+	r.n = 1;
+	for (int i = 1; i < p.n; i++) {
+		val l = p;
+		l.n = 1;
+		l.c[0] = p.c[i];
+		r = binop(O_ADD, r, l, 0, loc);
+	}
+	return r;
+}
+
+/* v[0] * M[0] + v[1] * M[1] + ... */
+static val row_sum(const val *v, const val *m, vcg_loc loc)
+{
+	val acc = vconst(0, columns(m));
+	for (int i = 0; i < v->n; i++) {
+		val k = *v, row = part(m, i, loc);
+		k.n = 1;
+		k.c[0] = v->c[i];
+		if (k.c[0].base < 0 && k.c[0].k == 0)
+			continue;
+		acc = binop(O_ADD, binop(O_MUL, bcast(k, row.n, loc), row, 0, loc), acc, 0, loc);
+	}
+	return acc;
+}
+
+/* a OP b with a matrix on one side or both, element by element */
+static val mat_each(int op, val a, val b, int neg, vcg_loc loc)
+{
+	const val *m = is_mat(&a) ? &a : &b;
+	int n = count(m), am = is_mat(&a), bm = is_mat(&b);
+	if (am && bm && (count(&a) != count(&b) || columns(&a) != columns(&b)))
+		vcg_error(loc, "the two matrices have different sizes");
+	val r = new_agg(A_MATRIX, 0, n);
+	for (int i = 0; i < n; i++) {
+		val x = am ? part(&a, i, loc) : a, y = bm ? part(&b, i, loc) : b;
+		if ((!am && a.n != 1) || (!bm && b.n != 1))
+			vcg_error(loc, "a matrix and a vector are multiplied with mul()");
+		val z = binop(op, x, y, neg, loc);
+		G.ag[r.agg - 1].m[i] = z;
+	}
+	return r;
+}
+
+/* a OP b as the operators write it */
+static val arith(char op, val a, val b, vcg_loc loc);
 
 static val lookup(const char *name, vcg_loc loc)
 {
 	var *x = find_var(name);
 	if (x)
 		return x->v;
-	if (struct_var(name) >= 0)
-		vcg_error(loc, "%s is a struct; use one of its members (%s.name)", name, name);
 	for (int i = 0; i < G.u->nglobals; i++) {
 		const vcg_global *g = &G.u->globals[i];
 		if (strcmp(g->name, name) != 0)
@@ -1076,13 +1525,11 @@ static val lookup(const char *name, vcg_loc loc)
 			return sampler_val(name, 1000 + i, loc);
 		if (g->type.base == TY_SAMPLER_OTHER)
 			vcg_error(loc, "only sampler2D is supported");
-		if (g->type.base == TY_STRUCT)
-			vcg_error(loc, "struct globals are not supported; pass the struct as a uniform parameter");
 		if (g->is_const) {
-			val v = eval(g->init);
-			if (!all_const(&v))
+			val v = init_val(g->init, g->type);
+			if (!v.agg && !v.mat1 && !all_const(&v))
 				vcg_error(g->loc, "const %s must be a constant", name);
-			return bcast(v, g->type.n, g->loc);
+			return v;
 		}
 		return uniform_val(name, g->type, 1000 + i, loc);
 	}
@@ -1118,18 +1565,111 @@ static void parse_swz(const char *s, int n, int *idx, int *len, vcg_loc loc)
 
 static val call(const vcg_node *n);
 
+static val arith(char op, val a, val b, vcg_loc loc)
+{
+	int m = is_mat(&a) || is_mat(&b);
+	switch (op) {
+	case '+': return m ? mat_each(O_ADD, a, b, 0, loc) : binop(O_ADD, a, b, 0, loc);
+	case '-': return m ? mat_each(O_ADD, b, a, 1, loc) : binop(O_ADD, b, a, 1, loc);
+	case '*': return m ? mat_each(O_MUL, a, b, 0, loc) : binop(O_MUL, a, b, 0, loc);
+	}
+	if (m) {
+		if (is_mat(&b))
+			vcg_error(loc, "can't divide by a matrix");
+		return mat_each(O_MUL, a, vdiv(vconst(1, 1), b, loc), 0, loc);
+	}
+	if (!a.isint || !b.isint)
+		return vdiv(a, b, loc);
+	/* whole numbers: 7 / 2 is 3. Half a step away from zero first, so that
+	 * 6 * (1 / 3) can't land just below 2. */
+	no_matrix(&a, loc);
+	no_matrix(&b, loc);
+	if (all_const(&a) && all_const(&b))
+		return vtrunc(vdiv(a, b, loc), loc);
+	if (!all_const(&b))
+		vcg_error(loc, "whole numbers can only be divided by a constant; make one side a float");
+	val h = vconst(0.5f, 1);
+	if (all_const(&a))
+		vcg_error(loc, "whole numbers can only be divided by a constant; make one side a float");
+	val q = vsel(vcmp(CMP_LT, a, vconst(0, 1), loc), vconst(-0.5f, a.n), bcast(h, a.n, loc), loc);
+	q = binop(O_ADD, a, q, 0, loc);
+	/* the sign of the divisor belongs to the result, not to the half step */
+	return vtrunc(vdiv(q, b, loc), loc);
+}
+
+/* %, &, << and >> of whole numbers, kept as floats: exact up to 2^24. The
+ * right side is a constant. */
+static val whole_op(char op, val a, val b, vcg_loc loc)
+{
+	no_matrix(&a, loc);
+	no_matrix(&b, loc);
+	a = to_float(a, loc);
+	b = to_float(b, loc);
+	if (!a.isint || !b.isint)
+		vcg_error(loc, "%% & << and >> are for whole numbers; use fmod() for floats");
+	if (b.n != 1 || !all_const(&b) || b.c[0].k < 0 || (op == '%' && b.c[0].k == 0))
+		vcg_error(loc, "the right side of %% & << and >> must be a constant whole number from 0 up");
+	float k = b.c[0].k, step;
+	if (op == '%')
+		return binop(O_ADD, binop(O_MUL, b, arith('/', a, b, loc), 0, loc), a, 1, loc);
+	if (op == '<' || op == '>')
+		step = exp2f(k);
+	else {
+		step = k + 1;
+		if (exp2f(floorf(log2f(step) + 0.5f)) != step)
+			vcg_error(loc, "& only takes the low bits: 1, 3, 7, 15 and so on");
+	}
+	if (op == '<') {
+		b.c[0].k = step;
+		return binop(O_MUL, a, b, 0, loc);
+	}
+	/* a / step rounded down, exact for powers of two */
+	val q = binop(O_MUL, a, vconst(1.0f / step, 1), 0, loc);
+	if (all_const(&q))
+		for (int i = 0; i < q.n; i++)
+			q.c[i].k = floorf(q.c[i].k);
+	else
+		q = binop(O_ADD, vfrc(q, loc), q, 1, loc);
+	if (op == '&')
+		q = binop(O_ADD, binop(O_MUL, q, vconst(step, 1), 0, loc), a, 1, loc);
+	q.isint = 1;
+	return q;
+}
+
 static val eval(const vcg_node *n)
 {
 	switch (n->kind) {
 	case N_NUM:
-		return vconst((float)n->num, 1);
+	{
+		val v = vconst((float)n->num, 1);
+		v.isint = n->is_int;
+		return v;
+	}
 	case N_IDENT:
 		return lookup(n->name, n->loc);
 	case N_SWZ: {
-		char path[140];
-		if (member_path(n, path, sizeof(path)))
-			return lookup(path, n->loc);
 		val a = eval(n->a), r;
+		if (is_struct(&a)) {
+			r = G.ag[a.agg - 1].m[member_index(&a, n->name, n->loc)];
+			if (r.ty == TY_VOID)
+				no_matrix(&r, n->loc);
+			return r;
+		}
+		if (is_mat(&a) && n->name[0] == '_') {
+			/* M._m01 or M._12, or up to four of them */
+			const char *p = n->name;
+			r = vconst(0, 0);
+			while (*p == '_' && r.n < 4) {
+				int zero = p[1] == 'm', i = p[1 + zero] - '1' + zero, j = p[1 + zero] ? p[2 + zero] - '1' + zero : -1;
+				if (i < 0 || i >= count(&a) || j < 0 || j >= columns(&a))
+					break;
+				r.c[r.n++] = part(&a, i, n->loc).c[j];
+				p += 3 + zero;
+			}
+			if (*p)
+				vcg_error(n->loc, "bad matrix element .%s", n->name);
+			return r;
+		}
 		int idx[4], len;
 		no_matrix(&a, n->loc);
 		if (a.ty == TY_SAMPLER2D)
@@ -1145,8 +1685,13 @@ static val eval(const vcg_node *n)
 		val a = eval(n->a);
 		if (n->op[0] == '+')
 			return to_float(a, n->loc);
-		if (n->op[0] == '-')
-			return binop(O_ADD, a, vconst(0, a.n), 1, n->loc);
+		if (n->op[0] == '-' && is_mat(&a))
+			return mat_each(O_MUL, a, vconst(-1, 1), 0, n->loc);
+		if (n->op[0] == '-') {
+			val r = binop(O_ADD, a, vconst(0, a.n), 1, n->loc);
+			r.isint = a.isint;
+			return r;
+		}
 		if (n->op[0] == '!') {
 			a = to_bool(a, n->loc);
 			for (int i = 0; i < a.n; i++)
@@ -1159,13 +1704,11 @@ static val eval(const vcg_node *n)
 		const char *op = n->op;
 		if (!strcmp(op, "+") || !strcmp(op, "-") || !strcmp(op, "*") || !strcmp(op, "/")) {
 			val a = eval(n->a), b = eval(n->b);
-			if (op[0] == '+')
-				return binop(O_ADD, a, b, 0, n->loc);
-			if (op[0] == '-')
-				return binop(O_ADD, b, a, 1, n->loc);
-			if (op[0] == '*')
-				return binop(O_MUL, a, b, 0, n->loc);
-			return vdiv(a, b, n->loc);
+			return arith(op[0], a, b, n->loc);
+		}
+		if (!strcmp(op, "%") || !strcmp(op, "&") || !strcmp(op, "<<") || !strcmp(op, ">>")) {
+			val a = eval(n->a), b = eval(n->b);
+			return whole_op(op[0], a, b, n->loc);
 		}
 		if (cmp_code(op) >= 0) {
 			val b = eval(n->b), a = eval(n->a);
@@ -1182,7 +1725,7 @@ static val eval(const vcg_node *n)
 				a.c[i].cn = op[0] == '&' ? c_and(a.c[i].cn, b.c[i].cn, n->loc) : c_or(a.c[i].cn, b.c[i].cn, n->loc);
 			return a;
 		}
-		vcg_error(n->loc, "operator '%s' is not supported (no integer or bitwise operators)", op);
+		vcg_error(n->loc, "operator '%s' is not supported", op);
 	}
 	case N_CALL:
 		return call(n);
@@ -1194,26 +1737,21 @@ static val eval(const vcg_node *n)
 		if (known)
 			return eval(c.c[0].cn == C_TRUE ? n->b : n->c);
 		val no = eval(n->c), yes = eval(n->b);
+		if (c.n == 1 && (no.agg || yes.agg || no.mat1 || yes.mat1))
+			return vmerge(c.c[0].cn, yes, no, n->loc);
 		return vsel(c, yes, no, n->loc);
 	}
 	case N_INDEX: {
 		val a = eval(n->a), k = eval(n->b);
-		if (!a.mat1 && a.ty != TY_SAMPLER2D) {
-			/* v[i] with a constant i (a loop counter, once unrolled) */
-			k = to_float(k, n->loc);
-			if (k.n != 1 || !all_const(&k) || k.c[0].k != floorf(k.c[0].k) || k.c[0].k < 0 || k.c[0].k >= a.n)
-				vcg_error(n->loc, "a vector index must be a constant from 0 to %d", a.n - 1);
-			val r = a;
-			r.n = 1;
-			r.c[0] = a.c[(int)k.c[0].k];
-			return r;
-		}
-		if (!a.mat1)
-			vcg_error(n->loc, "indexing is only supported on vectors and matrix uniforms");
-		if (k.n != 1 || !all_const(&k) || k.c[0].k != floorf(k.c[0].k) || k.c[0].k < 0 ||
-		    k.c[0].k >= G.b[a.mat1 - 1].rows)
-			vcg_error(n->loc, "a matrix row index must be a constant from 0 to %d", G.b[a.mat1 - 1].rows - 1);
-		return mat_row(a.mat1 - 1, (int)k.c[0].k, n->loc);
+		if (a.ty == TY_SAMPLER2D || is_struct(&a))
+			vcg_error(n->loc, "indexing is only supported on arrays, vectors and matrices");
+		int i = index_of(&a, k, n->loc);
+		if (a.mat1 || a.agg)
+			return part(&a, i, n->loc);
+		val r = a;
+		r.n = 1;
+		r.c[0] = a.c[i];
+		return r;
 	}
 	default:
 		vcg_error(n->loc, "not an expression");
@@ -1285,50 +1823,238 @@ static val tex2d(const vcg_node *n)
 
 static val fold_returns(int first, vcg_loc loc, const char *fname);
 
+/* atan2(y, x). The smaller of |x| and |y| over the larger is from 0 to 1,
+ * where a polynomial gives the angle; which was larger and the signs then
+ * place it in the circle. */
+static val vatan2(val y, val x, vcg_loc loc)
+{
+	int k = y.n;
+	val zero = vconst(0, 1), ax = binop(O_MAX, x, x, 1, loc), ay = binop(O_MAX, y, y, 1, loc);
+	val big = binop(O_MAX, binop(O_MAX, ax, ay, 0, loc), vconst(1e-30f, k), 0, loc), small = binop(O_MIN, ax, ay, 0, loc);
+	val q = vdiv(small, big, loc), q2 = binop(O_MUL, q, q, 0, loc);
+	static const float c[] = { 0.999996112f, -0.33317368f, 0.198078154f, -0.132333416f, 0.0796236637f, -0.0336042135f, 0.00681179107f };
+	int nc = (int)(sizeof(c) / sizeof(c[0]));
+	val p = vconst(c[nc - 1], k);
+	for (int i = nc - 2; i >= 0; i--)
+		p = binop(O_ADD, binop(O_MUL, p, q2, 0, loc), vconst(c[i], k), 0, loc);
+	p = binop(O_MUL, p, q, 0, loc);
+	val c1 = vcmp(CMP_GT, ay, ax, loc), other = binop(O_ADD, p, vconst(1.57079633f, k), 1, loc);
+	p = vsel(c1, other, p, loc);
+	c1 = vcmp(CMP_LT, x, zero, loc);
+	other = binop(O_ADD, p, vconst(3.14159265f, k), 1, loc);
+	p = vsel(c1, other, p, loc);
+	c1 = vcmp(CMP_LT, y, zero, loc);
+	other = binop(O_ADD, p, vconst(0, k), 1, loc);
+	return vsel(c1, other, p, loc);
+}
+
+/* ---- places a value can be written to ---- */
+
+typedef struct {
+	int lanes; /* 1: idx[0..len) of a vector, else part i */
+	int i, idx[4], len;
+} step;
+
+typedef struct {
+	int v;     /* G.vars index */
+	step s[8];
+	int n;
+} place;
+
+static val get_place(const place *p)
+{
+	val v = G.vars[p->v].v;
+	for (int k = 0; k < p->n; k++) {
+		const step *s = &p->s[k];
+		if (!s->lanes) {
+			v = part(&v, s->i, (vcg_loc){ "?", 0 });
+			continue;
+		}
+		val r = v;
+		r.n = s->len;
+		for (int i = 0; i < s->len; i++)
+			r.c[i] = v.c[s->idx[i]];
+		v = r;
+	}
+	return v;
+}
+
+static void find_place(const vcg_node *n, place *p)
+{
+	if (n->kind == N_IDENT) {
+		var *x = find_var(n->name);
+		if (!x)
+			vcg_error(n->loc, "%s is not a local variable (uniforms and inputs are read-only)", n->name);
+		p->v = (int)(x - G.vars);
+		p->n = 0;
+		return;
+	}
+	if (n->kind != N_SWZ && n->kind != N_INDEX)
+		vcg_error(n->loc, "can only assign to a variable or a part of one");
+	find_place(n->a, p);
+	val v = get_place(p);
+	step s;
+	memset(&s, 0, sizeof(s));
+	if (n->kind == N_INDEX) {
+		s.i = index_of(&v, eval(n->b), n->loc);
+		if (!v.agg && !v.mat1) {
+			s.lanes = s.len = 1;
+			s.idx[0] = s.i;
+		}
+	} else if (is_struct(&v))
+		s.i = member_index(&v, n->name, n->loc);
+	else {
+		no_matrix(&v, n->loc);
+		if (v.ty == TY_SAMPLER2D)
+			vcg_error(n->loc, "can't assign to a sampler");
+		s.lanes = 1;
+		parse_swz(n->name, v.n, s.idx, &s.len, n->loc);
+		for (int i = 0; i < s.len; i++)
+			for (int j = 0; j < i; j++)
+				if (s.idx[i] == s.idx[j])
+					vcg_error(n->loc, "a write mask can't name a component twice");
+	}
+	if (s.lanes && p->n && p->s[p->n - 1].lanes) { /* v.xyz.y, v.zw[1] */
+		step *q = &p->s[p->n - 1];
+		int o[4];
+		for (int i = 0; i < s.len; i++)
+			o[i] = q->idx[s.idx[i]];
+		memcpy(q->idx, o, sizeof(o));
+		q->len = s.len;
+		return;
+	}
+	if (p->n == 8)
+		vcg_error(n->loc, "too many parts of parts");
+	p->s[p->n++] = s;
+}
+
+static val put(val v, const place *p, int k, val r, vcg_loc loc)
+{
+	if (k == p->n)
+		return r;
+	const step *s = &p->s[k];
+	if (!s->lanes) {
+		val x = put(part(&v, s->i, loc), p, k + 1, r, loc);
+		return with_part(v, s->i, x, loc);
+	}
+	for (int i = 0; i < s->len; i++)
+		v.c[s->idx[i]] = r.c[i];
+	return v;
+}
+
+/* r as a value of the same shape as cur */
+static val like(const val *cur, val r, vcg_loc loc)
+{
+	if (cur->ty == TY_VOID)
+		no_matrix(cur, loc);
+	if (cur->ty == TY_SAMPLER2D || r.ty == TY_SAMPLER2D)
+		vcg_error(loc, "can't assign a sampler");
+	vcg_type ty;
+	memset(&ty, 0, sizeof(ty));
+	ty.base = cur->ty == TY_BOOL ? TY_BOOL : cur->isint ? TY_INT : TY_FLOAT;
+	ty.n = cur->n;
+	if (is_struct(cur)) {
+		ty.base = TY_STRUCT;
+		ty.sidx = G.ag[cur->agg - 1].sidx;
+	} else if (is_mat(cur)) {
+		ty.rows = count(cur);
+		ty.n = columns(cur);
+	} else if (is_arr(cur)) {
+		if (!is_arr(&r) || count(&r) != count(cur))
+			vcg_error(loc, "an array can only be set from one of the same size");
+		return r;
+	}
+	return conv(r, ty, loc);
+}
+
+static void write_place(const place *p, val r, vcg_loc loc)
+{
+	var *x = &G.vars[p->v];
+	if (x->esc) {
+		/* pixels that have returned keep what they had */
+		int c = x->global ? c_and(G.callalive, G.alive, loc) : G.alive;
+		if (c == C_FALSE)
+			return;
+		if (c != C_TRUE)
+			r = vmerge(c, r, get_place(p), loc);
+	}
+	uint64_t m = ~(uint64_t)0;
+	if (p->n) {
+		const step *s = &p->s[0], *l = &p->s[p->n - 1];
+		unsigned lanes = 0xf;
+		if (l->lanes)
+			for (int i = lanes = 0; i < l->len; i++)
+				lanes |= 1u << l->idx[i];
+		m = s->lanes ? lanes : p->n <= 2 && is_struct(&x->v) ? (uint64_t)lanes << (4 * s->i)
+		                                                    : (uint64_t)0xf << (4 * (s->i & 15));
+	}
+	x->wmask |= m;
+	x->v = put(x->v, p, 0, r, loc);
+}
+
 static val inline_call(const vcg_func *f, const vcg_node *n)
 {
 	val args[24];
+	static place outs[34][24]; /* by depth */
 	if (n->nlist != f->nparams)
 		vcg_error(n->loc, "%s takes %d arguments", f->name, f->nparams);
 	if (++G.depth > 32)
 		vcg_error(n->loc, "functions nested too deep (recursion is not allowed)");
+	int depth = G.depth;
 	for (int i = 0; i < f->nparams; i++) {
-		if (f->params[i].is_out)
-			vcg_error(f->params[i].loc, "out parameters are not supported yet");
-		if (f->params[i].uniform)
-			vcg_error(f->params[i].loc, "uniform parameters are only allowed on the entry function");
+		const vcg_param *p = &f->params[i];
+		if (p->is_out) {
+			find_place(n->list[i], &outs[depth][i]);
+			args[i] = p->is_in ? conv(get_place(&outs[depth][i]), p->type, n->list[i]->loc) : zero_val(p->type, p->loc);
+			continue;
+		}
 		args[i] = eval(n->list[i]);
-		if (f->params[i].type.base == TY_SAMPLER2D) {
-			if (args[i].ty != TY_SAMPLER2D)
-				vcg_error(n->list[i]->loc, "argument %d of %s must be a sampler", i + 1, f->name);
-		} else
-			args[i] = bcast(args[i], f->params[i].type.n, n->list[i]->loc);
+		if (p->type.base == TY_SAMPLER2D && args[i].ty != TY_SAMPLER2D)
+			vcg_error(n->list[i]->loc, "argument %d of %s must be a sampler", i + 1, f->name);
+		args[i] = conv(args[i], p->type, n->list[i]->loc);
 	}
-	int save_scope = G.scope, save_n = G.nvars;
+	int save_scope = G.scope, save_n = G.nvars, save_ca = G.callalive;
 	int sp = G.path, sa = G.alive, sc = G.callpath, first = G.nrets, sl = G.inloop;
 	G.scope = G.nvars;
-	for (int i = 0; i < f->nparams; i++)
+	for (int i = 0; i < f->nparams; i++) {
 		set_var(f->params[i].name, args[i], f->params[i].loc);
+		G.vars[G.nvars - 1].esc = f->params[i].is_out;
+	}
+	int base_var = G.scope;
 	G.callpath = c_and(sc, c_and(sp, sa, n->loc), n->loc);
+	G.callalive = c_and(save_ca, sa, n->loc);
 	G.path = G.alive = C_TRUE;
 	G.returned = 0;
 	G.inloop = 0;
+	const vcg_func *caller = G.fn;
+	G.fn = f;
 	exec(f->body);
-	if (f->ret.base == TY_VOID)
-		vcg_error(n->loc, "%s returns nothing", f->name);
-	val r = fold_returns(first, f->loc, f->name);
+	G.fn = caller;
+	val r;
+	if (f->ret.base == TY_VOID) {
+		char why[100];
+		snprintf(why, sizeof(why), "%s returns nothing", f->name);
+		r = bad_val(why);
+	} else
+		r = fold_returns(first, f->loc, f->name);
+	for (int i = 0; i < f->nparams; i++)
+		args[i] = G.vars[base_var + i].v;
 	G.nrets = first;
 	G.returned = 0;
 	G.path = sp;
 	G.alive = sa;
 	G.callpath = sc;
+	G.callalive = save_ca;
 	G.inloop = sl;
 	G.scope = save_scope;
 	G.nvars = save_n;
+	for (int i = 0; i < f->nparams; i++)
+		if (f->params[i].is_out) {
+			val cur = get_place(&outs[depth][i]);
+			write_place(&outs[depth][i], like(&cur, args[i], n->loc), n->loc);
+		}
 	G.depth--;
-	if (f->ret.base == TY_BOOL)
-		return bool_bcast(to_bool(r, n->loc), f->ret.n, n->loc);
-	return bcast(to_float(r, n->loc), f->ret.n, n->loc);
+	return f->ret.base == TY_VOID ? r : conv(r, f->ret, n->loc);
 }
 
 static val call(const vcg_node *n)
@@ -1336,8 +2062,28 @@ static val call(const vcg_node *n)
 	const char *f = n->name;
 	if (n->is_ctor) {
 		vcg_type ty = n->type;
-		if (ty.rows || ty.base == TY_SAMPLER2D || ty.base == TY_SAMPLER_OTHER || ty.base == TY_VOID)
+		if (ty.base == TY_SAMPLER2D || ty.base == TY_SAMPLER_OTHER || ty.base == TY_VOID)
 			vcg_error(n->loc, "can't construct a %s here", f);
+		if (ty.rows || ty.base == TY_STRUCT) {
+			if (n->nlist == 1)
+				return conv(eval(n->list[0]), ty, n->loc);
+			if (ty.base == TY_STRUCT)
+				vcg_error(n->loc, "can't construct a %s here", f);
+			vcg_node l = *n; /* float2x2(a, b, c, d): the rows one after another */
+			l.kind = N_LIST;
+			if (n->nlist == ty.rows) {
+				val r = new_agg(A_MATRIX, 0, ty.rows);
+				vcg_type row = member_type(ty, 0);
+				for (int i = 0; i < ty.rows; i++) {
+					val x = eval(n->list[i]);
+					if (!x.mat1 && !x.agg && x.n != ty.n)
+						vcg_error(n->list[i]->loc, "row %d has %d components, not %d", i, x.n, ty.n);
+					G.ag[r.agg - 1].m[i] = conv(x, row, n->loc);
+				}
+				return r;
+			}
+			return init_val(&l, ty);
+		}
 		if (ty.base == TY_BOOL) {
 			val r = vbool(C_FALSE, ty.n);
 			int k = 0;
@@ -1353,19 +2099,27 @@ static val call(const vcg_node *n)
 			return r;
 		}
 		if (ty.base == TY_INT) {
-			/* int(x): only constants (vcg computes ints as floats) */
-			val v = arg(n, 0);
-			for (int i = 0; i < v.n; i++)
-				if (v.c[i].base >= 0)
-					vcg_error(n->loc, "%s() of a value known only when the shader runs is not supported (ints are "
-					                  "compile-time loop counters in vcg)", f);
-				else
-					v.c[i].k = truncf(v.c[i].k);
-			if (n->nlist == 1)
-				return bcast(v, ty.n, n->loc);
+			val r = vconst(0, ty.n);
+			int k = 0;
+			for (int i = 0; i < n->nlist; i++) {
+				val v = vtrunc(arg(n, i), n->loc);
+				if (n->nlist == 1 && (v.n == 1 || v.n >= ty.n)) {
+					v = bcast(v, ty.n, n->loc);
+					v.isint = 1;
+					return v;
+				}
+				for (int j = 0; j < v.n; j++, k++)
+					if (k < ty.n)
+						r.c[k] = v.c[j];
+			}
+			if (k != ty.n)
+				vcg_error(n->loc, "%s needs %d components, got %d", f, ty.n, k);
+			r.isint = 1;
+			return r;
 		}
 		if (n->nlist == 1) {
 			val v = arg(n, 0);
+			v.isint = 0;
 			if (v.n == 1 || v.n >= ty.n)
 				return bcast(v, ty.n, n->loc);
 		}
@@ -1407,27 +2161,79 @@ static val call(const vcg_node *n)
 		val a = eval(n->list[0]), b = eval(n->list[1]);
 		if (a.ty == TY_SAMPLER2D || b.ty == TY_SAMPLER2D)
 			vcg_error(n->loc, "a sampler can only be passed to tex2D");
-		if (a.mat1 && !b.mat1)
+		int am = is_mat(&a), bm = is_mat(&b);
+		if (!am)
+			no_matrix(&a, n->loc);
+		if (!bm)
+			no_matrix(&b, n->loc);
+		if (am && bm) {
+			if (columns(&a) != count(&b))
+				vcg_error(n->loc, "mul(matrix, matrix): the first has %d columns and the second %d rows", columns(&a),
+				          count(&b));
+			int R = count(&a);
+			val r = new_agg(A_MATRIX, 0, R);
+			for (int i = 0; i < R; i++) {
+				val row = part(&a, i, n->loc);
+				val x = row_sum(&row, &b, n->loc);
+				G.ag[r.agg - 1].m[i] = x;
+			}
+			return r;
+		}
+		if (!am && !bm) { /* Cg: a dot product, or a scalar times anything */
+			a = to_float(a, n->loc);
+			b = to_float(b, n->loc);
+			return a.n == 1 || b.n == 1 ? binop(O_MUL, a, b, 0, n->loc) : vdot(a, b, n->loc);
+		}
+		if ((am ? b.n : a.n) == 1)
+			return mat_each(O_MUL, a, b, 0, n->loc);
+		if (am && a.mat1)
 			return mul_mv(a.mat1 - 1, b, n->loc);
-		if (b.mat1 && !a.mat1)
+		if (bm && b.mat1)
 			return mul_vm(a, b.mat1 - 1, n->loc);
-		vcg_error(n->loc, "mul() takes a matrix and a vector (matrix times matrix is not supported); use * for "
-		                  "other products");
+		if (am) {
+			int R = count(&a);
+			if (b.n != columns(&a))
+				vcg_error(n->loc, "mul(matrix, vector): the matrix has %d columns and the vector %d components",
+				          columns(&a), b.n);
+			val r = vconst(0, R);
+			for (int i = 0; i < R; i++) {
+				val d = vdot(part(&a, i, n->loc), b, n->loc);
+				r.c[i] = d.c[0];
+			}
+			return r;
+		}
+		if (a.n != count(&b))
+			vcg_error(n->loc, "mul(vector, matrix): the vector has %d components and the matrix %d rows", a.n,
+			          count(&b));
+		return row_sum(&a, &b, n->loc);
+	}
+	if (!strcmp(f, "transpose")) {
+		nargs(n, 1);
+		val a = eval(n->list[0]);
+		if (!is_mat(&a))
+			vcg_error(n->loc, "transpose() takes a matrix");
+		int R = count(&a), C = columns(&a);
+		val r = new_agg(A_MATRIX, 0, C);
+		for (int j = 0; j < C; j++)
+			G.ag[r.agg - 1].m[j] = vconst(0, R);
+		for (int i = 0; i < R; i++) {
+			val row = part(&a, i, n->loc);
+			for (int j = 0; j < C; j++)
+				G.ag[r.agg - 1].m[j].c[i] = row.c[j];
+		}
+		return r;
 	}
 	if (!strcmp(f, "dot")) {
 		nargs(n, 2);
 		val a = arg(n, 0), b = arg(n, 1);
+		if (a.n == 1 || b.n == 1) {
+			int k = a.n > b.n ? a.n : b.n;
+			a = bcast(a, k, n->loc);
+			b = bcast(b, k, n->loc);
+		}
 		if (a.n != b.n)
 			vcg_error(n->loc, "dot() of a %d- and a %d-component value", a.n, b.n);
-		val p = binop(O_MUL, a, b, 0, n->loc), r = p;
-		r.n = 1;
-		for (int i = 1; i < p.n; i++) {
-			val l = p;
-			l.n = 1;
-			l.c[0] = p.c[i];
-			r = binop(O_ADD, r, l, 0, n->loc);
-		}
-		return r;
+		return vdot(a, b, n->loc);
 	}
 	if (!strcmp(f, "frac")) {
 		nargs(n, 1);
@@ -1608,9 +2414,46 @@ static val call(const vcg_node *n)
 		val s = vsin(v, 0, n->loc), c = vsin(v, 1, n->loc);
 		return vdiv(s, c, n->loc);
 	}
+	if (!strcmp(f, "atan") || !strcmp(f, "atan2") || !strcmp(f, "asin") || !strcmp(f, "acos")) {
+		nargs(n, f[4] == '2' ? 2 : 1);
+		val y = arg(n, 0), x;
+		int k = y.n;
+		if (f[4] == '2') {
+			x = arg(n, 1);
+			k = x.n > k ? x.n : k;
+			return vatan2(bcast(y, k, n->loc), bcast(x, k, n->loc), n->loc);
+		}
+		if (f[1] == 't')
+			return vatan2(y, vconst(1, k), n->loc);
+		/* the other side of a triangle with a long side of 1 */
+		val c = binop(O_MAX, binop(O_ADD, binop(O_MUL, y, y, 0, n->loc), vconst(1, k), 1, n->loc), vconst(0, k), 0,
+		              n->loc);
+		/* sqrt, with something above 0 to take the reciprocal of */
+		c = binop(O_MUL, c, vunary(O_RSQ, binop(O_MAX, c, vconst(1e-12f, k), 0, n->loc), n->loc), 0, n->loc);
+		return f[1] == 's' ? vatan2(y, c, n->loc) : vatan2(c, y, n->loc);
+	}
+	if (!strcmp(f, "fmod")) {
+		/* x - y * trunc(x / y): the sign of x */
+		nargs(n, 2);
+		val x = arg(n, 0), y = arg(n, 1);
+		int k = x.n > y.n ? x.n : y.n;
+		x = bcast(x, k, n->loc);
+		y = bcast(y, k, n->loc);
+		x.isint = y.isint = 0;
+		val q = vtrunc(vdiv(x, y, n->loc), n->loc);
+		q.isint = 0;
+		return binop(O_ADD, binop(O_MUL, y, q, 0, n->loc), x, 1, n->loc);
+	}
+	if (!strcmp(f, "trunc")) {
+		nargs(n, 1);
+		val v = arg(n, 0);
+		v.isint = 0;
+		v = vtrunc(v, n->loc);
+		v.isint = 0;
+		return v;
+	}
 	static const char *const later[] = {
-		"ddx", "ddy", "tex2Dlod", "tex2Dproj", "tex2Dbias", "texCUBE", "fmod",
-		"asin", "acos", "atan", "atan2", "faceforward", "refract", "lit", "determinant", "transpose",
+		"ddx", "ddy", "tex2Dlod", "tex2Dproj", "tex2Dbias", "texCUBE", "faceforward", "refract", "lit", "determinant",
 	};
 	for (unsigned i = 0; i < sizeof(later) / sizeof(later[0]); i++)
 		if (!strcmp(f, later[i]))
@@ -1620,64 +2463,16 @@ static val call(const vcg_node *n)
 
 static void assign(const vcg_node *n)
 {
-	const vcg_node *l = n->a;
-	char path[140];
-	const char *name = NULL, *mask = NULL;
-	if (l->kind == N_IDENT)
-		name = l->name;
-	else if (l->kind == N_SWZ && member_path(l, path, sizeof(path)))
-		name = path;
-	else if (l->kind == N_SWZ && l->a->kind == N_IDENT)
-		name = l->a->name, mask = l->name;
-	else if (l->kind == N_SWZ && member_path(l->a, path, sizeof(path)))
-		name = path, mask = l->name;
-	if (!name)
-		vcg_error(n->loc, "can only assign to a variable or a swizzle of one");
-	var *x = find_var(name);
-	if (!x) {
-		if (struct_var(name) >= 0)
-			vcg_error(n->loc, "assign to the members of struct %s one by one", name);
-		vcg_error(n->loc, "%s is not a local variable (uniforms and inputs are read-only)", name);
-	}
-	if (x->v.ty == TY_SAMPLER2D)
-		vcg_error(n->loc, "can't assign to a sampler");
-	if (x->v.mat1)
-		vcg_error(n->loc, "can't assign to a matrix");
-	int idx[4], len;
-	if (mask) {
-		parse_swz(mask, x->v.n, idx, &len, l->loc);
-		for (int i = 0; i < len; i++)
-			for (int j = 0; j < i; j++)
-				if (idx[i] == idx[j])
-					vcg_error(l->loc, "a write mask can't name a component twice");
-	} else {
-		len = x->v.n;
-		for (int i = 0; i < len; i++)
-			idx[i] = i;
-	}
-	val cur;
-	memset(&cur, 0, sizeof(cur));
-	cur.n = len;
-	cur.ty = TY_FLOAT;
-	for (int i = 0; i < len; i++)
-		cur.c[i] = x->v.c[idx[i]];
+	place p;
+	find_place(n->a, &p);
+	val cur = get_place(&p);
 	val r = eval(n->b);
-	if (r.ty == TY_SAMPLER2D)
-		vcg_error(n->loc, "can't assign a sampler");
-	cur.ty = x->v.ty;
-	if (n->op[0] == '+') r = binop(O_ADD, cur, r, 0, n->loc);
-	else if (n->op[0] == '-') r = binop(O_ADD, r, cur, 1, n->loc);
-	else if (n->op[0] == '*') r = binop(O_MUL, cur, r, 0, n->loc);
-	else if (n->op[0] == '/') r = vdiv(cur, r, n->loc);
-	if (x->v.ty == TY_BOOL)
-		r = bool_bcast(to_bool(r, n->loc), len, n->loc);
-	else
-		r = bcast(to_float(r, n->loc), len, n->loc);
-	x = find_var(name); /* eval may have added variables (inlining) */
-	for (int i = 0; i < len; i++) {
-		x->v.c[idx[i]] = r.c[i];
-		x->wmask |= 1u << idx[i];
+	if (n->op[0] != '=') {
+		if (cur.ty == TY_BOOL || (cur.agg && !is_mat(&cur)))
+			vcg_error(n->loc, "%s needs a number on its left", n->op);
+		r = arith(n->op[0], cur, r, n->loc);
 	}
+	write_place(&p, like(&cur, r, n->loc), n->loc);
 }
 
 /* The returns of the function being run, from index first: the value of
@@ -1812,25 +2607,16 @@ static void exec(const vcg_node *n)
 		for (const vcg_node *d = n; d; d = d->next) {
 			vcg_type ty = d->type;
 			val v;
-			if (ty.rows || ty.base == TY_SAMPLER_OTHER || ty.base == TY_VOID || ty.base == TY_STRUCT)
-				vcg_error(d->loc, "local %s: type not supported (no local matrices or structs yet)", d->name);
+			if (ty.base == TY_SAMPLER_OTHER || ty.base == TY_VOID)
+				vcg_error(d->loc, "local %s: type not supported", d->name);
 			if (ty.base == TY_SAMPLER2D) {
 				if (!d->a)
 					vcg_error(d->loc, "sampler %s needs a value", d->name);
 				v = eval(d->a);
 				if (v.ty != TY_SAMPLER2D)
 					vcg_error(d->loc, "%s must be set from a sampler", d->name);
-			} else if (ty.base == TY_BOOL) {
-				v = d->a ? bool_bcast(to_bool(eval(d->a), d->loc), ty.n, d->loc) : vbool(C_FALSE, ty.n);
-			} else if (d->a) {
-				v = bcast(to_float(eval(d->a), d->loc), ty.n, d->loc);
-				if (ty.base == TY_INT)
-					for (int i = 0; i < v.n; i++)
-						if (v.c[i].base < 0)
-							v.c[i].k = truncf(v.c[i].k);
-			} else {
-				v = vconst(0, ty.n); /* Cg leaves it undefined; 0 is a safe choice */
-			}
+			} else
+				v = d->a ? init_val(d->a, ty) : zero_val(ty, d->loc);
 			set_var(d->name, v, d->loc);
 		}
 		return;
@@ -1838,8 +2624,14 @@ static void exec(const vcg_node *n)
 		assign(n);
 		return;
 	case N_RETURN:
-		if (!n->a)
-			vcg_error(n->loc, "return needs a value");
+		if (!n->a) {
+			if (G.fn->ret.base != TY_VOID)
+				vcg_error(n->loc, "return needs a value");
+			G.returned = 1;
+			return;
+		}
+		if (G.fn->ret.base == TY_VOID)
+			vcg_error(n->loc, "%s returns nothing, so its return can't have a value", G.fn->name);
 		do_return(eval(n->a), n->loc);
 		return;
 	case N_EXPR:
@@ -3210,6 +4002,8 @@ static int attr_copy(int k)
 	return 1;
 }
 
+static void legal_top(const irop *o, int idx);
+
 static void vertex_legalize(void)
 {
 	int ready[16], done[16] = { 0 };
@@ -3222,7 +4016,7 @@ static void vertex_legalize(void)
 		int b = one_base(v, (1u << G.vo[k].n) - 1), def = -1;
 		ready[k] = -1;
 		for (int l = 0; l < v->n; l++)
-			if (v->c[l].base >= 0 && G.b[v->c[l].base].kind == B_TEMP)
+			if (v->c[l].base >= 0 && (G.b[v->c[l].base].kind == B_TEMP || G.b[v->c[l].base].kind == B_SPILL))
 				for (int i = 0; i < G.nops; i++)
 					if (G.ops[i].live && G.ops[i].dst == v->c[l].base && i > ready[k])
 						ready[k] = i;
@@ -3249,7 +4043,7 @@ static void vertex_legalize(void)
 		if (o->vout >= 0 && try_direct(o, o->vout))
 			done[o->vout] = 1;
 		else
-			legal_op(o, i);
+			legal_top(o, i);
 		for (int k = 0; k < G.nvo; k++)
 			if (!done[k] && ready[k] == i) {
 				emit_out_moves(k);
@@ -3420,27 +4214,6 @@ static int alloc_try(const val *out, int pack, int *lane)
 	return -1;
 }
 
-static void lane_rewrite(const int *lane);
-
-static void alloc_regs(const val *out)
-{
-	static int lane[MAXB];
-	int bad = alloc_try(out, 0, lane);
-	if (bad >= 0 && !out) {
-		bad = alloc_try(out, 1, lane);
-		if (bad < 0)
-			lane_rewrite(lane);
-	}
-	if (bad >= 0) {
-		if (getenv("VCG_DEBUG"))
-			for (int j = 0; j < nF; j++)
-				fprintf(stderr, "F%d %s dst %d mask %x s0b %d s1b %d s2b %d\n", j, op_names[F[j].op], F[j].dst,
-				        F[j].mask, F[j].s[0].c[0].base, F[j].s[1].c[0].base, F[j].s[2].c[0].base);
-		vcg_error(F[bad].loc, "more than three values live at once; vcg keeps every temporary in the internal "
-		                      "registers i0-i2 (spilling to r registers is milestone 5)");
-	}
-}
-
 static void lane_rewrite(const int *lane)
 {
 	/* move each single value to its lane: an instruction writing it writes
@@ -3472,7 +4245,7 @@ static void lane_rewrite(const int *lane)
 /* Give every base kept in r registers (spills, coordinates, dependent
  * texels) its words: 2 for up to two components, 4 otherwise, each starting
  * on an even word (vector operands name even registers). */
-static void assign_r(void)
+static void assign_r(const val *out)
 {
 	int next = 0;
 	static int seen[MAXB];
@@ -3490,6 +4263,46 @@ static void assign_r(void)
 			G.b[b].reg = next;
 			next += G.b[b].n <= 2 ? 2 : 4;
 		}
+	if (next <= 32)
+		return;
+	/* many: a register is free again after its value's last use. (Not for
+	 * the few: those programs stay as the hardware runs checked them.) */
+	static int from[MAXB], to[MAXB];
+	int freeat[128] = { 0 };
+	for (int b = 0; b < G.nb; b++)
+		from[b] = -1;
+	for (int i = 0; i < nF; i++) {
+		if (F[i].dst >= 0) {
+			if (from[F[i].dst] < 0)
+				from[F[i].dst] = i;
+			to[F[i].dst] = i;
+		}
+		for (int k = 0; k < 3; k++)
+			for (int j = 0; j < F[i].s[k].n && j < 4; j++)
+				if (F[i].s[k].c[j].base >= 0)
+					to[F[i].s[k].c[j].base] = i;
+	}
+	for (int j = 0; out && j < out->n; j++)
+		if (out->c[j].base >= 0)
+			to[out->c[j].base] = nF + 1;
+	for (int i = 0; i < nF; i++) {
+		int b = F[i].dst;
+		if (b < 0 || !in_r(b) || from[b] != i)
+			continue;
+		int n = G.b[b].n <= 2 ? 2 : 4, r = 0;
+		for (;; r += 2) {
+			int ok = 1;
+			for (int k = 0; k < n; k++)
+				ok &= r + k < 120 && freeat[r + k] <= i;
+			if (ok)
+				break;
+			if (r >= 120)
+				vcg_error(F[i].loc, "more values live at once than the r registers hold");
+		}
+		G.b[b].reg = r;
+		for (int k = 0; k < n; k++)
+			freeat[r + k] = to[b] + 1;
+	}
 }
 
 static int first_def(int t)
@@ -3512,6 +4325,62 @@ static int last_use(int t, const val *out)
 		if (out->c[j].base == t)
 			last = nF;
 	return last;
+}
+
+/* The temporary to move to r registers when instruction bad finds i0-i2
+ * full: of the evaluated program's (the first nb0 bases, not the legaliser's)
+ * the one live across it longest. -1 if there is none. */
+static int pick_victim(int nb0, int bad, const val *out)
+{
+	int victim = -1, best = -1;
+	for (int t = 0; t < nb0; t++) {
+		if (G.b[t].kind != B_TEMP)
+			continue;
+		int fd = first_def(t), lu = last_use(t, out);
+		if (fd < 0 || fd >= bad || lu <= bad)
+			continue;
+		if (lu - fd > best) {
+			best = lu - fd;
+			victim = t;
+		}
+	}
+	return victim;
+}
+
+/* Vertex programs: legalise and allocate, moving temporaries to r registers
+ * one by one while i0-i2 don't hold everything. */
+static void vertex_regs(vcg_loc loc)
+{
+	static base save[MAXB];
+	static int spilled[MAXB], lane[MAXB];
+	int nb0 = G.nb, ncn0 = G.ncn;
+	memcpy(save, G.b, sizeof(base) * (size_t)nb0);
+	memset(spilled, 0, sizeof(spilled));
+	for (int attempt = 0;; attempt++) {
+		G.nb = nb0;
+		G.ncn = ncn0;
+		memcpy(G.b, save, sizeof(base) * (size_t)nb0);
+		for (int i = 0; i < nb0; i++)
+			if (spilled[i])
+				G.b[i].kind = B_SPILL;
+		nF = 0;
+		pred_forget();
+		pnext = 0;
+		vertex_legalize();
+		merge_repeats();
+		assign_r(NULL);
+		if (alloc_try(NULL, 0, lane) < 0)
+			return;
+		if (alloc_try(NULL, 1, lane) < 0) {
+			lane_rewrite(lane);
+			return;
+		}
+		int bad = alloc_try(NULL, 0, lane), v = pick_victim(nb0, bad, NULL);
+		if (v < 0 || attempt > 200)
+			vcg_error(bad < nF ? F[bad].loc : loc, "more values live at once than the internal registers i0-i2 hold, "
+			                                       "and none can be moved to r registers here");
+		spilled[v] = 1;
+	}
 }
 
 /* ---- the entry function -------------------------------------------------------- */
@@ -3571,27 +4440,25 @@ static int sem_index(const char *s, const char *name)
 	return atoi(s + l);
 }
 
-/* struct parameter: uniform members become uniforms NAME.member */
-static void bind_struct_uniform(const vcg_param *p, int i)
+/* member j's semantic: its own, or the struct's plus its place (TEXCOORD2 for
+ * three members: TEXCOORD2, 3, 4) */
+static void member_sem(const vcg_struct *st, int j, const char *sem, char *o, size_t ol)
 {
-	const vcg_struct *st = &G.u->structs[p->type.sidx];
-	if (G.nsv == 16)
-		vcg_error(p->loc, "too many struct parameters");
-	snprintf(G.sv[G.nsv].name, sizeof(G.sv[G.nsv].name), "%s", p->name);
-	G.sv[G.nsv++].sidx = p->type.sidx;
-	for (int j = 0; j < st->nm; j++) {
-		char nm[140];
-		snprintf(nm, sizeof(nm), "%s.%s", p->name, st->m[j].name);
-		if (strlen(nm) >= 64)
-			vcg_error(p->loc, "name %s is too long", nm);
-		if (st->m[j].type.base == TY_SAMPLER2D || st->m[j].type.base == TY_SAMPLER_OTHER)
-			vcg_error(st->loc, "samplers inside structs are not supported");
-		set_var(nm, uniform_val(nm, st->m[j].type, i * 64 + j, p->loc), p->loc);
-	}
+	char s[40];
+	upper(s, sizeof(s), sem);
+	int first = sem_index(s, "TEXCOORD");
+	if (st->m[j].sem[0])
+		snprintf(o, ol, "%s", st->m[j].sem);
+	else if (first >= 0)
+		snprintf(o, ol, "TEXCOORD%d", first + j);
+	else if (sem[0] && j == 0)
+		snprintf(o, ol, "%s", sem);
+	else
+		vcg_error(st->loc, "member %s of struct %s needs a semantic", st->m[j].name, st->name);
 }
 
 /* an out parameter (or struct member) with semantic sem: a vertex output */
-static void add_output(const char *var_name, vcg_type ty, const char *sem, vcg_loc loc)
+static void add_output(const char *var_name, int member, vcg_type ty, const char *sem, vcg_loc loc)
 {
 	char s[40];
 	int idx;
@@ -3603,7 +4470,7 @@ static void add_output(const char *var_name, vcg_type ty, const char *sem, vcg_l
 	O->loc = loc;
 	if (!sem[0])
 		vcg_error(loc, "output %s needs a semantic (POSITION, COLOR, TEXCOORD0-9 or PSIZE)", var_name);
-	if (ty.rows || ty.base == TY_INT || ty.base == TY_BOOL || ty.base == TY_STRUCT || ty.base == TY_SAMPLER2D ||
+	if (ty.arr || ty.rows || ty.base == TY_INT || ty.base == TY_BOOL || ty.base == TY_STRUCT || ty.base == TY_SAMPLER2D ||
 	    ty.base == TY_SAMPLER_OTHER || ty.base == TY_VOID)
 		vcg_error(loc, "output %s must be float, half or fixed (1-4 components)", var_name);
 	if (sem_index(s, "POSITION") == 0) {
@@ -3614,15 +4481,10 @@ static void add_output(const char *var_name, vcg_type ty, const char *sem, vcg_l
 	} else if (sem_index(s, "COLOR") == 0) {
 		O->kind = 1;
 		snprintf(O->sname, sizeof(O->sname), "color0");
-		if (ty.n != 4)
-			vcg_error(loc, "the COLOR output must be a float4 (no sample shows another size)");
 	} else if ((idx = sem_index(s, "TEXCOORD")) >= 0 && idx <= 9) {
 		O->kind = 2;
 		O->index = idx;
 		snprintf(O->sname, sizeof(O->sname), "texcoord%d", idx);
-		if (ty.n != 2 && ty.n != 4)
-			vcg_error(loc, "texcoord outputs have 2 or 4 components (no sample shows another size); use a float2 or "
-			               "float4");
 	} else if (sem_index(s, "PSIZE") == 0) {
 		O->kind = 3;
 		snprintf(O->sname, sizeof(O->sname), "psize");
@@ -3631,36 +4493,152 @@ static void add_output(const char *var_name, vcg_type ty, const char *sem, vcg_l
 	} else
 		vcg_error(loc, "vertex output semantic %s is not supported (POSITION, COLOR, TEXCOORD0-9, PSIZE; no sample "
 		               "shows COLOR1, FOG or clip planes)", sem);
-	O->n = ty.n;
+	/* Sony's samples only show texcoords of 2 and 4 components and colors of
+	 * 4: smaller ones are filled up */
+	O->tn = ty.n;
+	O->n = O->kind == 1 ? 4 : O->kind == 2 ? (ty.n <= 2 ? 2 : 4) : ty.n;
+	O->member = member;
 	for (int k = 0; k < G.nvo; k++)
 		if (!strcmp(G.vo[k].sname, O->sname))
 			vcg_error(loc, "two outputs use %s", sem);
 	snprintf(O->var, sizeof(O->var), "%s", var_name);
-	set_var(var_name, vconst(0, ty.n), loc);
-	G.vars[G.nvars - 1].out = G.nvo + 1;
 	G.nvo++;
 }
 
 /* attribute semantic codes from the SDK's SceGxmParameterSemantic (vitasdk
  * headers): POSITION 11, TEXCOORD 14 as in vita-shader-collection's files */
-static int attr_semantic(const char *sem, vcg_loc loc)
+static int attr_semantic(const char *sem, int *index, vcg_loc loc)
 {
 	static const struct { const char *n; int code; } t[] = {
-		{ "POSITION", 11 }, { "TEXCOORD", 14 }, { "NORMAL", 9 }, { "COLOR", 6 },
+		{ "POSITION", 11 }, { "TEXCOORD", 14 }, { "NORMAL", 9 }, { "COLOR", 6 }, { "TANGENT", 13 }, { "BINORMAL", 3 },
+		{ "BLENDINDICES", 4 }, { "BLENDWEIGHT", 5 }, { "DIFFUSE", 7 }, { "FOGCOORD", 8 }, { "POINTSIZE", 10 },
+		{ "PSIZE", 10 }, { "SPECULAR", 12 }, { "ATTR", 1 },
 	};
 	char s[40];
+	*index = 0;
 	if (!sem[0])
 		return 0;
 	upper(s, sizeof(s), sem);
 	for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
 		int idx = sem_index(s, t[i].n);
-		if (idx == 0)
-			return t[i].code;
-		if (idx > 0)
-			vcg_error(loc, "attribute semantic %s: only index 0 is supported (the parameter table's semantic "
-			               "index is always 0 in the samples)", sem);
+		if (idx < 0)
+			continue;
+		if (idx > 15)
+			vcg_error(loc, "attribute semantic %s: the index goes up to 15", sem);
+		*index = idx;
+		return t[i].code;
 	}
-	vcg_error(loc, "attribute semantic %s is not supported (POSITION, TEXCOORD, NORMAL, COLOR, or none)", sem);
+	vcg_error(loc, "attribute semantic %s is not one the parameter table has", sem);
+}
+
+/* a vertex attribute, or a struct of them (named NAME.member) */
+static val attribute(const char *name, vcg_type ty, const char *sem, int order, vcg_loc loc)
+{
+	if (ty.base == TY_STRUCT && !ty.arr) {
+		const vcg_struct *st = &G.u->structs[ty.sidx];
+		val v = new_agg(A_STRUCT, ty.sidx, st->nm);
+		for (int j = 0; j < st->nm; j++) {
+			char nm[140];
+			snprintf(nm, sizeof(nm), "%s.%s", name, st->m[j].name);
+			if (strlen(nm) >= 64)
+				vcg_error(loc, "name %s is too long", nm);
+			val x = attribute(nm, st->m[j].type, st->m[j].sem, order + j, loc);
+			G.ag[v.agg - 1].m[j] = x;
+		}
+		return v;
+	}
+	if (ty.arr || ty.rows || ty.base == TY_INT || ty.base == TY_BOOL || ty.base == TY_SAMPLER2D || ty.base == TY_STRUCT ||
+	    ty.base == TY_SAMPLER_OTHER)
+		vcg_error(loc, "attribute %s must be float, half or fixed with 1-4 components (f32 in memory)", name);
+	char nm[64];
+	code_name(name, nm, sizeof(nm));
+	int b = new_base(B_INPUT, ty.n, nm, loc);
+	snprintf(G.b[b].decl, sizeof(G.b[b].decl), "%s", name);
+	snprintf(G.b[b].sem, sizeof(G.b[b].sem), "attr");
+	G.b[b].order = order;
+	G.b[b].asem = attr_semantic(sem, &G.b[b].asemi, loc);
+	return vbase(b);
+}
+
+/* a fragment shader's input, or a struct of them */
+static val varying(const char *name, vcg_type ty, const char *sem, int order, int member, vcg_loc loc)
+{
+	char hw[16], why[160], nm[140];
+	if (ty.base == TY_STRUCT && !ty.arr) {
+		const vcg_struct *st = &G.u->structs[ty.sidx];
+		val v = new_agg(A_STRUCT, ty.sidx, st->nm);
+		for (int j = 0; j < st->nm; j++) {
+			char s[40];
+			member_sem(st, j, sem, s, sizeof(s));
+			snprintf(nm, sizeof(nm), "%s.%s", name, st->m[j].name);
+			val x = varying(nm, st->m[j].type, s, order + j, 1, loc);
+			G.ag[v.agg - 1].m[j] = x;
+		}
+		return v;
+	}
+	if (!sem[0])
+		vcg_error(loc, "input %s needs a semantic (TEXCOORD0-9, COLOR or WPOS) or 'uniform'", name);
+	if (!sem_input(sem, hw, sizeof(hw))) {
+		snprintf(why, sizeof(why), "semantic %.40s (%.40s) is not a fragment input vcg supports (TEXCOORD0-9, COLOR, WPOS)",
+		         sem, name);
+		if (member) /* a struct shared with the vertex shader: fine until it is read */
+			return bad_val(why);
+		vcg_error(loc, "%s", why);
+	}
+	if (ty.arr || ty.rows || ty.base == TY_INT || ty.base == TY_BOOL || ty.base == TY_STRUCT)
+		vcg_error(loc, "input %s must be float, half or fixed (1-4 components)", name);
+	for (int j = 0; j < G.nb; j++)
+		if (G.b[j].kind == B_INPUT && !strcmp(G.b[j].sem, hw))
+			vcg_error(loc, "two inputs use %s", sem);
+	code_name(name, nm, 64);
+	/* color0 and wpos always have four; the rest is never referenced */
+	int b = new_base(B_INPUT, strncmp(hw, "texcoord", 8) ? 4 : ty.n, nm, loc);
+	snprintf(G.b[b].sem, sizeof(G.b[b].sem), "%s", hw);
+	G.b[b].order = order;
+	return bcast(vbase(b), ty.n, loc);
+}
+
+/* static globals the shader may write, before anything else runs */
+static void bind_globals(const vcg_unit *u)
+{
+	for (int i = 0; i < u->nglobals; i++) {
+		const vcg_global *g = &u->globals[i];
+		if (!g->is_var)
+			continue;
+		set_var(g->name, g->init ? init_val(g->init, g->type) : zero_val(g->type, g->loc), g->loc);
+		G.vars[G.nvars - 1].esc = G.vars[G.nvars - 1].global = 1;
+		G.nglobv = G.nvars;
+		G.scope = G.nvars;
+	}
+	G.scope = 0;
+}
+
+/* the entry's out parameter (or result) as outputs, one per member */
+static void outputs(const char *name, vcg_type ty, const char *sem, vcg_loc loc)
+{
+	if (ty.base != TY_STRUCT || ty.arr) {
+		add_output(name, -1, ty, sem, loc);
+		return;
+	}
+	const vcg_struct *st = &G.u->structs[ty.sidx];
+	for (int j = 0; j < st->nm; j++) {
+		char s[40];
+		member_sem(st, j, sem, s, sizeof(s));
+		add_output(name, j, st->m[j].type, s, loc);
+	}
+}
+
+/* output O's value from v, the variable (or result) that holds it */
+static val output_value(const vout *O, val v)
+{
+	if (O->member >= 0)
+		v = G.ag[v.agg - 1].m[O->member];
+	v = bcast(to_float(v, O->loc), O->tn, O->loc);
+	for (int l = O->tn; l < O->n; l++) {
+		v.c[l] = vconst(O->kind == 1 && l == 3 ? 1.0f : 0.0f, 1).c[0];
+		v.n = O->n;
+	}
+	return v;
 }
 
 /* nosched where a value in i0-i3 crosses the next gap, and no more (Sony's
@@ -3680,12 +4658,13 @@ static void vertex_sched(int *nosched, int *nop)
 		const irop *e = &F[i];
 		unsigned rm = e->op == O_DP4 ? 0xfu : e->mask;
 		int ns = e->op == O_MAD ? 3 : e->op == O_MOV || e->op == O_RCP || e->op == O_DP4 ? 1 : 2;
-		for (int k = 0; k < ns; k++)
+		for (int k = 0; k < ns + (e->op == O_PMOV); k++)
 			for (int l = 0; l < 4; l++) {
-				int b = e->s[k].c[l].base;
-				if (!(rm >> l & 1) || l >= e->s[k].n || b < 0 || G.b[b].kind != B_TEMP)
+				/* a predicated move also keeps what it would overwrite */
+				int keep = k == ns, b = keep ? e->dst : e->s[k].c[l].base;
+				if (!(rm >> l & 1) || (!keep && l >= e->s[k].n) || b < 0 || G.b[b].kind != B_TEMP)
 					continue;
-				int w = wr[G.b[b].reg][e->s[k].c[l].ch];
+				int w = wr[G.b[b].reg][keep ? l : e->s[k].c[l].ch];
 				for (int g = w; g >= 0 && g < i; g++) {
 					if (g == 0)
 						*nop = 1;
@@ -3693,7 +4672,7 @@ static void vertex_sched(int *nosched, int *nop)
 						nosched[g - 1] = 1;
 				}
 			}
-		if (e->dst >= 0)
+		if (e->dst >= 0 && G.b[e->dst].kind == B_TEMP)
 			for (int l = 0; l < 4; l++)
 				if (e->mask >> l & 1)
 					wr[G.b[e->dst].reg][l] = i;
@@ -3717,69 +4696,27 @@ static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const
 		const vcg_param *p = &f->params[i];
 		if (p->type.base == TY_SAMPLER2D || p->type.base == TY_SAMPLER_OTHER)
 			vcg_error(p->loc, "vertex shaders can't read textures here (no sample does)");
-		if (p->type.base == TY_STRUCT) {
-			const vcg_struct *st = &G.u->structs[p->type.sidx];
-			if (p->uniform) {
-				bind_struct_uniform(p, i);
-				continue;
-			}
-			if (!p->is_out)
-				vcg_error(p->loc, "a struct of vertex attributes is not supported; pass each attribute as its own "
-				                  "parameter");
-			/* members take their own semantic, or the parameter's plus their
-			 * position (TEXCOORD2 for three members: TEXCOORD2, 3, 4) */
-			char base_sem[40];
-			upper(base_sem, sizeof(base_sem), p->sem);
-			int bidx = sem_index(base_sem, "TEXCOORD");
-			if (G.nsv == 16)
-				vcg_error(p->loc, "too many struct parameters");
-			snprintf(G.sv[G.nsv].name, sizeof(G.sv[G.nsv].name), "%s", p->name);
-			G.sv[G.nsv++].sidx = p->type.sidx;
-			for (int j = 0; j < st->nm; j++) {
-				char nm[140], sem[40];
-				snprintf(nm, sizeof(nm), "%s.%s", p->name, st->m[j].name);
-				if (strlen(nm) >= 64)
-					vcg_error(p->loc, "name %s is too long", nm);
-				if (st->m[j].sem[0])
-					snprintf(sem, sizeof(sem), "%s", st->m[j].sem);
-				else if (bidx >= 0)
-					snprintf(sem, sizeof(sem), "TEXCOORD%d", bidx + j);
-				else if (p->sem[0] && j == 0)
-					snprintf(sem, sizeof(sem), "%s", p->sem);
-				else
-					vcg_error(st->loc, "member %s of %s needs a semantic", st->m[j].name, p->name);
-				add_output(nm, st->m[j].type, sem, p->loc);
-			}
-			continue;
-		}
 		if (p->is_out) {
 			if (p->uniform)
 				vcg_error(p->loc, "an output can't be a uniform");
-			add_output(p->name, p->type, p->sem, p->loc);
+			outputs(p->name, p->type, p->sem, p->loc);
+			set_var(p->name, zero_val(p->type, p->loc), p->loc);
+			G.vars[G.nvars - 1].esc = 1;
 			continue;
 		}
-		if (p->uniform) {
-			set_var(p->name, uniform_val(p->name, p->type, i * 64, p->loc), p->loc);
-			continue;
-		}
-		if (p->type.rows || p->type.base == TY_INT || p->type.base == TY_BOOL)
-			vcg_error(p->loc, "attribute %s must be float, half or fixed with 1-4 components (f32 in memory)", p->name);
-		char nm[72];
-		snprintf(nm, sizeof(nm), reg_like(p->name) ? "_%s" : "%s", p->name);
-		int b = new_base(B_INPUT, p->type.n, nm, p->loc);
-		snprintf(G.b[b].sem, sizeof(G.b[b].sem), "attr");
-		G.b[b].order = i;
-		G.b[b].asem = attr_semantic(p->sem, p->loc);
-		set_var(p->name, vbase(b), p->loc);
+		set_var(p->name, p->uniform ? uniform_val(p->name, p->type, i * 64, p->loc)
+		                            : attribute(p->name, p->type, p->sem, i * 64, p->loc), p->loc);
 	}
-	int ret_out = f->ret.base != TY_VOID;
-	if (ret_out) {
+	int ret_out = f->ret.base != TY_VOID, first_ret = G.nvo;
+	if (ret_out && f->ret.base == TY_STRUCT)
+		outputs("<result>", f->ret, f->sem, floc);
+	else if (ret_out) {
 		char s[40];
 		upper(s, sizeof(s), f->sem);
 		if (sem_index(s, "POSITION") != 0)
-			vcg_error(floc, "a vertex shader returns void (outputs as out parameters) or a float4 with the POSITION "
-			                "semantic");
-		if (f->ret.rows || f->ret.n != 4 || f->ret.base == TY_STRUCT || f->ret.base == TY_SAMPLER2D)
+			vcg_error(floc, "a vertex shader returns void (outputs as out parameters), a struct of outputs, or a "
+			                "float4 with the POSITION semantic");
+		if (f->ret.rows || f->ret.n != 4 || f->ret.base == TY_SAMPLER2D)
 			vcg_error(floc, "the POSITION result must be a float4");
 	}
 
@@ -3788,21 +4725,28 @@ static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const
 	if (ret_out)
 		G.ret = fold_returns(0, floc, f->name);
 	for (int k = 0; k < G.nvo; k++) {
-		var *x = find_var(G.vo[k].var);
-		unsigned full = (1u << G.vo[k].n) - 1;
-		if (!x || (x->wmask & full) != full) {
-			int l = 0;
-			while (x && (x->wmask >> l & 1))
-				l++;
-			if (!x || !x->wmask)
-				vcg_error(G.vo[k].loc, "output %s is never written", G.vo[k].var);
-			vcg_error(G.vo[k].loc, "output %s: component .%c is never written", G.vo[k].var, "xyzw"[l]);
+		vout *O = &G.vo[k];
+		if (ret_out && k >= first_ret) {
+			O->v = output_value(O, G.ret);
+			continue;
 		}
-		G.vo[k].v = x->v;
+		var *x = find_var(O->var);
+		unsigned full = (1u << O->tn) - 1, got = (unsigned)(x->wmask >> (O->member > 0 ? 4 * O->member : 0));
+		if ((got & full) != full) {
+			char nm[140];
+			int l = 0;
+			snprintf(nm, sizeof(nm), "%s%s%s", O->var, O->member >= 0 ? "." : "",
+			         O->member >= 0 ? G.u->structs[G.ag[x->v.agg - 1].sidx].m[O->member].name : "");
+			while (got >> l & 1)
+				l++;
+			if (!(got & full))
+				vcg_error(O->loc, "output %s is never written", nm);
+			vcg_error(O->loc, "output %s: component .%c is never written", nm, "xyzw"[l]);
+		}
+		O->v = output_value(O, x->v);
 	}
-	if (ret_out) {
-		vcg_type t4 = f->ret;
-		add_output("<result>", t4, "POSITION", floc);
+	if (ret_out && f->ret.base != TY_STRUCT) {
+		add_output("<result>", -1, f->ret, "POSITION", floc);
 		G.vo[G.nvo - 1].v = bcast(G.ret, 4, floc);
 	}
 	int have_pos = 0;
@@ -3828,9 +4772,7 @@ static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const
 	dead_code();
 	fuse_mad();
 	dead_code();
-	vertex_legalize();
-	merge_repeats();
-	alloc_regs(NULL);
+	vertex_regs(floc);
 	{
 		int w = 0;
 		for (int i = 0; i < nF; i++) {
@@ -3861,9 +4803,14 @@ static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const
 			order[no++] = i;
 	qsort(order, (size_t)no, sizeof(int), cmp_order);
 	for (int i = 0; i < no; i++) {
-		sb(&s, ".attribute %s %d", G.b[order[i]].name, G.b[order[i]].n);
-		if (G.b[order[i]].asem)
-			sb(&s, " semantic=%d", G.b[order[i]].asem);
+		const base *b = &G.b[order[i]];
+		sb(&s, ".attribute %s %d", b->name, b->n);
+		if (b->asem)
+			sb(&s, " semantic=%d", b->asem);
+		if (b->asemi)
+			sb(&s, " semantic_index=%d", b->asemi);
+		if (strcmp(b->name, b->decl))
+			sb(&s, " name=%s", b->decl);
 		sb(&s, "\n");
 	}
 	/* uniforms: 4-word ones (vec3, vec4, matrices) first, then vec2, then
@@ -3874,10 +4821,18 @@ static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const
 		if (G.b[i].kind == B_UNIFORM && !G.b[i].parent && G.b[i].used)
 			order[no++] = i;
 	qsort(order, (size_t)no, sizeof(int), cmp_uniform);
+	int scalars = 0;
+	for (int i = 0; i < no; i++)
+		scalars += G.b[order[i]].n == 1 && !G.b[order[i]].rows;
 	for (int i = 0; i < no; i++) {
-		sb(&s, ".uniform %s %d", G.b[order[i]].decl, G.b[order[i]].n);
+		char code[64];
+		sb(&s, ".uniform %s %d", param_name(order[i], code, sizeof(code)), G.b[order[i]].n);
 		if (G.b[order[i]].rows)
 			sb(&s, " array=%d", G.b[order[i]].rows);
+		if (G.b[order[i]].n == 1 && (scalars > 1 || G.b[order[i]].rows))
+			sb(&s, " align=2"); /* operands name even registers only */
+		if (strcmp(code, G.b[order[i]].decl))
+			sb(&s, " name=%s", G.b[order[i]].decl);
 		sb(&s, "\n");
 	}
 	for (int i = 0; i < G.nb; i++)
@@ -3907,7 +4862,8 @@ static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const
 	for (int i = 0; i < nF; i++) {
 		char line[320];
 		inst_text(line, sizeof(line), &F[i]);
-		sb(&s, "\t%s skipinv%s\n", line, nosched[i] ? " nosched" : "");
+		/* tst carries it as bit 54, as in fragment programs */
+		sb(&s, "\t%s skipinv%s\n", line, !nosched[i] ? "" : F[i].op == O_TST ? " u54=1" : " nosched");
 	}
 	/* Sony: every vertex program ends with this word (meaning unknown) */
 	sb(&s, "\tspec u58_55=6 category=2 u51_0=0x75000a0200000\n");
@@ -4008,9 +4964,10 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 	G.cn[C_FALSE].kind = G.cn[C_TRUE].kind = C_CONST;
 	G.cn[C_TRUE].k = 1;
 	G.path = G.alive = G.callpath = C_TRUE;
+	G.callalive = C_TRUE;
 	G.killc = C_FALSE;
 	const vcg_func *f = pick_entry(u, opt ? opt->entry : NULL);
-	G.entry = f;
+	G.entry = G.fn = f;
 	vcg_loc floc = f->loc;
 	int is_vertex = 0;
 	const char *extra[64];
@@ -4035,6 +4992,10 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 		char s[40];
 		upper(s, sizeof(s), f->sem);
 		is_vertex = sem_index(s, "POSITION") == 0;
+		for (int j = 0; f->ret.base == TY_STRUCT && j < u->structs[f->ret.sidx].nm; j++) {
+			upper(s, sizeof(s), u->structs[f->ret.sidx].m[j].sem);
+			is_vertex |= sem_index(s, "POSITION") == 0;
+		}
 		for (int i = 0; i < f->nparams && !is_vertex; i++) {
 			const vcg_param *p = &f->params[i];
 			upper(s, sizeof(s), p->sem);
@@ -4052,18 +5013,17 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 			if (!strcmp(t->pragmas[i], "fragment"))
 				is_vertex = 0;
 	}
+	G.is_vertex = is_vertex;
+	bind_globals(u);
 	if (is_vertex)
 		return gen_vertex(f, extra, nextra, opt);
 
 	/* parameters */
 	for (int i = 0; i < f->nparams; i++) {
 		const vcg_param *p = &f->params[i];
-		if (p->is_out)
-			vcg_error(p->loc, "out parameters are not supported in fragment shaders yet; return the color with : COLOR");
-		if (p->type.base == TY_STRUCT) {
-			if (!p->uniform)
-				vcg_error(p->loc, "a struct parameter must be a uniform (fragment inputs are passed one by one)");
-			bind_struct_uniform(p, i);
+		if (p->is_out) {
+			set_var(p->name, zero_val(p->type, p->loc), p->loc);
+			G.vars[G.nvars - 1].esc = 1;
 			continue;
 		}
 		if (p->type.base == TY_SAMPLER2D) {
@@ -4072,45 +5032,56 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 		}
 		if (p->type.base == TY_SAMPLER_OTHER)
 			vcg_error(p->loc, "only sampler2D is supported");
-		if (p->uniform) {
-			set_var(p->name, uniform_val(p->name, p->type, i, p->loc), p->loc);
+		set_var(p->name, p->uniform ? uniform_val(p->name, p->type, p->type.base == TY_STRUCT ? i * 64 : i, p->loc)
+		                            : varying(p->name, p->type, p->sem, i * 64, 0, p->loc), p->loc);
+	}
+	/* the color: the result, an out parameter, or a struct with it */
+	const char *cname = NULL;
+	int cmember = -1;
+	vcg_type cty = f->ret;
+	for (int i = -1; i < f->nparams; i++) {
+		vcg_type ty = i < 0 ? f->ret : f->params[i].type;
+		const char *sem = i < 0 ? f->sem : f->params[i].sem;
+		if (i < 0 ? ty.base == TY_VOID : !f->params[i].is_out)
 			continue;
+		int nm = ty.base == TY_STRUCT ? u->structs[ty.sidx].nm : 1;
+		for (int j = 0; j < nm; j++) {
+			char s[40];
+			if (ty.base == TY_STRUCT)
+				member_sem(&u->structs[ty.sidx], j, sem, s, sizeof(s));
+			else
+				snprintf(s, sizeof(s), "%s", sem);
+			upper(s, sizeof(s), s);
+			if (s[0] && sem_index(s, "COLOR") != 0)
+				vcg_error(i < 0 ? floc : f->params[i].loc,
+				          "a fragment shader's result must have the COLOR semantic (no depth and no second color)");
+			if (cname)
+				vcg_error(floc, "a fragment shader has one color");
+			cname = i < 0 ? "" : f->params[i].name;
+			cmember = ty.base == TY_STRUCT ? j : -1;
+			cty = ty.base == TY_STRUCT ? u->structs[ty.sidx].m[j].type : ty;
 		}
-		char sem[16];
-		if (!p->sem[0])
-			vcg_error(p->loc, "input %s needs a semantic (TEXCOORD0-9, COLOR or WPOS) or 'uniform'", p->name);
-		if (!sem_input(p->sem, sem, sizeof(sem)))
-			vcg_error(p->loc, "semantic %s is not a fragment input vcg supports (TEXCOORD0-9, COLOR, WPOS)", p->sem);
-		if (p->type.rows || p->type.base == TY_INT || p->type.base == TY_BOOL)
-			vcg_error(p->loc, "input %s must be float, half or fixed (1-4 components)", p->name);
-		for (int j = 0; j < G.nb; j++)
-			if (G.b[j].kind == B_INPUT && !strcmp(G.b[j].sem, sem))
-				vcg_error(p->loc, "two inputs use %s", p->sem);
-		char nm[72];
-		snprintf(nm, sizeof(nm), reg_like(p->name) ? "_%s" : "%s", p->name);
-		int b = new_base(B_INPUT, p->type.n, nm, p->loc);
-		snprintf(G.b[b].sem, sizeof(G.b[b].sem), "%s", sem);
-		G.b[b].order = i;
-		/* 1- and 3-component varyings don't exist in gxptool's short form yet:
-		 * read 2 or 4 (the unused component is never referenced) */
-		set_var(p->name, bcast(vbase(b), p->type.n, p->loc), p->loc);
 	}
-	if (f->ret.base == TY_VOID || f->ret.rows || f->ret.n != 4 || f->ret.base == TY_SAMPLER2D)
-		vcg_error(floc, "the entry function must return a float4 (or half4/fixed4) color");
-	if (f->sem[0]) {
-		char s[40];
-		snprintf(s, sizeof(s), "%s", f->sem);
-		for (char *q = s; *q; q++)
-			if (*q >= 'a' && *q <= 'z')
-				*q -= 32;
-		if (strcmp(s, "COLOR") && strcmp(s, "COLOR0"))
-			vcg_error(floc, "the entry function's result must have the COLOR semantic");
-	}
+	if (!cname || cty.arr || cty.rows || cty.base == TY_SAMPLER2D || cty.base == TY_STRUCT || cty.base == TY_VOID)
+		vcg_error(floc, "the entry function must return a color (float4 : COLOR)");
 
 	G.scope = 0;
 	exec(f->body);
-	G.ret = fold_returns(0, floc, f->name);
-	val out = bcast(to_float(G.ret, floc), 4, floc);
+	if (cname[0])
+		G.ret = find_var(cname)->v;
+	else
+		G.ret = fold_returns(0, floc, f->name);
+	if (cmember >= 0) {
+		if (!is_struct(&G.ret))
+			vcg_error(floc, "%s must return struct %s", f->name, u->structs[f->ret.sidx].name);
+		G.ret = G.ag[G.ret.agg - 1].m[cmember];
+	}
+	/* fewer than four components: the rest is 0, and 1 for alpha */
+	G.ret = bcast(to_float(G.ret, floc), cty.n, floc);
+	val out = vconst(0, 4);
+	out.c[3].k = 1;
+	for (int i = 0; i < cty.n; i++)
+		out.c[i] = G.ret.c[i];
 	G.has_kill = G.killc != C_FALSE;
 
 	G.roots[0] = out;
@@ -4228,7 +5199,7 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 					out = materialize(out, 0xf, floc);
 			}
 		}
-		assign_r();
+		assign_r(&out);
 		static int lane[MAXB];
 		int bad = alloc_try(&out, 0, lane);
 		if (bad < 0)
@@ -4242,18 +5213,7 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 		bad = alloc_try(&out, 0, lane);
 		/* the victim: a temporary from the evaluated program (not one the
 		 * legaliser made) that is live across instruction bad */
-		int victim = -1, best = -1;
-		for (int t = 0; t < nb0; t++) {
-			if (G.b[t].kind != B_TEMP)
-				continue;
-			int fd = first_def(t), lu = last_use(t, &out);
-			if (fd < 0 || fd >= bad || lu <= bad)
-				continue;
-			if (lu - fd > best) {
-				best = lu - fd;
-				victim = t;
-			}
-		}
+		int victim = pick_victim(nb0, bad, &out);
 		if (victim < 0 || attempt > 200) {
 			if (getenv("VCG_DEBUG"))
 				for (int j = 0; j < nF; j++)
@@ -4289,6 +5249,15 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 	sb(&s, "; Generated by vcg from %s. Edit the source, not this file.\n",
 	   opt && opt->source_name ? opt->source_name : "a Cg source");
 	sb(&s, ".shader fragment\n");
+	/* GXP 1.5 describes each sampler in a block whose layout for two is
+	 * unknown; 1.4 has none, and the Vita takes both */
+	int nused = 0, version = 0;
+	for (int i = 0; i < G.nsmp; i++)
+		nused += G.smp[i].used;
+	for (int i = 0; i < nextra; i++)
+		version |= !strncmp(extra[i], ".gxp ", 5);
+	if (nused > 1 && !version)
+		sb(&s, ".gxp 1.4\n");
 	for (int i = 0; i < nextra; i++)
 		sb(&s, "%s\n", extra[i]);
 	if (nextra)
@@ -4299,10 +5268,18 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 		if (G.b[i].kind == B_UNIFORM && !G.b[i].parent && G.b[i].used)
 			order[no++] = i;
 	qsort(order, (size_t)no, sizeof(int), cmp_order);
+	int scalars = 0;
+	for (int i = 0; i < no; i++)
+		scalars += G.b[order[i]].n == 1 && !G.b[order[i]].rows;
 	for (int i = 0; i < no; i++) {
-		sb(&s, ".uniform %s %d", G.b[order[i]].decl, G.b[order[i]].n);
+		char code[64];
+		sb(&s, ".uniform %s %d", param_name(order[i], code, sizeof(code)), G.b[order[i]].n);
 		if (G.b[order[i]].rows)
 			sb(&s, " array=%d", G.b[order[i]].rows);
+		if (G.b[order[i]].n == 1 && (scalars > 1 || G.b[order[i]].rows))
+			sb(&s, " align=2"); /* operands name even registers only */
+		if (strcmp(code, G.b[order[i]].decl))
+			sb(&s, " name=%s", G.b[order[i]].decl);
 		sb(&s, "\n");
 	}
 	int sorder[16], ns = 0;

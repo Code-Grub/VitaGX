@@ -240,19 +240,26 @@ What vcg understands:
 
 - **Shaders:** fragment shaders (inputs `TEXCOORD0`-`9`, `COLOR`, `WPOS`)
   and vertex shaders (attributes, `POSITION`, `COLOR`, `TEXCOORD`, `PSIZE`
-  outputs, `float4x4` uniforms, structs of uniforms and outputs).
-- **Types:** `float` to `float4`, `float4x4`, `sampler2D`, and `bool` /
-  `int` values. `half` and `fixed` are accepted and computed as float.
+  outputs), with inputs and outputs one by one or in structs.
+- **Types:** `float` to `float4`, matrices, structs, arrays, `sampler2D`,
+  and `bool` / `int` values. `half` and `fixed` are accepted and computed
+  as float.
 - **Code:** the usual operators, swizzles and constructors, `if`/`else`,
   `?:`, comparisons, `&&`/`||`/`!`, `for`/`while`/`do` loops with a count
   known at compile time, `break`, `continue`, `return` inside `if`,
-  `discard`, helper functions (inlined), `static const`, and the
+  `discard`, helper functions (inlined) with `out` and `inout` parameters,
+  `static` globals the shader can write, and the
   preprocessor (`#define`, `#if`, `#include` and friends).
 - **Built-ins:** `tex2D` (also at computed coordinates), `mul`, `dot`,
   `cross`, `min`, `max`, `clamp`, `saturate`, `lerp`, `step`,
   `smoothstep`, `abs`, `sign`, `frac`, `floor`, `ceil`, `rcp`, `rsqrt`,
   `sqrt`, `exp`, `exp2`, `log`, `log2`, `pow`, `sin`, `cos`, `tan`,
-  `normalize`, `length`, `distance`, `reflect`, `any`, `all`.
+  `asin`, `acos`, `atan`, `atan2`, `fmod`, `trunc`, `transpose`, `normalize`, `length`, `distance`, `reflect`, `any`, `all`.
+
+That covers a good part of what ports are written with: of 281 shaders
+from four public Vita ports and vitaGL's samples, 228 compile and give the
+same results as their source on the PC. The 200 of them that could be
+checked on a Vita were all right there too (run 56).
 
 Anything outside that gives a clear error, not wrong code. The full
 language, and how it compiles: `tools/vcg/README.md`. Writing shaders by
@@ -260,11 +267,12 @@ hand in gxptool's short form: `tools/gxptool/README.md`.
 
 ## Limits and known gaps
 
-- **vcg:** no half-precision maths (computed as float), no loops whose count is only known at run time, no arrays or
-  indexing by a computed value, no textures in vertex shaders, and no
-  `discard` in the same shader as a texture read at computed
-  coordinates. Shaders that need the hardware's `dual` instruction forms
-  (the LCD3x shader, for one) don't compile yet.
+- **vcg:** no half-precision maths (computed as float), no loops whose
+  count is only known at run time, no indexing by a value only known at run
+  time (skinning needs that), no cube maps, no `ddx`/`ddy`, no textures in
+  vertex shaders, and no `discard` in the same shader as a texture read at
+  computed coordinates. Shaders that need the hardware's `dual` instruction
+  forms (the LCD3x shader, for one) don't compile yet.
 - **Library:** no PVRTC textures, and no float or tiled render targets.
   Scissor snaps to a 32 px grid, as GXM's region clip
   does.

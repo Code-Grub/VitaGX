@@ -1,0 +1,8 @@
+// expect: struct S has no member z
+struct S { float x; };
+float4 main(float4 c : COLOR) : COLOR
+{
+	S s;
+	s.x = c.x;
+	return c * s.z;
+}
