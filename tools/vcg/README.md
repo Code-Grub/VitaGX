@@ -110,6 +110,18 @@ program, build the target `vcglib`.
 - **Stack:** up to 141 KB for the largest of those shaders. The main thread
   has enough; give a thread of your own 256 KB.
 - **One thread at a time.** It keeps its state in static variables.
+- **What the shader takes:** set `params` in `vcgOptions` for a list of its
+  uniforms and samplers with their types. A `.gxp` doesn't say whether
+  something was a matrix or an array of vectors.
+
+### In place of vitaShaRK
+
+`libvcgshark.a` (`vcgshark.h`) has vitaShaRK's functions, and the six
+SceShaccCg queries vitaGL uses, on top of `vcgCompile`. It is written from
+the interface, with none of vitaShaRK's code. On the Vita it compiles in a
+thread of its own with 512 KB of stack, since callers may have little.
+`examples/vcgshark` draws 23 pictures with vitaGL, once with it and once
+with Sony's compiler.
 
 ## The language
 
@@ -130,8 +142,12 @@ float4 main(float2 vTexcoord : TEXCOORD0,
   struct, or through an `out` parameter with that semantic (missing
   components are 0, and 1 for alpha). Inputs are parameters, or members of
   a struct, with `TEXCOORD0`-`TEXCOORD9`, `COLOR`/`COLOR0` or `WPOS`. A
-  struct may have others, as long as the shader doesn't read them. `uniform` parameters and non-static globals
-  are uniforms; `uniform sampler2D` is a sampler.
+  struct may have others, as long as the shader doesn't read them. Globals
+  marked `varying in` and `varying out` are inputs and outputs too. `_HALF`
+  and `_CENTROID` after a semantic are ignored. `uniform` parameters and non-static globals
+  are uniforms; `uniform sampler2D` is a sampler, and `sampler2D t[2]` is two,
+  named `t[0]` and `t[1]` as Sony names them. An `int` uniform is a float in
+  the parameter table: set it as one.
 - **Types:** `float`, `float2`-`float4`, matrices, structs and arrays. `half` and `fixed` are accepted
   and computed as float (the f16 instruction forms come in milestone 4);
   the output is always written as f16, as Sony's compiler does.
@@ -145,7 +161,7 @@ float4 main(float2 vTexcoord : TEXCOORD0,
   `break`, `continue`, `discard` (milestone 4, below).
 - **Comparisons and logic:** `< <= > >= == !=`, `&& || !`, `?:`,
   `bool`/`int` values (computed as float), `any`, `all`.
-- **Built-ins:** `tex2D` (at an unmodified TEXCOORD input it is a hardware
+- **Built-ins:** `tex2D` and `tex2Dproj` (at an unmodified TEXCOORD input it is a hardware
   pre-fetch before the program runs; anywhere else an `smp2d` in the
   program), `min`, `max`, `saturate`, `clamp`, `lerp`, `dot`, `mul`,
   `frac`, `floor`, `ceil`, `abs`, `sign`, `step`, `smoothstep`, `rcp`,
@@ -154,10 +170,12 @@ float4 main(float2 vTexcoord : TEXCOORD0,
   `asin`, `acos`, `atan`, `atan2`, `fmod`, `trunc`, `transpose`; `v[i]` with
   a constant `i`.
 - **Functions:** helper functions are inlined (no recursion). `out`,
-  `inout`, `void` functions and prototypes work.
+  `inout`, `void` functions and prototypes work. Several may have one name:
+  the call takes the one whose parameters fit best. What vcg doesn't know is
+  an error only in functions that are called.
 - **Globals:** `static const` values are folded in at compile time;
   `static` ones can be written.
-- **Preprocessor:** `#define` (object-like and function-like), `#undef`,
+- **Preprocessor:** `#define` (object-like and function-like, `##`), `#undef`,
   `#if`/`#ifdef`/`#ifndef`/`#elif`/`#else`/`#endif`, `#include "file"`,
   `#error`, `#pragma`.
 - **`#pragma gxs LINE`** adds a header line to the short form, for the
@@ -187,8 +205,9 @@ void main(float3 aPosition, float2 aTexcoord, float4 aColor,
   `float4`, or structs of them, with no semantic or any the parameter table
   has. A member's name there is `input.aPosition`, as Sony names it.
 - **Outputs:** `out` parameters (or the return value) with `POSITION`
-  (float4), `COLOR` (float4), `TEXCOORD0`-`TEXCOORD9` and `PSIZE`, one by one
-  or in a struct. Every component must be written. No sample shows texture
+  (float4), `COLOR` (float4), `TEXCOORD0`-`TEXCOORD9`, `PSIZE` and the clip
+  distances `CLP0`-`CLP7`, one by one or in a struct; `float c[3] : CLP0` is
+  the first three. The GPU cuts away what has a negative one. Every component must be written. No sample shows texture
   coordinates of 1 or 3 components, so those are sent as 2 and 4, with 0.
 - **Matrices:** `mul(v, M)` (row vector) and `mul(M, v)` (column vector)
   both work; `M[i]` is row `i`.
@@ -201,8 +220,8 @@ void main(float3 aPosition, float2 aTexcoord, float4 aColor,
 Not in vcg yet, with a clear error: loops whose count depends on a
 value known only when the shader runs, `break`/`continue` inside an `if` on
 such a value, `v[i]` and array elements with a computed `i`, `discard` in a
-vertex shader, half maths (computed as float), cube maps, `ddx`/`ddy`, and
-`discard` together with a texture read at computed coordinates.
+vertex shader, half maths (computed as float), cube maps, `ddx`/`ddy`, `bit_cast`, and more
+than 128 words of uniforms and constants.
 
 ### Values made of values
 
@@ -261,9 +280,10 @@ straight-line code, as Sony's compiler does for small shaders.
   up to 4 uniform words, else the block first at `sa0` and the uniforms
   after it. Runs 18 to 20 lacked the word and lost kept pixels; run 21
   confirmed it; runs 21 and 22 showed `sa2`, `sa6`, `sa8` and `sa10`
-  don't work. A discard together
-  with a texture read at computed coordinates is refused for now (both
-  want the start of the block).
+  don't work. The state of textures read at computed coordinates comes
+  after those words, from the fourth on, as in Sony's shaders. When every
+  pixel is discarded the `or.u32` is left out; a bare `kill` drew black
+  (run 62).
   `program_flags` bit 3 is set and the phase table lists phase 2.
   (`!p1 kill` passed hardware run 1, test 16.)
 - **Maths:** `rsqrt`, `exp2`, `log2` and `rcp` are single instructions

@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- vitaGL without Sony's compiler: `libvcgshark.a` offers vitaShaRK's
+  functions, done by vcg. Link `vcgshark vcg` instead of `vitashark
+  SceShaccCgExt SceShaccCg_stub`, with no change to the code, and the app
+  no longer needs `libshacccg.suprx`. vitaGL's fixed functions (textures,
+  fog, alpha test, clip planes, lights) and a program's own GLSL and Cg
+  drew the same as with Sony's compiler, 23 of 23 pictures (run 64). An
+  ordinary shader takes 6 to 20 ms to compile there, Sony's compiler 170
+  to 250 ms; with three lights it is 285 ms, against 650. New test
+  program in `examples/vcgshark`, built when vitaGL is installed. Not
+  yet: more than 128 words of uniforms, which vitaGL's lighting needs from
+  four lights on, or three with two textures.
+- vcg compiles what vitaGL writes. New:
+  - functions with the same name and different parameters, and any number
+    of functions;
+  - inputs and outputs as globals (`varying in`, `varying out`);
+  - clip distances, `CLP0` to `CLP7`, also as an array;
+  - arrays of textures, `tex2Dproj`, `int` uniforms;
+  - `##` in macros, and `&`, `|`, `^`, `~`, `<<`, `>>` in `#if`;
+  - `TEXCOORD0_HALF`, `COLOR0_CENTROID` and the like, read as the plain
+    semantic;
+  - `discard` in a shader that reads textures at computed coordinates;
+  - functions that are never called may hold what vcg doesn't know.
+- vcg fixes: a macro's arguments are used as written, as in C; before,
+  they were put in brackets. A `discard` that every pixel reaches draws
+  nothing; it drew black.
+- `vcgOptions` has `params`: a list of the uniforms and samplers a shader
+  uses with their types, such as `float4x4 uMvp`.
 - vcg on the Vita: `libvcg.a` and `libvcg.h` compile Cg source while a
   program runs, without Sony's `libshacccg.suprx` and without needing the
   rest of vgx. `vcgCompile` gives the same bytes as the command on a PC,

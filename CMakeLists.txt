@@ -90,8 +90,14 @@ add_library(vcg STATIC ${VC}/libvcg.c ${VC}/pp.c ${VC}/parse.c ${VC}/gen.c
 target_include_directories(vcg PUBLIC ${VC})
 target_compile_options(vcg PRIVATE -O2 -Wall -std=gnu11)
 
-install(TARGETS vgx vcg ARCHIVE DESTINATION lib)
-install(FILES include/vgx.h include/vgx2d.h include/vgx_math.h include/vgx_splash.h tools/vcg/libvcg.h DESTINATION include)
+# vitaShaRK's functions on top of it, for vitaGL and programs written for
+# vitaShaRK (tools/vcg/vcgshark.h).
+add_library(vcgshark STATIC ${VC}/libvcgshark.c)
+target_link_libraries(vcgshark PUBLIC vcg)
+target_compile_options(vcgshark PRIVATE -O2 -Wall -std=gnu11)
+
+install(TARGETS vgx vcg vcgshark ARCHIVE DESTINATION lib)
+install(FILES include/vgx.h include/vgx2d.h include/vgx_math.h include/vgx_splash.h tools/vcg/libvcg.h tools/vcg/vcgshark.h DESTINATION include)
 
 if(VGX_BUILD_EXAMPLES)
   add_subdirectory(examples/cube)
@@ -114,4 +120,5 @@ if(VGX_BUILD_EXAMPLES)
   add_subdirectory(examples/palette)
   add_subdirectory(examples/vcgports)
   add_subdirectory(examples/vcglib)
+  add_subdirectory(examples/vcgshark)
 endif()

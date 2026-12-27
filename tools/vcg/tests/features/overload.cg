@@ -1,0 +1,20 @@
+// functions with one name and different parameters, one of them a name
+// that is also built in
+inline float pick(float a) { return a * 2.0; }
+inline float2 pick(float2 a) { return a.yx; }
+inline float pick(float2 a, float b) { return dot(a, b); }
+inline float4 pick(float4x4 m, float4 v) { return mul(v, m); }
+inline float4 pick(float4 v, float4x4 m) { return mul(m, v); }
+int more(int a, int b) { return a > b ? 1 : 0; }
+int more(float a, float b) { return a > b ? 4 : 2; }
+float distance(float a, float b) { return a - b; }
+
+uniform float4x4 uM;
+
+float4 main(float4 v : TEXCOORD0) : COLOR
+{
+	float4 r = pick(uM, v) - pick(v, uM);
+	r.x += pick(v.x) + pick(v.xy, 0.5);
+	r.yz += pick(v.zw) * more(3, 2);
+	return r + more(v.x, v.y) + distance(v.x, 0.25);
+}

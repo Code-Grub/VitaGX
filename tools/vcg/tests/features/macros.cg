@@ -1,0 +1,19 @@
+// names pasted together, arguments used as they are written, and macros
+// that rename types and swizzles
+#define vec2 float2
+#define vec4 float4
+#define s x
+#define t y
+#define IN(what, n) varying in what : TEXCOORD##n
+#define JOIN(a, b) a##_##b
+#define TWICE(e) e * 2.0
+#define mix(a, b, c) lerp(a, b, c)
+IN(vec2 vPlace, 0);
+IN(vec4 vShade, 1);
+varying out vec4 gl_FragColor : COLOR;
+uniform vec4 JOIN(u, Tint);
+void main()
+{
+	vec2 p = vPlace;
+	gl_FragColor = mix(vShade, u_Tint, p.s) + TWICE(p.t + 1.0);
+}

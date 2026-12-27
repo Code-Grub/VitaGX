@@ -1,0 +1,7 @@
+// an alpha test that never passes: nothing is drawn, whatever follows
+uniform float4 uTint;
+float4 main(float4 v : TEXCOORD0) : COLOR
+{
+	discard;
+	return v * uTint;
+}

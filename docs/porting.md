@@ -27,7 +27,8 @@ what you ran into is very welcome.
   vcg's subset; anything outside it is a clear compile error. An attribute
   in a struct is found under its full name, such as `input.aPosition`. A port that
   makes its shaders while it runs can compile them there with `libvcg`.
-  Neither way needs `libshacccg.suprx`.
+  Neither way needs `libshacccg.suprx`. To keep vitaGL and only replace the
+  shader compiler, see "Keeping vitaGL" below.
 - **No fixed-function GL.** `glBegin`/`glEnd`, the matrix stack, `glColor`,
   lighting and texture environments have no counterpart. Draw with
   shaders, and use `vgx_math.h` (or your own maths) for matrices. For 2D
@@ -62,6 +63,32 @@ vgxFrameEnd();
 
 Clearing happens when a target's scene starts, not with a separate call
 in the middle of a frame.
+
+## Keeping vitaGL
+
+A port that stays on vitaGL can still drop Sony's shader compiler. In its
+link line, put
+
+```
+vitaGL vcgshark vcg
+```
+
+where it has `vitaGL vitashark SceShaccCgExt SceShaccCg_stub`. Nothing in the
+code changes, `vitashark.h` can stay, and players don't need
+`libshacccg.suprx`. Things to know:
+
+- vcg knows a part of Cg. A shader outside it fails to compile, and the log
+  callback (`shark_install_log_cb`) says why and where. Try your shaders on
+  a PC first: `vcg shader.cg --eval`.
+- Missing for vitaGL's fixed functions: lighting with four lights or more,
+  or three with two textures (more than 128 words of uniforms; per-pixel
+  lighting goes up to six), and `GL_FIXED` vertex data. Missing for
+  GLSL: cube maps, `dFdx`/`dFdy`, arrays indexed by a value the shader works
+  out, uniform blocks, texture reads with a chosen mip level.
+- vitaGL keeps compiled shaders in `ux0:data/shader_cache`, and those of its
+  fixed functions are shared by every app with the same vitaGL. An app may
+  find some there that Sony's compiler made, and leaves its own for others.
+  When you compare compilers, look that you aren't testing the cache.
 
 ## Shaders and programs
 

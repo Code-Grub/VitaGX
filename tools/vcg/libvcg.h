@@ -42,6 +42,11 @@ typedef struct {
 	vcgStage stage;
 	const char *const *defines;   /* "NAME" or "NAME=VALUE", at most 32 */
 	unsigned int defineCount;
+	char *params;                 /* room for the uniforms and samplers the */
+	size_t paramsSize;            /* shader uses, as declared, one per line:
+	                               * "float4x4 uMvp", "float3[8] uLights",
+	                               * "sampler2D uTex". A .gxp doesn't tell a
+	                               * matrix from an array of vectors */
 } vcgOptions;
 
 /* Compile source (ended by a 0). Returns 0 and the shader in *gxp, 16-byte

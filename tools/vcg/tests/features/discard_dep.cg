@@ -1,0 +1,13 @@
+// a texture read at computed coordinates decides what is discarded
+uniform sampler2D uTex;
+uniform sampler2D uMask;
+uniform float4 uTint;
+uniform float uLimit;
+uniform float uShift;
+float4 main(float2 uv : TEXCOORD0, float h : TEXCOORD1) : COLOR
+{
+	float4 c = tex2D(uTex, frac(uv + float2(uShift, 0.25)));
+	if (c.a < uLimit && h > 0.5)
+		discard;
+	return c * uTint + tex2D(uMask, c.xy) * 0.125;
+}

@@ -1,0 +1,24 @@
+// attributes and outputs as globals, read and written by any function
+varying in float3 aPosition;
+varying in float2 aPlace : TEXCOORD0;
+varying out float4 gl_Position : POSITION;
+varying out float2 vPlace : TEXCOORD0_HALF;
+varying out float gl_PointSize : PSIZE;
+uniform float4x4 uMvp;
+uniform float3x3 uTurn;
+static float gScale = 2.0;
+
+void place()
+{
+	vPlace = aPlace * gScale;
+	if (aPlace.x > 0.5)
+		return;
+	vPlace.y = 1.0 - vPlace.y;
+}
+
+void main()
+{
+	gl_PointSize = 4.0;
+	place();
+	gl_Position = mul(float4(mul(uTurn, aPosition), 1.0), uMvp);
+}

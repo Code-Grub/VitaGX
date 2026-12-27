@@ -167,7 +167,7 @@ vita2d's `texture_tint_f`, from scratch:
 | `.scratch NAME N` | N SA words after the constant block that the secondary program writes for the primary (ClassiCube's fog factor) |
 | `.pa_scratch NAME N` | Fragment: N PA words (even) after the inputs, for a value phase 1 leaves for phase 2, as Sony's alpha-test shaders keep the color in PA (`r` registers also survive: hardware run 19, probes 19 and 20) |
 | `.kill_control` | Fragment: the program kills, so the constant block (put the word 0x0000e000 first with `.literal`) goes where the kill reads it: `sa0` with no uniforms, `sa4` with up to 4 uniform words (the kill gets `u27_0=0x204`, as Sony's fog alpha shaders), else first at `sa0` with the uniforms after it. A kill with the block anywhere else is refused: hardware runs 21 and 22 lost every kept pixel at `sa2`, `sa6` and `sa8` |
-| `.output position` / `color0` / `texcoordN [2|4]` / `psize` `[name=X]` | Vertex outputs. Registers: position o0-o3, color0 next, texcoords by index, psize last |
+| `.output position` / `color0` / `texcoordN [2|4]` / `psize` / `clipN` `[name=X]` | Vertex outputs. Registers: position o0-o3, color0 next, texcoords by index, psize, then the clip distances by index |
 | `.input iterate=V comps=N name=X` | Fragment input: iterated varying V (`texcoord0`-`9`, `color0`, `wpos`), 2 or 4 components |
 | `.input fetch=texcoordN sampler=S format=f16/f32 texel=Y` | Fragment input: texture S read at texcoordN before the program runs. Combine with `iterate=` on one line for one descriptor that does both |
 | `.output f16` / `.output f32` | Fragment output format (default f16, 4 components, register pa0) |
@@ -203,8 +203,8 @@ All of this was fitted to the 47 sample shaders (vita2d's 7 and the 40 in
 | Iterator / sampler bits | iterator 0x10 or 0x30 (2 or 4 comps iterated) plus 0x40 (f16 fetch) or 0xc0 (f32 fetch); sampler bits 0x20 (f16) or 0x30 (f32) | All 44 |
 | Fragment PA layout | Descriptors in order; each puts its iterated value first, then its texel (f16x4 = 2 registers, f32x4 = 4) | Matches the code of every sample that reads its inputs |
 | Vertex `attrib_pa_regs` | 4 bits per attribute: (1 << components) - 1 | All 16 vertex samples |
-| Vertex `outputs1`, `outputs2` | top byte = output words; bit 12 position, bit 11 color0, bit 8 psize; 3 bits per texcoord, 1 = 2 comps, 7 = 4 comps | Word counts match all 16 |
-| Vertex output registers | position, color0, texcoords by index, psize | Inferred: color0 before texcoord seen in ClassiCube's textured_v; psize after the others seen in one file (SDL color_v) |
+| Vertex `outputs1`, `outputs2` | top byte = output words; bit 12 position, bit 11 color0, bit 8 psize, bits 0-7 clip distances; 3 bits per texcoord, 1 = 2 comps, 7 = 4 comps | Word counts match all 16 |
+| Vertex output registers | position, color0, texcoords by index, psize, clip distances by index | Inferred: color0 before texcoord seen in ClassiCube's textured_v; psize after the others seen in one file (SDL color_v); clip distances after psize drew right in hardware run 62 |
 | Sampler parameter `semantic`, texture query byte 0 | Formats the sampler is read in: 1 f32, 2 f16, 3 both (from fetch inputs and `smp` in the code) | All 17 samplers |
 | `texunit_flags` | 4 bits per unit: 1 fetched by an input, 2 dependent read | All |
 | SA layout | Uniforms (container 14) from SA 0; constant block (container 19) on the next even register, sampler state first, then literals; `data_buffer_count` = its size; `default_uniform_buffer_count` = uniform words | All |
@@ -216,7 +216,7 @@ All of this was fitted to the 47 sample shaders (vita2d's 7 and the 40 in
 | GXP 1.5 texture query block | 32 bytes: the sampler's formats, 3, zeros | All samples have one sampler; with more than one the layout is unknown, so it must be given with `.texture_query` |
 
 Not supported yet, because no sample shows them: attribute types other
-than f32, vertex outputs fog, color1 and clip planes, fragment inputs
+than f32, vertex outputs fog and color1, fragment inputs
 color1 and fog, 1- or 3-component varyings, uniform buffers (containers 0-13).
 
 ### Proof: existing shaders rewritten from scratch

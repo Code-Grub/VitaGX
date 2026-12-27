@@ -1,0 +1,6 @@
+// expect: vertex output semantic CLP8 is not supported
+void main(float4 pos, float4 out p : POSITION, float out c[2] : CLP7)
+{
+	c[0] = 1.0;
+	p = pos;
+}

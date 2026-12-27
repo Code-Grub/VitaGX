@@ -271,6 +271,18 @@ static vcg_node *primary(void)
 			snprintf(n->name, sizeof(n->name), "%s", peek(0)->text);
 			push(n, c);
 			return n;
+		} else if (is("<") && !strcmp(t->text, "bit_cast")) {
+			/* bit_cast<int2>(v): read here, refused if it is ever run */
+			next();
+			if (is("unsigned"))
+				next();
+			if (!vcg_type_name(peek(0)->text, &ty))
+				vcg_error(t->loc, "expected a type after bit_cast<");
+			next();
+			expect(">");
+			expect("(");
+			n = mk(N_CALL, t->loc);
+			snprintf(n->name, sizeof(n->name), "%s", t->text);
 		} else if (accept("(")) {
 			n = mk(N_CALL, t->loc);
 			snprintf(n->name, sizeof(n->name), "%s", t->text);
@@ -578,6 +590,14 @@ static void semantic(char *out, size_t outlen)
 		return;
 	}
 	snprintf(out, outlen, "%.31s", s);
+	/* TEXCOORD0_HALF, COLOR0_CENTROID: how precisely and where it is
+	 * interpolated, which vcg leaves to the GPU's usual way */
+	static const char *const how[] = { "_HALF", "_CENTROID" };
+	for (int i = 0; i < 2; i++) {
+		size_t l = strlen(out), k = strlen(how[i]);
+		if (l > k && !strcmp(out + l - k, how[i]))
+			out[l - k] = 0;
+	}
 }
 
 static void struct_def(void)
@@ -637,17 +657,23 @@ void vcg_parse(const vcg_tokens *toks, vcg_unit *u)
 	T = toks;
 	P = 0;
 	U = u;
+	int nroom = 0;
 	memset(u, 0, sizeof(*u));
 	while (peek(0)->kind != T_EOF) {
 		const vcg_tok *start = peek(0);
-		int uniform = 0, is_const = 0, is_static = 0;
+		int uniform = 0, is_const = 0, is_static = 0, vary = 0;
 		if (accept(";"))
 			continue;
 		if (is("struct") && peek(1)->kind == T_IDENT && peek(2)->kind == T_PUNCT && !strcmp(peek(2)->text, "{")) {
 			struct_def();
 			continue;
 		}
-		while (is("uniform") || is("const") || is("static") || is("extern") || is("inline")) {
+		while (is("uniform") || is("const") || is("static") || is("extern") || is("inline") || is("varying") || is("in") ||
+		       is("out")) {
+			if (is("in") || (is("varying") && !vary))
+				vary = 1;
+			if (is("out"))
+				vary = 2;
 			if (is("uniform"))
 				uniform = 1;
 			if (is("const"))
@@ -660,8 +686,15 @@ void vcg_parse(const vcg_tokens *toks, vcg_unit *u)
 		const vcg_tok *nt = peek(0);
 		const char *name = ident();
 		if (accept("(")) {
-			if (u->nfuncs == 32)
-				vcg_error(nt->loc, "too many functions");
+			/* translated shaders start with a hundred helpers and more */
+			if (u->nfuncs == nroom) {
+				vcg_func *more = vcg_alloc(sizeof(*more) * (size_t)(nroom = nroom * 2 + 16));
+				if (u->nfuncs)
+					memcpy(more, u->funcs, sizeof(*more) * (size_t)u->nfuncs);
+				u->funcs = more;
+			}
+			vcg_param params[VCG_MAXPARAMS];
+			memset(params, 0, sizeof(params));
 			vcg_func *f = &u->funcs[u->nfuncs++];
 			memset(f, 0, sizeof(*f)); /* a prototype may have used it */
 			if (is("void") && !strcmp(peek(1)->text, ")"))
@@ -671,9 +704,9 @@ void vcg_parse(const vcg_tokens *toks, vcg_unit *u)
 			snprintf(f->name, sizeof(f->name), "%s", name);
 			if (!accept(")")) {
 				do {
-					if (f->nparams == 24)
+					if (f->nparams == VCG_MAXPARAMS)
 						vcg_error(peek(0)->loc, "too many parameters");
-					vcg_param *p = &f->params[f->nparams++];
+					vcg_param *p = &params[f->nparams++];
 					p->loc = peek(0)->loc;
 					param_words(p);
 					p->type = type();
@@ -693,6 +726,8 @@ void vcg_parse(const vcg_tokens *toks, vcg_unit *u)
 				u->nfuncs--; /* a prototype: functions are found wherever they are */
 				continue;
 			}
+			f->params = vcg_alloc(sizeof(params[0]) * (size_t)(f->nparams + 1));
+			memcpy(f->params, params, sizeof(params[0]) * (size_t)f->nparams);
 			f->body = block();
 			continue;
 		}
@@ -706,11 +741,11 @@ void vcg_parse(const vcg_tokens *toks, vcg_unit *u)
 			g->is_const = is_const;
 			g->is_var = is_static && !is_const;
 			/* Cg: a non-static global is a uniform */
-			g->uniform = uniform || (!is_const && !is_static);
+			g->vary = vary;
+			g->uniform = !vary && (uniform || (!is_const && !is_static));
 			snprintf(g->name, sizeof(g->name), "%s", name);
 			array_size(&g->type);
-			char sem[32] = "";
-			semantic(sem, sizeof(sem));
+			semantic(g->sem, sizeof(g->sem));
 			if (accept("=")) {
 				if (g->uniform && !is_const)
 					vcg_warn(start->loc, "initial value of uniform %s is ignored", name);

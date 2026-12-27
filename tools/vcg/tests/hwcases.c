@@ -129,6 +129,8 @@ static int shader(const char *path, int seeds, int index)
 		fprintf(stderr, "%s: %s\n", path, text ? err : "can't read it");
 		return 0;
 	}
+	const char *whole = strstr(gxs, "; whole numbers: ");
+	ev_set_whole(whole ? whole + 17 : NULL);
 	ev_prog *e = ev_load(&p, base, 0, err, sizeof(err));
 	if (!e) {
 		fprintf(stderr, "%s: %s\n", path, err);

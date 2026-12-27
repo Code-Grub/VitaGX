@@ -51,6 +51,9 @@ typedef struct {
 	void (*sample)(void *ctx, const char *sampler, float u, float v, float out[4]);
 } ev_inputs;
 void ev_set_inputs(const ev_inputs *in);
+/* Uniforms that get whole numbers (0 to 7) from the seed: their names with a
+ * space between them, or NULL. Kept, not copied. */
+void ev_set_whole(const char *names);
 /* Round to the nearest f16 value (ties to even) and back. */
 float ev_f16(float x);
 

@@ -98,6 +98,7 @@ typedef struct {
 	int rows;   /* matrix uniform: rows (n is the columns); array uniform: elements,
 	             * for an array of matrices the rows of all of them */
 	int isarr;  /* array uniform */
+	int whole;  /* int uniform: a float that holds a whole number */
 	int mrows;  /* array of matrices: rows of one */
 	int parent; /* matrix row: the matrix's base + 1 */
 	int asem;   /* vertex attribute: semantic code (0 none) */
@@ -106,6 +107,7 @@ typedef struct {
 
 typedef struct {
 	char name[64];
+	char decl[72]; /* in the parameter table: element k of an array is NAME[k] */
 	int order, used;
 	int dep; /* read with smp2d in the code */
 } sampler;
@@ -157,10 +159,10 @@ typedef struct {
 
 /* a vertex output */
 typedef struct {
-	int kind, index, n; /* kind 0 position, 1 color0, 2 texcoord, 3 psize */
+	int kind, index, n; /* kind 0 position, 1 color0, 2 texcoord, 3 psize, 4 clip distance */
 	int tn;             /* components written; n - tn are filled in */
 	int member;         /* member of the struct var holds, or -1 */
-	char sname[16];     /* short-form name: position, color0, texcoordN, psize */
+	char sname[16];     /* short-form name: position, color0, texcoordN, psize, clipN */
 	char var[72];       /* the variable that holds it */
 	int reg;            /* first o register */
 	val v;
@@ -1105,7 +1107,8 @@ static void code_name(const char *name, char *o, size_t ol)
 		if (*q == '.')
 			*q = '_';
 	for (int again = 1; again;) {
-		again = reg_like(s) || (G.is_vertex && !strncmp(s, "texcoord", 8) && s[8] >= '0' && s[8] <= '9' && !s[9]);
+		again = reg_like(s) || (G.is_vertex && !strncmp(s, "texcoord", 8) && s[8] >= '0' && s[8] <= '9' && !s[9]) ||
+		        (G.is_vertex && !strncmp(s, "clip", 4) && s[4] >= '0' && s[4] <= '7' && !s[5]);
 		for (int i = 0; G.is_vertex && i < 3; i++)
 			again |= !strcmp(s, outs[i]);
 		for (int i = 0; i < G.nb; i++)
@@ -1149,8 +1152,8 @@ static val uniform_val(const char *name, vcg_type ty, int order, vcg_loc loc)
 				v.mat1 = i + 1;
 			return v;
 		}
-	if (ty.base == TY_INT || ty.base == TY_BOOL)
-		vcg_error(loc, "uniform %s: only float, half and fixed uniforms are supported", name);
+	if (ty.base == TY_BOOL)
+		vcg_error(loc, "uniform %s: only float, half, fixed and int uniforms are supported", name);
 	if (ty.rows && ty.n < 2)
 		vcg_error(loc, "uniform %s: matrices need 2 to 4 columns", name);
 	code_name(name, code, sizeof(code));
@@ -1160,7 +1163,9 @@ static val uniform_val(const char *name, vcg_type ty, int order, vcg_loc loc)
 	G.b[b].rows = ty.arr ? ty.arr * (ty.rows ? ty.rows : 1) : ty.rows;
 	G.b[b].isarr = ty.arr != 0;
 	G.b[b].mrows = ty.rows;
+	G.b[b].whole = ty.base == TY_INT;
 	val v = vbase(b);
+	v.isint = ty.base == TY_INT;
 	if (G.b[b].rows)
 		v.mat1 = b + 1;
 	return v;
@@ -1181,9 +1186,24 @@ static const char *param_name(int b, char *o, size_t ol)
 	return o;
 }
 
-static val sampler_val(const char *name, int order, vcg_loc loc)
+static val sampler_val(const char *name, vcg_type ty, int order, vcg_loc loc)
 {
 	int k;
+	if (ty.arr) {
+		/* a texture each, in units one after another */
+		val v = new_agg(A_ARRAY, 0, ty.arr);
+		for (int i = 0; i < ty.arr; i++) {
+			char nm[80], code[80];
+			vcg_type el = ty;
+			el.arr = 0;
+			snprintf(nm, sizeof(nm), "%.60s[%d]", name, i); /* as Sony names them */
+			snprintf(code, sizeof(code), i ? "%.56s_%d" : "%.56s", name, i);
+			val x = sampler_val(code, el, order, loc);
+			snprintf(G.smp[x.sampler].decl, sizeof(G.smp[0].decl), "%.71s", nm);
+			G.ag[v.agg - 1].m[i] = x;
+		}
+		return v;
+	}
 	for (k = 0; k < G.nsmp; k++)
 		if (strcmp(G.smp[k].name, name) == 0)
 			break;
@@ -1193,6 +1213,7 @@ static val sampler_val(const char *name, int order, vcg_loc loc)
 		if (reg_like(name))
 			vcg_error(loc, "sampler name %s clashes with a register name in gxptool short form; rename it", name);
 		snprintf(G.smp[k].name, sizeof(G.smp[k].name), "%s", name);
+		snprintf(G.smp[k].decl, sizeof(G.smp[k].decl), "%s", name);
 		G.smp[k].order = order;
 		G.nsmp++;
 	}
@@ -1531,7 +1552,7 @@ static val lookup(const char *name, vcg_loc loc)
 		if (strcmp(g->name, name) != 0)
 			continue;
 		if (g->type.base == TY_SAMPLER2D)
-			return sampler_val(name, 1000 + i, loc);
+			return sampler_val(name, g->type, 1000 + i, loc);
 		if (g->type.base == TY_SAMPLER_OTHER)
 			vcg_error(loc, "only sampler2D is supported");
 		if (g->is_const) {
@@ -1786,6 +1807,18 @@ static val tex2d(const vcg_node *n)
 {
 	nargs(n, 2);
 	val s = eval(n->list[0]), uv = eval(n->list[1]);
+	if (!strcmp(n->name, "tex2Dproj")) {
+		/* divided by the last component */
+		no_matrix(&uv, n->loc);
+		uv = to_float(uv, n->loc);
+		if (uv.n < 3)
+			vcg_error(n->loc, "tex2Dproj needs a coordinate of 3 or 4 components");
+		val w = uv;
+		w.n = 1;
+		w.c[0] = uv.c[uv.n - 1];
+		uv.n = 2;
+		uv = vdiv(uv, w, n->loc);
+	}
 	if (s.ty != TY_SAMPLER2D)
 		vcg_error(n->loc, "the first argument of tex2D must be a sampler2D");
 	if (uv.ty == TY_SAMPLER2D || uv.n < 2)
@@ -1830,7 +1863,7 @@ static val tex2d(const vcg_node *n)
 	return vbase(t);
 }
 
-static val fold_returns(int first, vcg_loc loc, const char *fname);
+static val fold_returns(int first, vcg_type ty, vcg_loc loc, const char *fname);
 
 /* atan2(y, x). The smaller of |x| and |y| over the larger is from 0 to 1,
  * where a polynomial gives the angle; which was larger and the signs then
@@ -2001,9 +2034,10 @@ static void write_place(const place *p, val r, vcg_loc loc)
 	x->v = put(x->v, p, 0, r, loc);
 }
 
-static val inline_call(const vcg_func *f, const vcg_node *n)
+/* given: the arguments' values if they are worked out already, else NULL */
+static val inline_call(const vcg_func *f, const vcg_node *n, const val *given)
 {
-	val args[24];
+	val args[VCG_MAXPARAMS];
 	if (n->nlist != f->nparams)
 		vcg_error(n->loc, "%s takes %d arguments", f->name, f->nparams);
 	if (++G.depth > 32)
@@ -2018,8 +2052,8 @@ static val inline_call(const vcg_func *f, const vcg_node *n)
 			args[i] = p->is_in ? conv(get_place(&outs[i]), p->type, n->list[i]->loc) : zero_val(p->type, p->loc);
 			continue;
 		}
-		args[i] = eval(n->list[i]);
-		if (p->type.base == TY_SAMPLER2D && args[i].ty != TY_SAMPLER2D)
+		args[i] = given ? given[i] : eval(n->list[i]);
+		if (p->type.base == TY_SAMPLER2D && !p->type.arr && args[i].ty != TY_SAMPLER2D)
 			vcg_error(n->list[i]->loc, "argument %d of %s must be a sampler", i + 1, f->name);
 		args[i] = conv(args[i], p->type, n->list[i]->loc);
 	}
@@ -2046,7 +2080,7 @@ static val inline_call(const vcg_func *f, const vcg_node *n)
 		snprintf(why, sizeof(why), "%s returns nothing", f->name);
 		r = bad_val(why);
 	} else
-		r = fold_returns(first, f->loc, f->name);
+		r = fold_returns(first, f->ret, f->loc, f->name);
 	for (int i = 0; i < f->nparams; i++)
 		args[i] = G.vars[base_var + i].v;
 	G.nrets = first;
@@ -2067,9 +2101,78 @@ static val inline_call(const vcg_func *f, const vcg_node *n)
 	return f->ret.base == TY_VOID ? r : conv(r, f->ret, n->loc);
 }
 
+/* How far v is from a parameter of type ty: 0 the same, -1 it can't be. */
+static int distance_to(const val *v, vcg_type ty)
+{
+	int parts = type_parts(ty);
+	if (v->ty == TY_VOID)
+		return -1;
+	if (parts) {
+		int same = ty.arr ? is_arr(v) && count(v) == ty.arr
+		         : ty.base == TY_STRUCT ? is_struct(v) && G.ag[v->agg - 1].sidx == ty.sidx
+		                                : is_mat(v) && count(v) == ty.rows && columns(v) == ty.n;
+		return same ? 0 : -1;
+	}
+	if (v->agg || v->mat1 || (v->ty == TY_SAMPLER2D) != (ty.base == TY_SAMPLER2D))
+		return -1;
+	if (v->ty == TY_SAMPLER2D)
+		return 0;
+	int d = v->n == ty.n ? 0 : v->n == 1 ? 8 : v->n > ty.n ? 32 : -1;
+	if (d < 0)
+		return d;
+	int kv = v->ty == TY_BOOL ? 0 : v->isint ? 1 : 2, kt = ty.base == TY_BOOL ? 0 : ty.base == TY_INT ? 1 : 2;
+	return d + (kv > kt ? kv - kt + 2 : kt - kv);
+}
+
+/* The shader's own functions named as the call: the only one that takes as
+ * many arguments, or the one whose parameters are closest to them. Returns 0
+ * if there is none. */
+static int own_function(const vcg_node *n, val *out)
+{
+	const vcg_func *f[64];
+	int nf = 0;
+	for (int i = 0; i < G.u->nfuncs; i++)
+		if (!strcmp(G.u->funcs[i].name, n->name) && G.u->funcs[i].nparams == n->nlist)
+		{
+			if (nf < 64)
+				f[nf++] = &G.u->funcs[i];
+			else
+				vcg_error(n->loc, "too many functions named %s", n->name);
+		}
+	if (!nf)
+		return 0;
+	if (nf == 1) {
+		*out = inline_call(f[0], n, NULL);
+		return 1;
+	}
+	val v[VCG_MAXPARAMS];
+	const vcg_func *best = NULL;
+	int bestd = 0;
+	for (int i = 0; i < n->nlist; i++)
+		v[i] = eval(n->list[i]);
+	for (int k = 0; k < nf; k++) {
+		int d = 0;
+		for (int i = 0; i < n->nlist && d >= 0; i++) {
+			int e = distance_to(&v[i], f[k]->params[i].type);
+			d = e < 0 ? -1 : d + e;
+		}
+		if (d >= 0 && (!best || d < bestd)) {
+			best = f[k];
+			bestd = d;
+		}
+	}
+	if (!best)
+		vcg_error(n->loc, "no function %s takes these arguments", n->name);
+	*out = inline_call(best, n, v);
+	return 1;
+}
+
 static val call(const vcg_node *n)
 {
 	const char *f = n->name;
+	val own;
+	if (!n->is_ctor && own_function(n, &own))
+		return own;
 	if (n->is_ctor) {
 		vcg_type ty = n->type;
 		if (ty.base == TY_SAMPLER2D || ty.base == TY_SAMPLER_OTHER || ty.base == TY_VOID)
@@ -2147,7 +2250,7 @@ static val call(const vcg_node *n)
 			vcg_error(n->loc, "%s needs %d components, got %d", f, ty.n, k);
 		return r;
 	}
-	if (!strcmp(f, "tex2D"))
+	if (!strcmp(f, "tex2D") || !strcmp(f, "tex2Dproj"))
 		return tex2d(n);
 	if (!strcmp(f, "min") || !strcmp(f, "max")) {
 		nargs(n, 2);
@@ -2411,7 +2514,7 @@ static val call(const vcg_node *n)
 	}
 	for (int i = 0; i < G.u->nfuncs; i++)
 		if (!strcmp(G.u->funcs[i].name, f))
-			return inline_call(&G.u->funcs[i], n);
+			vcg_error(n->loc, "%s takes %d argument%s", f, G.u->funcs[i].nparams, G.u->funcs[i].nparams == 1 ? "" : "s");
 	/* After the shader's own functions: shaders written before vcg had
 	 * these may define them. */
 	if (!strcmp(f, "sin") || !strcmp(f, "cos")) {
@@ -2463,7 +2566,7 @@ static val call(const vcg_node *n)
 		return v;
 	}
 	static const char *const later[] = {
-		"ddx", "ddy", "tex2Dlod", "tex2Dproj", "tex2Dbias", "texCUBE", "faceforward", "refract", "lit", "determinant",
+		"ddx", "ddy", "tex2Dlod", "tex2Dbias", "texCUBE", "texCUBEbias", "texCUBElod", "bit_cast", "faceforward", "refract", "lit", "determinant",
 	};
 	for (unsigned i = 0; i < sizeof(later) / sizeof(later[0]); i++)
 		if (!strcmp(f, later[i]))
@@ -2489,10 +2592,13 @@ static void assign(const vcg_node *n)
  * the first return whose condition holds (their conditions are relative to
  * the function's entry, and a later one can only be reached when the earlier
  * ones did not return). */
-static val fold_returns(int first, vcg_loc loc, const char *fname)
+static val fold_returns(int first, vcg_type ty, vcg_loc loc, const char *fname)
 {
-	if (G.nrets == first)
+	if (G.nrets == first) {
+		if (G.returned)
+			return zero_val(ty, loc); /* every way through it discards */
 		vcg_error(loc, "%s ends without return", fname);
+	}
 	val v = G.rets[G.nrets - 1].v;
 	for (int k = G.nrets - 2; k >= first; k--)
 		v = vmerge(G.rets[k].c, G.rets[k].v, v, loc);
@@ -4471,7 +4577,7 @@ static void add_output(const char *var_name, int member, vcg_type ty, const char
 	memset(O, 0, sizeof(*O));
 	O->loc = loc;
 	if (!sem[0])
-		vcg_error(loc, "output %s needs a semantic (POSITION, COLOR, TEXCOORD0-9 or PSIZE)", var_name);
+		vcg_error(loc, "output %s needs a semantic (POSITION, COLOR, TEXCOORD0-9, PSIZE or CLP0-7)", var_name);
 	if (ty.arr || ty.rows || ty.base == TY_INT || ty.base == TY_BOOL || ty.base == TY_STRUCT || ty.base == TY_SAMPLER2D ||
 	    ty.base == TY_SAMPLER_OTHER || ty.base == TY_VOID)
 		vcg_error(loc, "output %s must be float, half or fixed (1-4 components)", var_name);
@@ -4492,9 +4598,15 @@ static void add_output(const char *var_name, int member, vcg_type ty, const char
 		snprintf(O->sname, sizeof(O->sname), "psize");
 		if (ty.n != 1)
 			vcg_error(loc, "the PSIZE output is a single float");
+	} else if ((idx = sem_index(s, "CLP")) >= 0 && idx <= 7) {
+		O->kind = 4;
+		O->index = idx;
+		snprintf(O->sname, sizeof(O->sname), "clip%d", idx);
+		if (ty.n != 1)
+			vcg_error(loc, "a clip distance (%s) is a single float", sem);
 	} else
-		vcg_error(loc, "vertex output semantic %s is not supported (POSITION, COLOR, TEXCOORD0-9, PSIZE; no sample "
-		               "shows COLOR1, FOG or clip planes)", sem);
+		vcg_error(loc, "vertex output semantic %s is not supported (POSITION, COLOR, TEXCOORD0-9, PSIZE, CLP0-7; no "
+		               "sample shows COLOR1 or FOG)", sem);
 	/* Sony's samples only show texcoords of 2 and 4 components and colors of
 	 * 4: smaller ones are filled up */
 	O->tn = ty.n;
@@ -4578,7 +4690,7 @@ static val varying(const char *name, vcg_type ty, const char *sem, int order, in
 		}
 		return v;
 	}
-	if (!sem[0])
+	if (!sem[0] && !member)
 		vcg_error(loc, "input %s needs a semantic (TEXCOORD0-9, COLOR or WPOS) or 'uniform'", name);
 	if (!sem_input(sem, hw, sizeof(hw))) {
 		snprintf(why, sizeof(why), "semantic %.40s (%.40s) is not a fragment input vcg supports (TEXCOORD0-9, COLOR, WPOS)",
@@ -4600,24 +4712,24 @@ static val varying(const char *name, vcg_type ty, const char *sem, int order, in
 	return bcast(vbase(b), ty.n, loc);
 }
 
-/* static globals the shader may write, before anything else runs */
-static void bind_globals(const vcg_unit *u)
-{
-	for (int i = 0; i < u->nglobals; i++) {
-		const vcg_global *g = &u->globals[i];
-		if (!g->is_var)
-			continue;
-		set_var(g->name, g->init ? init_val(g->init, g->type) : zero_val(g->type, g->loc), g->loc);
-		G.vars[G.nvars - 1].esc = G.vars[G.nvars - 1].global = 1;
-		G.nglobv = G.nvars;
-		G.scope = G.nvars;
-	}
-	G.scope = 0;
-}
-
 /* the entry's out parameter (or result) as outputs, one per member */
 static void outputs(const char *name, vcg_type ty, const char *sem, vcg_loc loc)
 {
+	char u[40];
+	int first;
+	upper(u, sizeof(u), sem);
+	if (ty.arr && ty.base != TY_STRUCT &&
+	    ((first = sem_index(u, "CLP")) >= 0 || (first = sem_index(u, "TEXCOORD")) >= 0)) {
+		/* float c[3] : CLP0 is CLP0, 1 and 2 */
+		vcg_type el = ty;
+		el.arr = 0;
+		for (int j = 0; j < ty.arr; j++) {
+			char s[40];
+			snprintf(s, sizeof(s), "%s%d", u[0] == 'C' ? "CLP" : "TEXCOORD", first + j);
+			add_output(name, j, el, s, loc);
+		}
+		return;
+	}
 	if (ty.base != TY_STRUCT || ty.arr) {
 		add_output(name, -1, ty, sem, loc);
 		return;
@@ -4628,6 +4740,30 @@ static void outputs(const char *name, vcg_type ty, const char *sem, vcg_loc loc)
 		member_sem(st, j, sem, s, sizeof(s));
 		add_output(name, j, st->m[j].type, s, loc);
 	}
+}
+
+/* static globals the shader may write, before anything else runs */
+static void bind_globals(const vcg_unit *u)
+{
+	for (int i = 0; i < u->nglobals; i++) {
+		const vcg_global *g = &u->globals[i];
+		if (!g->is_var && !g->vary)
+			continue;
+		if (g->vary == 1)
+			set_var(g->name, G.is_vertex ? attribute(g->name, g->type, g->sem, 100000 + i, g->loc)
+			                             : varying(g->name, g->type, g->sem, 100000 + i, 1, g->loc), g->loc);
+		else
+			set_var(g->name, g->init ? init_val(g->init, g->type) : zero_val(g->type, g->loc), g->loc);
+		G.vars[G.nvars - 1].esc = G.vars[G.nvars - 1].global = 1;
+		if (g->vary == 2) {
+			if (G.is_vertex)
+				outputs(g->name, g->type, g->sem, g->loc);
+			G.vars[G.nvars - 1].wmask = ~(uint64_t)0; /* 0 until written */
+		}
+		G.nglobv = G.nvars;
+		G.scope = G.nvars;
+	}
+	G.scope = 0;
 }
 
 /* output O's value from v, the variable (or result) that holds it */
@@ -4690,6 +4826,78 @@ static int cmp_uniform(const void *x, const void *y)
 	return a->order - b->order;
 }
 
+/* int uniforms are floats in the parameter table (sceGxmSetUniformDataF sets
+ * them); a comment names them for whoever makes up values to test with */
+static void whole_names(sbuf *s)
+{
+	int n = 0;
+	for (int i = 0; i < G.nb; i++)
+		if (G.b[i].kind == B_UNIFORM && !G.b[i].parent && G.b[i].used && G.b[i].whole)
+			sb(s, n++ ? " %s" : "; whole numbers: %s", G.b[i].decl);
+	if (n)
+		sb(s, "\n");
+}
+
+/* The uniforms and samplers in use, as they were declared, for libvcg.h's
+ * params. Whole lines only. */
+static void list_params(const vcg_genopts *opt)
+{
+	int order[MAXB], no = 0;
+	size_t at = 0;
+	if (!opt || !opt->params || !opt->params_size)
+		return;
+	opt->params[0] = 0;
+	for (int i = 0; i < G.nb; i++)
+		if (G.b[i].kind == B_UNIFORM && !G.b[i].parent && G.b[i].used)
+			order[no++] = i;
+	qsort(order, (size_t)no, sizeof(int), cmp_order);
+	for (int i = 0; i < no + G.nsmp; i++) {
+		char line[160], size[12] = "", rows[12] = "", many[20] = "";
+		if (i < no) {
+			const base *b = &G.b[order[i]];
+			int mrows = b->isarr ? b->mrows : b->rows;
+			if (b->n > 1 || mrows)
+				snprintf(size, sizeof(size), "%d", mrows ? mrows : b->n);
+			if (mrows)
+				snprintf(rows, sizeof(rows), "x%d", b->n);
+			if (b->isarr)
+				snprintf(many, sizeof(many), "[%d]", mrows ? b->rows / mrows : b->rows);
+			snprintf(line, sizeof(line), "%s%s%s%s %s\n", b->whole ? "int" : "float", size, rows, many, b->decl);
+		} else if (G.smp[i - no].used)
+			snprintf(line, sizeof(line), "sampler2D %s\n", G.smp[i - no].decl);
+		else
+			continue;
+		size_t l = strlen(line);
+		if (at + l >= opt->params_size)
+			return;
+		memcpy(opt->params + at, line, l + 1);
+		at += l;
+	}
+}
+
+/* Point size and clip distances are one word each, but instructions write to
+ * even registers: two neighbors become one output of two lanes. */
+static void pair_outputs(void)
+{
+	for (int k = 0; k < G.nvo; k++) {
+		vout *a = &G.vo[k];
+		if (a->kind < 3 || a->reg % 2)
+			continue;
+		for (int j = 0; j < G.nvo; j++) {
+			vout *b = &G.vo[j];
+			if (b->kind < 3 || b->reg != a->reg + 1)
+				continue;
+			a->v.c[1] = b->v.c[0];
+			a->v.n = a->n = a->tn = 2;
+			snprintf(a->sname, sizeof(a->sname), "o%d", a->reg);
+			memmove(b, b + 1, sizeof(*b) * (size_t)(G.nvo - j - 1));
+			G.nvo--;
+			k -= j <= k;
+			break;
+		}
+	}
+}
+
 static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const vcg_genopts *opt)
 {
 	vcg_loc floc = f->loc;
@@ -4725,7 +4933,7 @@ static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const
 	G.scope = 0;
 	exec(f->body);
 	if (ret_out)
-		G.ret = fold_returns(0, floc, f->name);
+		G.ret = fold_returns(0, f->ret, floc, f->name);
 	for (int k = 0; k < G.nvo; k++) {
 		vout *O = &G.vo[k];
 		if (ret_out && k >= first_ret) {
@@ -4737,8 +4945,11 @@ static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const
 		if ((got & full) != full) {
 			char nm[140];
 			int l = 0;
-			snprintf(nm, sizeof(nm), "%s%s%s", O->var, O->member >= 0 ? "." : "",
-			         O->member >= 0 ? G.u->structs[G.ag[x->v.agg - 1].sidx].m[O->member].name : "");
+			if (is_arr(&x->v))
+				snprintf(nm, sizeof(nm), "%s[%d]", O->var, O->member);
+			else
+				snprintf(nm, sizeof(nm), "%s%s%s", O->var, O->member >= 0 ? "." : "",
+				         O->member >= 0 ? G.u->structs[G.ag[x->v.agg - 1].sidx].m[O->member].name : "");
 			while (got >> l & 1)
 				l++;
 			if (!(got & full))
@@ -4756,17 +4967,30 @@ static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const
 		have_pos |= G.vo[k].kind == 0;
 	if (!have_pos)
 		vcg_error(floc, "a vertex shader must write a POSITION output");
-	/* registers: position, color0, texcoords by index, psize (gxptool) */
+	/* registers: position, color0, texcoords by index, psize, clip distances
+	 * by index (gxptool) */
 	{
 		int reg = 0;
-		for (int kind = 0; kind < 4; kind++)
+		for (int kind = 0; kind < 5; kind++)
 			for (int idx = 0; idx < 10; idx++)
 				for (int k = 0; k < G.nvo; k++)
-					if (G.vo[k].kind == kind && (kind != 2 ? idx == 0 : G.vo[k].index == idx)) {
+					if (G.vo[k].kind == kind && (kind != 2 && kind != 4 ? idx == 0 : G.vo[k].index == idx)) {
 						G.vo[k].reg = reg;
 						reg += G.vo[k].n;
 					}
 	}
+	/* the .output lines, in register order */
+	sbuf decls = { 0 };
+	for (int kind = 0; kind < 5; kind++)
+		for (int idx = 0; idx < 10; idx++)
+			for (int k = 0; k < G.nvo; k++)
+				if (G.vo[k].kind == kind && (kind != 2 && kind != 4 ? idx == 0 : G.vo[k].index == idx)) {
+					sb(&decls, ".output %s", G.vo[k].sname);
+					if (kind == 2)
+						sb(&decls, " %d", G.vo[k].n);
+					sb(&decls, "\n");
+				}
+	pair_outputs();
 	G.nroots = G.nvo;
 	for (int k = 0; k < G.nvo; k++)
 		G.roots[k] = G.vo[k].v;
@@ -4794,6 +5018,8 @@ static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const
 	sbuf s = { 0 };
 	sb(&s, "; Generated by vcg from %s. Edit the source, not this file.\n",
 	   opt && opt->source_name ? opt->source_name : "a Cg source");
+	whole_names(&s);
+	list_params(opt);
 	sb(&s, ".shader vertex\n");
 	for (int i = 0; i < nextra; i++)
 		sb(&s, "%s\n", extra[i]);
@@ -4846,15 +5072,8 @@ static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const
 				sb(&s, " 0");
 			sb(&s, "\n");
 		}
-	for (int kind = 0; kind < 4; kind++)
-		for (int idx = 0; idx < 10; idx++)
-			for (int k = 0; k < G.nvo; k++)
-				if (G.vo[k].kind == kind && (kind != 2 ? idx == 0 : G.vo[k].index == idx)) {
-					sb(&s, ".output %s", G.vo[k].sname);
-					if (kind == 2)
-						sb(&s, " %d", G.vo[k].n);
-					sb(&s, "\n");
-				}
+	if (decls.s)
+		sb(&s, "%s", decls.s);
 
 	sb(&s, "\n.primary\n\tphas imm wait_cond=7\n");
 	int nosched[MAXOPS * 4], nop;
@@ -5015,6 +5234,10 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 				}
 			}
 		}
+		for (int i = 0; i < u->nglobals; i++) {
+			upper(s, sizeof(s), u->globals[i].sem);
+			is_vertex |= u->globals[i].vary == 2 && sem_index(s, "POSITION") == 0;
+		}
 		for (int i = 0; t && i < t->npragmas; i++)
 			if (!strcmp(t->pragmas[i], "fragment"))
 				is_vertex = 0;
@@ -5035,7 +5258,7 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 			continue;
 		}
 		if (p->type.base == TY_SAMPLER2D) {
-			set_var(p->name, sampler_val(p->name, i, p->loc), p->loc);
+			set_var(p->name, sampler_val(p->name, p->type, i, p->loc), p->loc);
 			continue;
 		}
 		if (p->type.base == TY_SAMPLER_OTHER)
@@ -5047,10 +5270,12 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 	const char *cname = NULL;
 	int cmember = -1;
 	vcg_type cty = f->ret;
-	for (int i = -1; i < f->nparams; i++) {
-		vcg_type ty = i < 0 ? f->ret : f->params[i].type;
-		const char *sem = i < 0 ? f->sem : f->params[i].sem;
-		if (i < 0 ? ty.base == TY_VOID : !f->params[i].is_out)
+	for (int i = -1; i < f->nparams + u->nglobals; i++) {
+		/* the result, then parameters, then globals */
+		const vcg_global *g = i >= f->nparams ? &u->globals[i - f->nparams] : NULL;
+		vcg_type ty = i < 0 ? f->ret : g ? g->type : f->params[i].type;
+		const char *sem = i < 0 ? f->sem : g ? g->sem : f->params[i].sem;
+		if (i < 0 ? ty.base == TY_VOID : g ? g->vary != 2 : !f->params[i].is_out)
 			continue;
 		int nm = ty.base == TY_STRUCT ? u->structs[ty.sidx].nm : 1;
 		for (int j = 0; j < nm; j++) {
@@ -5061,11 +5286,11 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 				snprintf(s, sizeof(s), "%s", sem);
 			upper(s, sizeof(s), s);
 			if (s[0] && sem_index(s, "COLOR") != 0)
-				vcg_error(i < 0 ? floc : f->params[i].loc,
+				vcg_error(i < 0 ? floc : g ? g->loc : f->params[i].loc,
 				          "a fragment shader's result must have the COLOR semantic (no depth and no second color)");
 			if (cname)
 				vcg_error(floc, "a fragment shader has one color");
-			cname = i < 0 ? "" : f->params[i].name;
+			cname = i < 0 ? "" : g ? g->name : f->params[i].name;
 			cmember = ty.base == TY_STRUCT ? j : -1;
 			cty = ty.base == TY_STRUCT ? u->structs[ty.sidx].m[j].type : ty;
 		}
@@ -5078,7 +5303,7 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 	if (cname[0])
 		G.ret = find_var(cname)->v;
 	else
-		G.ret = fold_returns(0, floc, f->name);
+		G.ret = fold_returns(0, f->ret, floc, f->name);
 	if (cmember >= 0) {
 		if (!is_struct(&G.ret))
 			vcg_error(floc, "%s must return struct %s", f->name, u->structs[f->ret.sidx].name);
@@ -5179,26 +5404,26 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 				emit_store(t, o, 0xf, floc);
 				out = vbase(o);
 			}
-			irop *k;
-			if (G.killc == C_TRUE) {
-				k = emit_op(O_KILL, -3, 0, floc);
-				G.kmask = 1; /* the constant block still starts with 0x0000e000 */
-			} else {
-				/* the discard condition into p0, then Sony's u8 test into p1
-				 * (see inst_text, O_KSOP) and !p1 kill */
+			/* the discard condition into p0, then Sony's u8 test into p1
+			 * (see inst_text, O_KSOP) and !p1 kill. When every pixel goes,
+			 * the or that lets some stay is left out: a kill without a guard
+			 * drew black (hardware run 62) */
+			int always = G.killc == C_TRUE;
+			if (!always)
 				(void)emit_cond_p(G.killc, 0, floc);
-				int rx = new_base(B_SPILL, 2, NULL, floc);
-				irop *a = emit_op(O_KSOP, rx, 1, floc);
-				a->mask = 2;
+			int rx = new_base(B_SPILL, 2, NULL, floc);
+			irop *a = emit_op(O_KSOP, rx, 1, floc);
+			a->mask = 2;
+			if (!always) {
 				irop *b2 = emit_op(O_KOR, rx, 1, floc);
 				b2->pred = -1; /* !p0 */
-				irop *t = emit_op(O_KTST, -3, 1, floc);
-				t->s[0] = vbase(rx);
-				t->pdst = 1;
-				G.kmask = 1;
-				k = emit_op(O_KILL, -3, 0, floc);
-				k->pred = -2; /* !p1 kill: hardware run 1, test 16 */
 			}
+			irop *t = emit_op(O_KTST, -3, 1, floc);
+			t->s[0] = vbase(rx);
+			t->pdst = 1;
+			G.kmask = 1;
+			irop *k = emit_op(O_KILL, -3, 0, floc);
+			k->pred = -2; /* !p1 kill: hardware run 1, test 16 */
 		} else if (!direct && !out_written) {
 			int b = one_base(&out, 0xf);
 			if (b < 0 || G.b[b].kind == B_LITERAL) {
@@ -5257,6 +5482,8 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 	sbuf s = { 0 };
 	sb(&s, "; Generated by vcg from %s. Edit the source, not this file.\n",
 	   opt && opt->source_name ? opt->source_name : "a Cg source");
+	whole_names(&s);
+	list_params(opt);
 	sb(&s, ".shader fragment\n");
 	/* GXP 1.5 describes each sampler in a block whose layout for two is
 	 * unknown; 1.4 has none, and the Vita takes both */
@@ -5297,23 +5524,24 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 			sorder[ns++] = i;
 	for (int i = 0; i < ns; i++)
 		for (int j = i + 1; j < ns; j++)
-			if (G.smp[sorder[j]].order < G.smp[sorder[i]].order) {
+			if (G.smp[sorder[j]].order < G.smp[sorder[i]].order ||
+			    (G.smp[sorder[j]].order == G.smp[sorder[i]].order && sorder[j] < sorder[i])) {
 				int x = sorder[i];
 				sorder[i] = sorder[j];
 				sorder[j] = x;
 			}
 	for (int i = 0; i < ns; i++)
-		sb(&s, ".sampler %s%s\n", G.smp[sorder[i]].name, G.smp[sorder[i]].dep ? " dependent" : "");
+	{
+		const sampler *q = &G.smp[sorder[i]];
+		sb(&s, ".sampler %s%s", q->name, q->dep ? " dependent" : "");
+		sb(&s, strcmp(q->name, q->decl) ? " name=%s\n" : "\n", q->decl);
+	}
 	/* Every Sony shader that discards (the five ClassiCube alpha-test
 	 * shaders) starts its constant block with 0x0000e000, then 0 and 1 for
 	 * the u8 test; no shader without a kill has the word. vcg's kill shaders
 	 * without it lost pixels in hardware runs 18 to 20, with three
 	 * different kill sequences. */
 	if (G.kmask) {
-		for (int i = 0; i < ns; i++)
-			if (G.smp[i].dep)
-				vcg_error(G.entry->loc, "discard together with a texture read at computed coordinates is not "
-				                        "supported yet (both want the start of the constant block)");
 		sb(&s, ".kill_control\n");
 		sb(&s, ".literal _kmask 0x0000e000 0x00000000 0x00000001 0\n");
 	}

@@ -1,0 +1,12 @@
+// whole number uniforms, set as floats
+uniform int uMode;
+uniform int2 uCell;
+float4 main(float4 v : TEXCOORD0) : COLOR
+{
+	float4 r = v;
+	if (uMode == 1)
+		r = v * 0.5;
+	else if (uMode >= 3)
+		r.xy = uCell;
+	return r + uMode % 2;
+}

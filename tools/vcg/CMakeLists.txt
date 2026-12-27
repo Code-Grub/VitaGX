@@ -28,6 +28,18 @@ if(NOT MSVC)
   target_link_libraries(lib_test m)
 endif()
 
+# vitaShaRK's functions on top of it (vcgshark.h).
+add_library(vcgshark STATIC EXCLUDE_FROM_ALL libvcgshark.c)
+set_target_properties(vcgshark PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
+target_link_libraries(vcgshark vcglib)
+add_executable(shark_test tests/shark_test.c)
+set_target_properties(shark_test PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
+target_link_libraries(shark_test vcgshark)
+if(NOT MSVC)
+  target_compile_options(vcgshark PRIVATE -Wall -Wextra -pedantic)
+  target_link_libraries(shark_test m)
+endif()
+
 # Test cases for examples/vcgports: shaders, inputs and the answers their
 # source gives (see the comment in tests/hwcases.c).
 add_executable(hwcases EXCLUDE_FROM_ALL tests/hwcases.c pp.c parse.c gen.c ref.c
@@ -216,4 +228,5 @@ endforeach()
 
 # The library: every shader above in one process, broken ones in between,
 # and out of memory at every allocation (tests/lib_test.c).
+add_test(NAME shark COMMAND shark_test)
 add_test(NAME library COMMAND lib_test ${FEATURES} ${PACK} ${VPACK_SRC} ${FPACK_SRC} ${PPACK_SRC} ${BPACK_SRC} ${LIB2D_SRC})

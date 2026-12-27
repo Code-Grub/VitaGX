@@ -77,6 +77,21 @@ static const ev_inputs *g_in;
 
 void ev_set_inputs(const ev_inputs *in) { g_in = in; }
 
+static const char *g_whole;
+void ev_set_whole(const char *names) { g_whole = names; }
+
+static int is_whole(const char *name)
+{
+	size_t l = strlen(name);
+	for (const char *p = g_whole; p && *p; p += strcspn(p, " \n"), p += *p == ' ') {
+		if (*p == '\n')
+			return 0;
+		if (!strncmp(p, name, l) && (!p[l] || p[l] == ' ' || p[l] == '\n'))
+			return 1;
+	}
+	return 0;
+}
+
 float ev_in_attribute(uint32_t seed, const char *name, int comp)
 {
 	return unit(key(seed, 4, name, comp)) * 2.0f - 0.5f;
@@ -95,6 +110,8 @@ float ev_in_uniform(uint32_t seed, const char *name, int k)
 {
 	if (g_in && g_in->uniform)
 		return g_in->uniform(g_in->ctx, name, k);
+	if (is_whole(name))
+		return floorf(unit(key(seed, 2, name, k)) * 8.0f);
 	return unit(key(seed, 2, name, k)) * 2.0f - 0.5f;
 }
 
@@ -748,8 +765,9 @@ static const gxp_container *container(const gxp_program *p, int index)
 static uint32_t le32(const uint8_t *b) { return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24; }
 
 /* Attributes (from the parameter table and the attribute mask) and outputs
- * (from outputs1/outputs2: bit 12 position, 11 color0, 8 psize, 3 bits per
- * texcoord; registers position, color0, texcoords by index, psize, as
+ * (from outputs1/outputs2: bit 12 position, 11 color0, 8 psize, 0-7 clip distances,
+ * 3 bits per texcoord; registers position, color0, texcoords by index, psize,
+ * clip distances by index, as
  * tools/gxptool/README.md works them out for all 16 vertex samples). */
 static int vertex_layout(ev_prog *e, const gxp_program *p, char *err, size_t errlen)
 {
@@ -772,8 +790,8 @@ static int vertex_layout(ev_prog *e, const gxp_program *p, char *err, size_t err
 		e->at[e->nat].comps = m == 1 ? 1 : m == 3 ? 2 : m == 7 ? 3 : 4;
 		e->nat++;
 	}
-	if (o1 & 0x00ffe6ffu)
-		return fail(err, errlen, "vertex outputs 0x%x: only position, color0, psize and texcoords are modeled", o1);
+	if (o1 & 0x00ffe600u)
+		return fail(err, errlen, "vertex outputs 0x%x: only position, color0, psize, clip distances and texcoords are modeled", o1);
 	if (!(o1 >> 12 & 1))
 		return fail(err, errlen, "a vertex program without a position output is not modeled");
 	int reg = 0;
@@ -796,6 +814,12 @@ static int vertex_layout(ev_prog *e, const gxp_program *p, char *err, size_t err
 		return fail(err, errlen, "outputs2 bits 30-31 are not modeled");
 	if (o1 >> 8 & 1)
 		VO("psize", 1);
+	for (int c = 0; c < 8; c++)
+		if (o1 >> c & 1) {
+			char w[16];
+			snprintf(w, sizeof(w), "clip%d", c);
+			VO(w, 1);
+		}
 #undef VO
 	if ((int)(o1 >> 24) != reg)
 		return fail(err, errlen, "the outputs take %d words but outputs1 says %u", reg, o1 >> 24);
@@ -1266,7 +1290,10 @@ static int step(run *R)
 	case K_KILL:
 		/* Sony's kill always reads a predicate from tst.fpsub.u8; kills on a
 		 * tst.f32 predicate lost kept pixels in hardware runs 18 and 19 */
-		if (I->pred && !R->m->pu8[(I->pred > 0 ? I->pred : -I->pred) - 1])
+		if (!I->pred)
+			return fail(R->err, R->errlen, "%s without a predicate draws black instead of nothing (hardware run 62)",
+			            I->text);
+		if (!R->m->pu8[(I->pred > 0 ? I->pred : -I->pred) - 1])
 			return fail(R->err, R->errlen,
 			            "%s: the predicate was not written by tst.fpsub.u8 (Sony's alpha-test form)", I->text);
 		{

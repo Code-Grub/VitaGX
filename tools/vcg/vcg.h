@@ -22,6 +22,8 @@
 
 /* ---- diagnostics ---------------------------------------------------- */
 
+#define VCG_MAXPARAMS 40 /* of a function; vitaGL has one with 25 */
+
 typedef struct {
 	const char *file;
 	int line;
@@ -127,7 +129,7 @@ typedef struct {
 	vcg_type ret;
 	char name[64];
 	char sem[32];
-	vcg_param params[24];
+	vcg_param *params;
 	int nparams;
 	vcg_node *body;
 	vcg_loc loc;
@@ -138,6 +140,8 @@ typedef struct {
 	char name[64];
 	int uniform, is_const;
 	int is_var; /* static without const: the shader may write it */
+	int vary;   /* an input (1) or output (2) of the shader */
+	char sem[32];
 	vcg_node *init;
 	vcg_loc loc;
 } vcg_global;
@@ -156,7 +160,7 @@ typedef struct {
 typedef struct {
 	vcg_struct structs[16];
 	int nstructs;
-	vcg_func funcs[32];
+	vcg_func *funcs;
 	int nfuncs;
 	vcg_global globals[64];
 	int nglobals;
@@ -176,6 +180,8 @@ typedef struct {
 	const char *extra[16];   /* extra short-form header lines (--gxs) */
 	int nextra;
 	int stage; /* 1 vertex, 2 fragment, 0 find out */
+	char *params; /* gets the parameters as declared (libvcg.h), or NULL */
+	size_t params_size;
 } vcg_genopts;
 
 /* Compile the unit to short-form text (malloc'd). */

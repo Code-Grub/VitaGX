@@ -73,6 +73,11 @@ vgx sits on. License: zlib.
   Cg source in, a shader out, in about 9 ms, without `libshacccg.suprx`.
   Any GXM program can use it, with or without vgx. Passed on a Vita (run
   60).
+- **For vitaGL ports:** `libvcgshark.a` takes vitaShaRK's place, so a
+  vitaGL app runs without `libshacccg.suprx` and compiles most shaders 10
+  times faster or more. Passed on a Vita (run 64); see
+  [docs/porting.md](docs/porting.md#keeping-vitagl) for how and what is
+  missing.
 - **vcg:** compiles Cg-style vertex and fragment shaders to `.gxp` on your
   PC. On the Sony-compiled shaders it was checked against, its output is
   the same code or gives the same results.
@@ -251,21 +256,25 @@ if (vcgCompile(source, NULL, &gxp, NULL, log, sizeof(log)) < 0)
 	show(log);              /* "shader:12: error: ..." */
 ```
 
+Or in an app that uses vitaGL or vitaShaRK, by linking `-lvcgshark -lvcg`
+instead of `-lvitashark -lSceShaccCgExt -lSceShaccCg_stub`.
+
 What vcg understands:
 
 - **Shaders:** fragment shaders (inputs `TEXCOORD0`-`9`, `COLOR`, `WPOS`)
-  and vertex shaders (attributes, `POSITION`, `COLOR`, `TEXCOORD`, `PSIZE`
-  outputs), with inputs and outputs one by one or in structs.
+  and vertex shaders (attributes, `POSITION`, `COLOR`, `TEXCOORD`, `PSIZE`,
+  `CLP0`-`7` outputs), with inputs and outputs one by one, in structs or as
+  globals.
 - **Types:** `float` to `float4`, matrices, structs, arrays, `sampler2D`,
   and `bool` / `int` values. `half` and `fixed` are accepted and computed
   as float.
 - **Code:** the usual operators, swizzles and constructors, `if`/`else`,
   `?:`, comparisons, `&&`/`||`/`!`, `for`/`while`/`do` loops with a count
   known at compile time, `break`, `continue`, `return` inside `if`,
-  `discard`, helper functions (inlined) with `out` and `inout` parameters,
+  `discard`, helper functions (inlined, several may share a name) with `out` and `inout` parameters,
   `static` globals the shader can write, and the
   preprocessor (`#define`, `#if`, `#include` and friends).
-- **Built-ins:** `tex2D` (also at computed coordinates), `mul`, `dot`,
+- **Built-ins:** `tex2D` (also at computed coordinates), `tex2Dproj`, `mul`, `dot`,
   `cross`, `min`, `max`, `clamp`, `saturate`, `lerp`, `step`,
   `smoothstep`, `abs`, `sign`, `frac`, `floor`, `ceil`, `rcp`, `rsqrt`,
   `sqrt`, `exp`, `exp2`, `log`, `log2`, `pow`, `sin`, `cos`, `tan`,
