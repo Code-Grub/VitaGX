@@ -1,0 +1,11 @@
+// Sums of texture colors times constants run at half precision (Sony's
+// compiler: add.f16, mul.f16 and mad2.f16 on f16 texels).
+uniform sampler2D uTex;
+uniform sampler2D uOther;
+float4 main(float2 a : TEXCOORD0, float2 b : TEXCOORD1, float2 c : TEXCOORD2, float2 d : TEXCOORD3, float2 e : TEXCOORD4) : COLOR
+{
+	float4 color = tex2D(uTex, a) * 0.2270270270;
+	color += (tex2D(uTex, b) + tex2D(uTex, c)) * 0.3162162162;
+	color += (tex2D(uOther, d) + tex2D(uTex, e)) * 0.0702702703;
+	return color;
+}

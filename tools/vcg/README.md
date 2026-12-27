@@ -478,8 +478,11 @@ per draw, as with Sony's compiler (`_u0`, `_u1`, ... in the short form); not
 when the shader is large or keeps uniforms in memory. Single values that make
 up a vector are worked out in their lane of it, and lanes nothing reads are
 left out. Registers are used again as
-soon as they are free. Not done yet: `half` at half precision, and jumps on
-conditions that differ from pixel to pixel.
+soon as they are free. A shader that only adds texture colors and
+scales them by constants, such as a blur, runs at half precision as with
+Sony's compiler, `float4` or not: about 0.001 off at most for colors up to 1.
+Not done yet: half precision elsewhere, and jumps on conditions that differ
+from pixel to pixel.
 
 vcg's own choices, all confirmed by hardware run 6 (16 of 16 passed, every
 pixel within 1 step except test 12's streaks, which come from scheduling):

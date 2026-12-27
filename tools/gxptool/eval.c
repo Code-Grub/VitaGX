@@ -571,8 +571,9 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 		I->nch = mn[3] == '3' ? 3 : 4;
 		ok_fields = " rpt_mode=3 s1neg g1neg g0neg ";
 		want = 4;
-	} else if (!strcmp(mn, "mad2.f32")) {
+	} else if (!strcmp(mn, "mad2.f32") || !strcmp(mn, "mad2.f16")) {
 		I->kind = K_MAD2;
+		I->f16 = mn[6] == '1';
 		ok_fields = " s0abs s1mod=1 s1mod=2 s1mod=3 s2mod=1 s2mod=2 s2mod=3 ";
 		want = 4;
 	} else if (!strcmp(mn, "dp3.f32") || !strcmp(mn, "dp4.f32")) {
@@ -1704,16 +1705,24 @@ static int step(run *R)
 		}
 		break;
 	case K_MAD2:
-		/* dest = src0 * src1 + src2, each source with its own modifier */
+		/* dest = src0 * src1 + src2, each source with its own modifier.
+		 * mad2.f16 pa0.xz writes all four halves: Sony ends a blur with it */
+		if (I->f16 && I->mask != 5)
+			return fail(R->err, R->errlen, "not modeled: the mask of %s", I->text);
 		for (int l = 0; l < 4; l++) {
-			if (!(I->mask >> l & 1))
+			if (!(I->mask >> l & 1) && !I->f16)
 				continue;
 			float v[3];
 			for (int k = 0; k < 3; k++)
-				if (rd_src(R, &I->s[k], I->s[k].swz[l], 0, 3, l, &v[k]))
+				if (rd_src(R, &I->s[k], I->s[k].swz[l], I->f16, 3, l, &v[k]))
 					return -1;
 			res[l] = smod(v[0], I->smod[0]) * smod(v[1], I->smod[1]) + smod(v[2], I->smod[2]);
 		}
+		for (int l = 0; l < 4 && I->f16; l++)
+			if (wr_dest(R, I, l, res[l], 1))
+				return -1;
+		if (I->f16)
+			return 0;
 		break;
 	case K_MOV:
 		for (int it = 0; it <= I->rpt; it++) {

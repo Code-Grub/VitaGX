@@ -208,7 +208,7 @@ typedef struct {
 	const vcg_unit *u;
 	base *b;
 	int maxb, maxops, maxc; /* room in b, ops and cn */
-	int *tables[32];        /* see table() */
+	int *tables[34];        /* see table() */
 	int nb;
 	sampler smp[16];
 	int nsmp;
@@ -7156,6 +7156,113 @@ static void print_code(sbuf *s, const val *out, int direct, int out_written)
 	flush_segment(s, leader, L, n);
 }
 
+/* ---- half precision ----------------------------------------------------------
+ * A shader that only adds texture colors and multiplies them by constants, a
+ * blur, runs at half precision as with Sony's compiler: texels take 2
+ * registers, not 4, and one instruction works on all four channels. */
+
+/* all four lanes of one base in order, or the base-less constant k: -2 */
+static int whole(const val *v, float *k)
+{
+	int b = one_base(v, 0xf);
+	*k = v->c[0].k;
+	for (int l = 0; l < 4; l++)
+		if (v->n < 4 || (b >= 0 ? v->c[l].ch != l : v->c[l].base >= 0 || v->c[l].k != *k))
+			return -1;
+	return b >= 0 ? b : -2;
+}
+
+/* k as a 16-bit float, rounded; for 0.001 to 1000 and their negatives */
+static unsigned to_half(float k)
+{
+	int e;
+	float m = frexpf(fabsf(k), &e); /* 0.5 to 1 times 2^e */
+	unsigned h = (unsigned)(e + 14) * 1024 + (unsigned)floorf((m * 2 - 1) * 1024 + 0.5f);
+	return k < 0 ? h | 0x8000 : h;
+}
+
+static int half_operand(char *o, size_t ol, const val *v, const int *reg, int konst, sbuf *lits, int *nl)
+{
+	float k;
+	int b = whole(v, &k);
+	if (b >= 0 && !konst && G.b[b].kind == B_TEXEL)
+		snprintf(o, ol, "%s.xyzw", G.b[b].name);
+	else if (b >= 0 && !konst && G.b[b].kind == B_TEMP && reg[b] >= 0)
+		snprintf(o, ol, "r%d.xyzw", reg[b]);
+	else if (b == -2 && konst && fabsf(k) < 1000.0f && fabsf(k) > 0.001f) {
+		unsigned h = to_half(k);
+		sb(lits, ".literal _h%d 0x%04x%04x 0\n", *nl, h, h);
+		snprintf(o, ol, "_h%d.xxxx", (*nl)++);
+	} else
+		return 0;
+	return 1;
+}
+
+/* the code, with the constants in lits, or NULL when the shader is not one */
+static char *half_code(const val *out, sbuf *lits)
+{
+	float k;
+	int end = whole(out, &k), n = 0, nl = 0;
+	if (G.has_kill || G.tight || G.far_mode || end < 0 || G.b[end].kind != B_TEMP)
+		return NULL;
+	for (int i = 0; i < G.nb; i++)
+		if ((G.b[i].kind == B_INPUT || G.b[i].kind == B_UNIFORM || G.b[i].once) && G.b[i].used)
+			return NULL;
+	int *reg = table(32), *last = table(33), busy[16] = { 0 };
+	for (int i = 0; i < G.nb; i++)
+		reg[i] = last[i] = -1;
+	for (int i = 0; i < G.nops; i++) {
+		const irop *o = &G.ops[i];
+		if (!o->live)
+			continue;
+		if ((o->op != O_ADD && o->op != O_MUL && o->op != O_MAD) || o->mask != 0xf || o->neg || o->neg2 || o->abs[0] ||
+		    o->abs[1] || o->abs[2] || n++ == 24)
+			return NULL;
+		for (int s = 0; s < 3; s++)
+			if (o->s[s].n && o->s[s].c[0].base >= 0)
+				last[o->s[s].c[0].base] = i;
+	}
+	sbuf s = { 0 };
+	sb(&s, "\n.primary\n\tphas imm wait_cond=7\n");
+	for (int i = 0; i < G.nops; i++) {
+		const irop *o = &G.ops[i];
+		if (!o->live)
+			continue;
+		char a[80], b[80], c[80], d[16];
+		int swap = o->op != O_ADD && whole(&o->s[0], &k) == -2;
+		if (!half_operand(a, sizeof(a), &o->s[swap], reg, 0, lits, &nl) ||
+		    !half_operand(b, sizeof(b), &o->s[1 - swap], reg, o->op != O_ADD, lits, &nl) ||
+		    (o->op == O_MAD && !half_operand(c, sizeof(c), &o->s[2], reg, 0, lits, &nl)))
+			goto no;
+		for (int r = 0; r < 16; r++)
+			busy[r] = busy[r] && last[busy[r] - 1] > i ? busy[r] : 0;
+		if (o->dst == end)
+			snprintf(d, sizeof(d), "out");
+		else {
+			int r = 0;
+			while (r < 16 && busy[r])
+				r++;
+			if (r == 16)
+				goto no;
+			busy[r] = o->dst + 1;
+			reg[o->dst] = 2 * r;
+			snprintf(d, sizeof(d), "r%d", 2 * r);
+		}
+		if (o->op == O_MAD)
+			sb(&s, "\tmad2.f16 %s.xz, %s, %s, %s skipinv\n", d, a, b, c);
+		else
+			sb(&s, "\t%s.f16 %s.xyzw, %s, %s skipinv\n", op_names[o->op], d, a, b);
+	}
+	if (n)
+		return s.s;
+no:
+	free(s.s);
+	free(lits->s);
+	lits->s = NULL;
+	lits->len = lits->cap = 0;
+	return NULL;
+}
+
 /* the once-per-draw program's text, or NULL */
 static char *print_once(void)
 {
@@ -7375,6 +7482,17 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 				G.b[b].f16 = 1;
 			}
 		}
+	}
+
+	/* or all of it at half precision */
+	sbuf half_lits = { 0 };
+	char *half = direct ? NULL : half_code(&out, &half_lits);
+	if (half) {
+		direct = 1;
+		for (int i = 0; i < G.nb; i++)
+			G.b[i].f16 |= G.b[i].kind == B_TEXEL;
+		for (int i = 0; i < G.nops; i++)
+			G.ops[i].live = 0;
 	}
 
 	index_in_memory();
@@ -7673,7 +7791,16 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 		e = strchr(p, '\n');
 		sb(&s, "%.*s\n", (int)(e - p), p);
 	}
-	print_code(&s, &out, direct, out_written);
+	if (half)
+		sb(&s, "%s", half_lits.s ? half_lits.s : "");
+	for (const char *p = half, *e; p && *p; p = e + 1) {
+		e = strchr(p, '\n');
+		sb(&s, "%.*s\n", (int)(e - p), p);
+	}
+	if (!half)
+		print_code(&s, &out, direct, out_written);
+	free(half);
+	free(half_lits.s);
 	return s.s;
 }
 
