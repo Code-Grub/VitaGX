@@ -20,19 +20,19 @@
 	min.f32 i0.x, _k1.xxxx, i2.xxxx skipinv nosched
 	max.f32 i0.x, i0.xxxx, c0.xxxx skipinv nosched
 	mul.f32 i0.x, _k2.xxxx, i0.xxxx skipinv nosched
-	pack.u16.f32 r10.x, (i0, #0).xxxx skipinv nosched
-	imad.u16.u32 r10, r10, #4, _umem skipinv nosched
-	load r0, waves[0] 1 at r10 skipinv
-	load r2, waves[2] 1 at r10 skipinv
-	load r4, waves[4] 1 at r10 skipinv
+	pack.u16.f32 r0.x, (i0, #0).xxxx skipinv nosched
+	imad.u16.u32 r0, r0, #4, _umem skipinv nosched
+	load r2, waves[0] 1 at r0 skipinv
+	load r4, waves[2] 1 at r0 skipinv
+	load r6, waves[4] 1 at r0 skipinv
 	spec u58_55=2 category=2 u51_0=0x80000000000
-	load r6, waves[19] 1 skipinv
+	load r0, waves[19] 1 skipinv
 	load r8, waves[13] 1 skipinv
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched
-	add.f32 i0.x, r6.xxxx, r8.xxxx skipinv nosched
-	pack.f32.f32 i1.x, (r0, r0).xxxx skipinv nosched
-	pack.f32.f32 i1.y, (r2, r2).xxxx skipinv nosched
-	pack.f32.f32 i1.z, (r4, r4).xxxx skipinv nosched
+	add.f32 i0.x, r0.xxxx, r8.xxxx skipinv nosched
+	pack.f32.f32 i1.x, (r2, r2).xxxx skipinv nosched
+	pack.f32.f32 i1.y, (r4, r4).xxxx skipinv nosched
+	pack.f32.f32 i1.z, (r6, r6).xxxx skipinv nosched
 	pack.f32.f32 i1.w, (i0, #0).xxxx skipinv
 	pack.f16.f32 out.xyzw, (i1, #0).xyzw skipinv

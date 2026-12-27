@@ -3,24 +3,29 @@
 .shader fragment
 .uniform uMode 1
 .uniform uCell 2
-.literal _k0 3 0
-.literal _k1 -0.5 0
+.scratch _u0 2
+.scratch _u1 2
+.literal _k2 3 0
+.literal _k3 -0.5 0
 .input iterate=texcoord0 comps=4 name=v
+
+.secondary
+	add.f32 _u0.x, uMode.1111, uMode.xxxx s1mod=1 skipinv nosched
+	add.f32 _u1.x, _k2.xxxx, uMode.xxxx s1mod=1 skipinv
+	nop u51_44=0x40
 
 .primary
 	phas imm wait_cond=7
 	nop nosched
-	add.f32 i0.x, uMode.1111, uMode.xxxx s1mod=1 skipinv nosched
-	mul.f32 i1.xyzw, v.xyzw, c12.xxxx skipinv nosched
-	add.f32 i0.y, _k0.xxxx, uMode.xxxx s1mod=1 skipinv nosched
-	pack.f32.f32 i2.xy, (v, v+2).xyyy skipinv nosched
-	tst.sub.f32 p0, i0, c0 dest_ext s2vscomp sign_test=2 zero_test=1 chan_cc=1 dest_bank=1 skipinv u54=1
-	p0 mov.f32 i2.xy, uCell.xyzw skipinv nosched
-	pack.f32.f32 i2.zw, (v, v+2).zzzw skipinv nosched
-	tst.sub.f32 p1, i0, c0 dest_ext zero_test=1 crcomb_and dest_bank=1 skipinv u54=1
-	p1 mov.f32 i2.xyzw, i1.xyzw skipinv nosched
+	mul.f32 i0.xyzw, v.xyzw, c12.xxxx skipinv nosched
+	pack.f32.f32 i1.xy, (v, v+2).xyyy skipinv nosched
+	tst.sub.f32 p0, _u1, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 skipinv u54=1
+	p0 mov.f32 i1.xy, uCell.xyzw skipinv nosched
+	pack.f32.f32 i1.zw, (v, v+2).zzzw skipinv nosched
+	tst.sub.f32 p1, _u0, c0 dest_ext zero_test=1 crcomb_and dest_bank=1 skipinv u54=1
+	p1 mov.f32 i1.xyzw, i0.xyzw skipinv nosched
 	add.f32 i0.x, i0.hhhh, c0.xxxx skipinv nosched
-	pack.f32.f32 i0.y, (_k1, _k1).xxxx skipinv nosched
+	pack.f32.f32 i0.y, (_k3, _k3).xxxx skipinv nosched
 	tst.sub.f32 p0, uMode, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 skipinv u54=1
 	p0 mov.f32 i0.x, i0.yyyy skipinv nosched
 	add.f32 i0.x, uMode.xxxx, i0.xxxx skipinv nosched
@@ -33,4 +38,4 @@
 	tst.sub.f32 p1, i0, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 skipinv u54=1
 	p1 mov.f32 i0.z, i0.yyyy skipinv nosched
 	mad2.f32 i0.x, i0.zzzz, c4.xxxx, uMode.xxxx s1mod=1 skipinv
-	add.f16 out.xyzw, i2.xyzw, i0.xxxx skipinv
+	add.f16 out.xyzw, i1.xyzw, i0.xxxx skipinv

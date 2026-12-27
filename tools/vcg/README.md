@@ -465,9 +465,13 @@ writes:
 | `c1.yyyy` (1.0) and `c4.xxxx` (2.0) as src2 | `1 - x`, `x * 2` |
 | Results written to `r` registers, two lanes at a time | texture coordinates, values kept across a texture read |
 
-A repeated calculation is done once, looking back 128 operations. Not done
-yet: maths on uniforms alone once per draw (Sony's secondary program), `half`
-at half precision, and four comparisons in one instruction.
+A repeated calculation is done once, looking back 128 operations. Maths on
+uniforms and constants alone goes into the secondary program, which runs once
+per draw, as with Sony's compiler (`_u0`, `_u1`, ... in the short form); not
+when the shader is large or keeps uniforms in memory. Single values that make
+up a vector are worked out in their lane of it. Registers are used again as
+soon as they are free. Not done yet: `half` at half precision, and four
+comparisons in one instruction.
 
 vcg's own choices, all confirmed by hardware run 6 (16 of 16 passed, every
 pixel within 1 step except test 12's streaks, which come from scheduling):

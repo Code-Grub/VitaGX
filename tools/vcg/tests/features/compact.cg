@@ -1,0 +1,19 @@
+// The compact forms of pixel shaders: a vector of single values worked out in
+// place (dot products and all), maths on uniforms alone (once per draw), abs
+// and minus in the instruction that reads the value, values kept across a
+// texture read two at a time, 1 / sqrt, and (x + k) * c.
+uniform sampler2D uTex;
+uniform float4 uA;
+uniform float2 uB;
+float4 main(float4 p : TEXCOORD0, float4 q : TEXCOORD1) : COLOR
+{
+	float scale = sqrt(max(uA.x * uB.y + 0.5, 0.1)) + frac(uB.x * 7.31);
+	float4 v = float4(dot(p.xyz, q.yzw), dot(p.xy, uB), abs(p.w) * q.x - uA.y, -abs(q.z) + p.y * 2.0);
+	float2 at = float2(dot(q, uA), dot(v.zw, p.zw));
+	float4 kept = p * uA.w + q;
+	float4 t = tex2D(uTex, at * 0.25 + p.xy);
+	float3 n = normalize(q.xyz + 1.5) / sqrt(p.x * p.x + 0.3);
+	float4 c = float4(n * scale + t.rgb, 1.0) + v * 0.125 + (kept + 0.5) * 0.0625;
+	c.w = min(abs(c.x), 1.0 - uA.z * uB.x) + dot(t, float4(0.25, 0.5, 0.125, 0.0));
+	return c;
+}

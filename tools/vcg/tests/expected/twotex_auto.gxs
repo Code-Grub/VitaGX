@@ -9,9 +9,9 @@
 .primary
 	phas imm wait_cond=7
 	mad2.f32 r0.xy, _texel0.xyzw, _k0.xxxx, uv.xyzw
-	smp2d.f32 r2, r0, base, #0
+	smp2d.f32 r0, r0, base, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched
 	pack.f32.f32 i0.xyzw, (_texel0, _texel0+2).xyxy skipinv nosched
-	pack.f32.f32 i1.xyzw, (r2, r4).xyzw skipinv
+	pack.f32.f32 i1.xyzw, (r0, r2).xyzw skipinv
 	add.f16 out.xyzw, i1.xyzw, i0.xyzw skipinv

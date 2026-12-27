@@ -114,6 +114,7 @@ typedef struct {
 	int far;    /* uniform that stays in memory */
 	int mem;    /* B_DTEX: the base + 1 of the uniform (or element) it is loaded from */
 	int loaded; /* it has been, in the code so far */
+	int once;   /* a B_LITERAL the once-per-draw program works out */
 } base;
 
 typedef struct {
@@ -434,7 +435,7 @@ static int special_char(float k)
 static int literal(const float *k, int n, vcg_loc loc)
 {
 	for (int i = 0; i < G.nb; i++)
-		if (G.b[i].kind == B_LITERAL && G.b[i].n == n && memcmp(G.b[i].lit, k, sizeof(float) * (size_t)n) == 0)
+		if (G.b[i].kind == B_LITERAL && !G.b[i].once && G.b[i].n == n && memcmp(G.b[i].lit, k, sizeof(float) * (size_t)n) == 0)
 			return i;
 	char name[16];
 	int count = 0;
@@ -3244,7 +3245,7 @@ static void dead_code(void)
 	mark_cond(G.killc, temp_live);
 	for (int i = G.nops - 1; i >= 0; i--) {
 		irop *o = &G.ops[i];
-		o->live = temp_live[o->dst];
+		o->live = temp_live[o->dst] || (G.b[o->dst].once && G.b[o->dst].used);
 		if (!o->live)
 			continue;
 		mark_op(o, temp_live);
@@ -3451,6 +3452,51 @@ static int is_temp_val(const val *v, unsigned m)
 	return b >= 0 && G.b[b].kind == B_TEMP;
 }
 
+/* Maths on uniforms and constants alone gives the same for every pixel. Pixel
+ * shaders do it in the secondary program, which the GPU runs once per draw
+ * and which leaves its results next to the uniforms (Sony's compiler does the
+ * same). Only while there is plenty of room there. */
+static int g_no_once; /* it didn't fit */
+static void once_per_draw(void)
+{
+	int *once = table(29), words = near_words() + other_words(), any = 0;
+	CLEAR(once);
+	if (g_no_once || G.far_mode || G.tight || G.maxb != SOMEB)
+		return;
+	/* uniforms that are going to stay in memory (index_in_memory) */
+	for (int i = 0; i < G.nops; i++)
+		if (G.ops[i].live && G.ops[i].op == O_IDX)
+			return;
+	for (int i = 0; i < G.nb; i++)
+		if (G.b[i].str && G.b[i].used)
+			return;
+	for (int i = 0; i < G.nops; i++) {
+		const irop *o = &G.ops[i];
+		int ok = o->live && (o->op == O_MUL || o->op == O_ADD || o->op == O_MIN || o->op == O_MAX || o->op == O_RCP ||
+		                     o->op == O_RSQ || o->op == O_EXP || o->op == O_LOG || o->op == O_LOGA || o->op == O_FRC ||
+		                     o->op == O_DP);
+		for (int k = 0; k < 2 && ok; k++)
+			for (int j = 0; j < o->s[k].n; j++) {
+				int b = o->s[k].c[j].base;
+				ok &= o->s[k].ty != TY_BOOL && (b < 0 || G.b[b].kind == B_UNIFORM || G.b[b].kind == B_LITERAL || once[b]);
+			}
+		if (ok) {
+			once[o->dst] = 1;
+			words += (G.b[o->dst].n + 1) & ~1;
+			any = 1;
+		}
+	}
+	/* the constants the code needs are not counted yet */
+	if (!any || words > 88)
+		return;
+	for (int b = 0, n = 0; b < G.nb; b++)
+		if (once[b]) {
+			G.b[b].kind = B_LITERAL;
+			G.b[b].once = 1;
+			snprintf(G.b[b].name, sizeof(G.b[b].name), "_u%d", n++);
+		}
+}
+
 /* Pixel shaders: every mul used by one add becomes a mad with it, and the
  * sign or absolute value of a source goes into the instruction reading it. */
 static void fold_ops(void)
@@ -3556,6 +3602,80 @@ static void fold_ops(void)
 			a->abs[at] = 1;
 		}
 	}
+}
+
+/* Pixel shaders: a vector put together from single values. Those used only
+ * there are worked out in their lane of it, which saves moving them. */
+static void gather(void)
+{
+	int *uses = table(26), *by = table(27), nops = G.nops;
+	CLEAR(uses);
+	CLEAR(by);
+	for (int i = 0; i < nops; i++) {
+		const irop *o = &G.ops[i];
+		if (!o->live)
+			continue;
+		by[o->dst] = i + 1;
+		for (int k = 0; k < 3; k++)
+			for (int j = 0; j < o->s[k].n && o->s[k].ty != TY_BOOL; j++)
+				if (o->s[k].c[j].base >= 0)
+					uses[o->s[k].c[j].base]++;
+	}
+	for (int i = 0; i < G.ncn; i++)
+		if (G.cn[i].kind == C_LEAF && G.cn[i].d.base >= 0)
+			uses[G.cn[i].d.base] += 100;
+	for (int r = 0; r < G.nroots; r++)
+		for (int j = 0; j < G.roots[r].n; j++)
+			if (G.roots[r].c[j].base >= 0)
+				uses[G.roots[r].c[j].base]++;
+	for (int i = 0; i <= nops; i++)
+		for (int k = 0; k < (i < nops ? 3 : G.nroots); k++) {
+			val *v = i < nops ? &G.ops[i].s[k] : &G.roots[k];
+			unsigned full = (1u << v->n) - 1;
+			if ((i < nops && !G.ops[i].live) || v->ty == TY_BOOL || v->n < 2 || one_base(v, full) >= 0)
+				continue;
+			int found[4] = { 0 }, nf = 0, last = -1;
+			for (int j = 0; j < v->n; j++) {
+				int b = v->c[j].base;
+				if (b < 0 || G.b[b].kind != B_TEMP || G.b[b].n != 1 || uses[b] != 1 || !by[b])
+					continue;
+				int op = G.ops[by[b] - 1].op;
+				if (op != O_MUL && op != O_ADD && op != O_MIN && op != O_MAX && op != O_MAD && op != O_DP && op != O_FRC &&
+				    op != O_RCP && op != O_RSQ && op != O_EXP && op != O_LOG && op != O_LOGA)
+					continue;
+				found[j] = by[b];
+				nf++;
+				last = by[b] > last ? by[b] : last;
+			}
+			/* worth it when nothing else has to be moved in, or two are there;
+			 * not across a texture read, where it would be kept for long */
+			int others = 0, first = last;
+			for (int j = 0; j < v->n; j++) {
+				others += !found[j];
+				first = found[j] && found[j] < first ? found[j] : first;
+			}
+			if (nf < 2 || others)
+				continue;
+			int across = 0;
+			for (int j = first; j < last; j++)
+				across |= G.ops[j].live && G.ops[j].op == O_SMP;
+			if (across)
+				continue;
+			int t = new_base(B_TEMP, v->n, NULL, i < nops ? G.ops[i].loc : G.ops[last - 1].loc);
+			G.b[t].used = 1;
+			for (int j = 0; j < v->n; j++) {
+				irop *o = &G.ops[found[j] - 1];
+				by[o->dst] = 0;
+				o->dst = t;
+				o->mask = 1u << j;
+				for (int q = 0; q < 3 && o->op != O_DP; q++)
+					if (o->s[q].n) {
+						o->s[q].c[j] = o->s[q].c[0];
+						o->s[q].n = o->s[q].n <= j ? j + 1 : o->s[q].n;
+					}
+				v->c[j] = (comp){ t, j, 0, 0 };
+			}
+		}
 }
 
 /* A mul (used once) feeding an add, every source fitting mad without extra
@@ -3838,7 +3958,15 @@ static val materialize_into(val v, unsigned m, int t, vcg_loc loc)
 		literalize(&v, cm, loc);
 		cm = 0;
 	}
-	if (cm) {
+	unsigned rest = m & ~cm;
+	if (!G.is_vertex && cm && rest && one_base(&v, rest) >= 0) {
+		/* one register's lanes and such constants: times 1 (Sony: mul.f32
+		 * i0.xyzw, i0.xyz1, c1.yyyy) */
+		irop *o = emit_op(O_MUL, t, m, loc);
+		o->s[0] = v;
+		o->s[1] = vconst(1, v.n);
+		done = m;
+	} else if (cm) {
 		irop *o = emit_op(O_MOV, t, cm, loc);
 		o->s[0] = v;
 		done |= cm;
@@ -4159,7 +4287,7 @@ static void legal_dp(const irop *o)
 	}
 	if (!src1_ok(&b, m, o->loc))
 		b = materialize(b, m, o->loc);
-	irop *e = emit_op(O_DP, o->dst, 1, o->loc);
+	irop *e = emit_op(O_DP, o->dst, o->mask, o->loc);
 	e->s[0] = a;
 	e->s[1] = b;
 }
@@ -4644,9 +4772,10 @@ static void legal_top(const irop *o, int idx)
 	int straight = !G.is_vertex && !(o->mask & ~3u) &&
 	               (o->op == O_MUL || o->op == O_ADD || o->op == O_MIN || o->op == O_MAX || o->op == O_MAD || o->op == O_DP ||
 	                o->op == O_FRC || o->op == O_RCP || o->op == O_RSQ || o->op == O_EXP || o->op == O_LOG || o->op == O_LOGA);
-	if (o->dst >= 0 && G.b[o->dst].kind == B_SPILL && !straight && legal_halves(o))
+	int kept = o->dst >= 0 && (G.b[o->dst].kind == B_SPILL || G.b[o->dst].once);
+	if (kept && !straight && legal_halves(o))
 		return;
-	if (o->dst >= 0 && G.b[o->dst].kind == B_SPILL && !straight) {
+	if (kept && !straight) {
 		irop c = *o;
 		c.dst = new_base(B_TEMP, G.b[o->dst].n, NULL, o->loc);
 		legal_op(&c, idx);
@@ -4767,7 +4896,7 @@ static void reg_off(char *o, size_t ol, int b, int k)
 
 static void inst_text(char *o, size_t ol, const irop *e)
 {
-	char d[16], m[8], s1[160], s2[100], w1[8];
+	char d[80], m[8], s1[160], s2[100], w1[8];
 	if (e->dst == DST_VOUT) {
 		vinst_text(o, ol, e);
 		return;
@@ -4775,8 +4904,8 @@ static void inst_text(char *o, size_t ol, const irop *e)
 	mask_str(m, e->mask);
 	if (e->dst < 0)
 		snprintf(d, sizeof(d), "out");
-	else if (in_r(e->dst))
-		snprintf(d, sizeof(d), "r%d", G.b[e->dst].reg + 2 * (e->op != O_SMP && e->op != O_LDR ? e->off : 0));
+	else if (in_r(e->dst) || G.b[e->dst].once)
+		reg_off(d, sizeof(d), e->dst, 2 * (e->op != O_SMP && e->op != O_LDR ? e->off : 0));
 	else
 		snprintf(d, sizeof(d), "i%d", G.b[e->dst].reg);
 	if (e->op == O_MOV) {
@@ -5707,7 +5836,9 @@ static void assign_r(val *out)
 			G.b[b].reg = next;
 			next += G.b[b].n <= 2 ? 2 : 4;
 		}
-	if (next <= 32)
+	/* vertex shaders with few stay as the hardware runs checked them; in a
+	 * pixel shader fewer registers let the GPU work on more pixels at once */
+	if (next <= 32 && G.is_vertex)
 		return;
 	/* many: a register is free again after its value's last use. (Not for
 	 * the few: those programs stay as the hardware runs checked them.) */
@@ -5749,7 +5880,9 @@ static void assign_r(val *out)
 		G.b[b].reg = r & ~1;
 		any |= second[b] = r & 1;
 		for (int k = 0; k < n; k++)
-			freeat[r + k] = to[b] + 1;
+			/* a texel may take the place of its own coordinate (Sony:
+			 * smp2d.f32 r0, r0, sa2, #0) */
+			freeat[r + k] = to[b] + (to[b] >= nF || F[to[b]].op != O_SMP);
 	}
 	if (any)
 		to_second(second, out);
@@ -6630,6 +6763,40 @@ static void print_code(sbuf *s, const val *out, int direct, int out_written)
 	flush_segment(s, leader, L, n);
 }
 
+/* the once-per-draw program's text, or NULL */
+static char *print_once(void)
+{
+	sbuf s = { 0 };
+	int n = 0;
+	for (int i = 0; i < G.nops; i++)
+		n += G.ops[i].live && G.b[G.ops[i].dst].once;
+	if (!n)
+		return NULL;
+	room_for_code();
+	nF = 0;
+	for (int i = 0; i < G.nops; i++)
+		if (G.ops[i].live && G.b[G.ops[i].dst].once) {
+			legal_top(&G.ops[i], i);
+			G.ops[i].live = 0;
+		}
+	if (alloc_try(NULL, 0, table(19)) >= 0)
+		vcg_error(F[0].loc, "internal error: no registers for the once-per-draw program");
+	pline *L = vcg_alloc(sizeof(pline) * (size_t)(nF + 1));
+	memset(L, 0, sizeof(pline) * (size_t)(nF + 1));
+	for (int i = 0; i < nF; i++) {
+		inst_text(L[i].text, sizeof(L[i].text), &F[i]);
+		L[i].skipinv = L[i].can_nosched = 1;
+		L[i].writes_i = F[i].dst >= 0 && G.b[F[i].dst].kind == B_TEMP;
+	}
+	snprintf(L[nF].text, sizeof(L[nF].text), "nop u51_44=0x40"); /* Sony: ends it */
+	sb(&s, "\n.secondary\n");
+	flush_segment(&s, NULL, L, nF + 1);
+	char *text = vcg_alloc(s.len + 1);
+	memcpy(text, s.s, s.len);
+	free(s.s);
+	return text;
+}
+
 static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *opt, int others, int more, int tight)
 {
 	g_state = vcg_alloc(sizeof(state));
@@ -6785,6 +6952,7 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 	G.roots[0] = out;
 	G.nroots = 1;
 	dead_code();
+	once_per_draw();
 	fold_ops();
 	dead_code();
 
@@ -6823,6 +6991,12 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 	if (G.tight) {
 		answer_once(floc);
 		order_by_need();
+	}
+
+	char *once = print_once();
+	if (!G.tight && !G.has_kill) {
+		gather();
+		out = G.roots[0];
 	}
 
 	/* the op that may write the f16 output directly */
@@ -7049,7 +7223,9 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 		sb(&s, ".literal _kmask 0x0000e000 0x00000000 0x00000001 0\n");
 	}
 	for (int i = 0; i < G.nb; i++)
-		if (G.b[i].kind == B_LITERAL && G.b[i].used) {
+		if (G.b[i].kind == B_LITERAL && G.b[i].used && G.b[i].once)
+			sb(&s, ".scratch %s %d\n", G.b[i].name, (G.b[i].n + 1) & ~1);
+		else if (G.b[i].kind == B_LITERAL && G.b[i].used) {
 			/* padded to an even word count: vector operands name even
 			 * registers only, so every literal must start on one */
 			sb(&s, ".literal %s", G.b[i].name);
@@ -7090,6 +7266,10 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 		if (G.b[i].kind == B_PAKEEP)
 			sb(&s, ".pa_scratch %s %d\n", G.b[i].name, G.b[i].n <= 2 ? 2 : 4);
 
+	for (const char *p = once, *e; p && *p; p = e + 1) {
+		e = strchr(p, '\n');
+		sb(&s, "%.*s\n", (int)(e - p), p);
+	}
 	print_code(&s, &out, direct, out_written);
 	return s.s;
 }
@@ -7106,7 +7286,18 @@ static void try_generate(void *ctx)
 {
 	attempt *a = ctx;
 	void *mark = vcg_mark();
+	g_no_once = 0;
 	char *s = generate(a->u, a->t, a->opt, -1, a->more, a->tight);
+	int once = 0;
+	for (int i = 0; i < G.nb; i++)
+		once |= G.b[i].once;
+	if (once && near_words() + other_words() > SA_WORDS) {
+		free(s);
+		vcg_release(mark);
+		vcg_warn_mute(1);
+		g_no_once = 1;
+		s = generate(a->u, a->t, a->opt, -1, a->more, a->tight);
+	}
 	if (near_words() + other_words() > SA_WORDS) {
 		/* too much for the registers: again, with some of it left in memory */
 		int others = other_words();

@@ -32,10 +32,10 @@
 	mov.f32 r0.xy, i0.xyzw nosched
 	mov.f32 r2.xy, i0.zwzw nosched
 	mad2.f32 r4.xy, v.xyzw, r22.xyzw, c12.xxxx
-	smp2d.f32 r6, r4, uTex, #0
+	smp2d.f32 r4, r4, uTex, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched
-	pack.f32.f32 i0.xyzw, (r6, r8).xyzw skipinv nosched
+	pack.f32.f32 i0.xyzw, (r4, r6).xyzw skipinv nosched
 	pack.f32.f32 i1.xyzw, (r0, r2).xyzw skipinv nosched
 	mad.f32 i0.xyzw, i0.xyzw, r24.xyzw, i1.xyzw rpt_mode=3 skipinv nosched
 	add.f32 i1.x, v.wwww, uLimit.xxxx skipinv nosched

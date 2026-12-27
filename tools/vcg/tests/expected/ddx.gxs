@@ -19,22 +19,22 @@
 	mov.f32 r4.x, i0.zzzz nosched
 	dsx.f32 i1.xy, r2.xyzw, r2.xyzw nosched
 	dsx.f32 i1.z, r4.xxxx, r4.xxxx nosched
-	mov.f32 r6.xy, i0.xyzw nosched
-	mov.f32 r8.x, i0.zzzz nosched
-	dsy.f32 i0.xy, r6.xyzw, r6.xyzw nosched
-	dsy.f32 i0.z, r8.xxxx, r8.xxxx nosched
+	mov.f32 r2.xy, i0.xyzw nosched
+	mov.f32 r4.x, i0.zzzz nosched
+	dsy.f32 i0.xy, r2.xyzw, r2.xyzw nosched
+	dsy.f32 i0.z, r4.xxxx, r4.xxxx nosched
 	mul.f32 i2.xyz, i1.yzxx, i0.zxyw nosched
 	mad.f32 i0.xyz, i1.zxyw, i0.yzxz, i2.xyzw rpt_mode=3 s1neg nosched
 	dsx.f32 i1.x, r0.xxxx, r0.xxxx nosched
 	pack.f32.f32 i1.y, (r0, r0).yyyy nosched
-	mov.f32 r10.x, i1.yyyy nosched
-	dsy.f32 i1.y, r10.xxxx, r10.xxxx nosched
+	mov.f32 r2.x, i1.yyyy nosched
+	dsy.f32 i1.y, r2.xxxx, r2.xxxx nosched
 	pack.f32.f32 i2.x, (i1, #0).xxxx nosched
 	pack.f32.f32 i2.y, (i1, #0).yyyy nosched
 	add.f32 i1.xy, i2.xyyy, _texel0.xyzw nosched
 	mad2.f32 i2.x, r0.xxxx, uScale.xxxx, r0.yyyy nosched
-	mov.f32 r12.x, i2.xxxx nosched
-	dsx.f32 i2.x, r12.xxxx, r12.xxxx nosched
+	mov.f32 r2.x, i2.xxxx nosched
+	dsx.f32 i2.x, r2.xxxx, r2.xxxx nosched
 	dsy.f32 i2.y, r0.xxxx, r0.xxxx nosched
 	add.f32 i2.x, i2.yyyy, i2.xxxx s1mod=1 nosched
 	add.f32 i2.x, _texel0.zzzz, i2.xxxx nosched
@@ -47,10 +47,10 @@
 	add.f32 i1.y, i1.yyyy, i1.xxxx s1mod=1 nosched
 	add.f32 i1.x, i1.yyyy, i1.xxxx s1mod=1 nosched
 	add.f32 i1.x, i1.xxxx, c4.xxxx nosched
-	mov.f32 r14.x, i1.xxxx nosched
-	dsx.f32 i1.y, r14.xxxx, r14.xxxx nosched
-	mov.f32 r16.x, i1.xxxx nosched
-	dsy.f32 i1.z, r16.xxxx, r16.xxxx nosched
+	mov.f32 r0.x, i1.xxxx nosched
+	dsx.f32 i1.y, r0.xxxx, r0.xxxx nosched
+	mov.f32 r0.x, i1.xxxx nosched
+	dsy.f32 i1.z, r0.xxxx, r0.xxxx nosched
 	max.f32 i1.z, i1.zzzz, i1.zzzz s1mod=1 skipinv nosched
 	add.f32 i1.y, i1.yyyy, i1.zzzz s1mod=2 skipinv nosched
 	rcp.f32.f32 i1.y, i1.y skipinv nosched
