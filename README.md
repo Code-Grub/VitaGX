@@ -75,7 +75,7 @@ vgx sits on. License: zlib.
   60).
 - **For vitaGL ports:** `libvcgshark.a` takes vitaShaRK's place, so a
   vitaGL app runs without `libshacccg.suprx` and compiles most shaders 10
-  times faster or more. Passed on a Vita (run 73); see
+  times faster or more. Passed on a Vita (run 78); see
   [docs/porting.md](docs/porting.md#keeping-vitagl) for how and what is
   missing.
 - **vcg:** compiles Cg-style vertex and fragment shaders to `.gxp` on your
@@ -274,7 +274,8 @@ What vcg understands:
   `discard`, helper functions (inlined, several may share a name) with `out` and `inout` parameters,
   `static` globals the shader can write, and the
   preprocessor (`#define`, `#if`, `#include` and friends).
-- **Built-ins:** `tex2D` (also at computed coordinates), `tex2Dproj`, `mul`, `dot`,
+- **Built-ins:** `tex2D` (also at computed coordinates), `tex2Dproj`, `tex2Dlod`, `tex2Dbias`,
+  `texCUBE` and its two kin, `mul`, `dot`,
   `cross`, `min`, `max`, `clamp`, `saturate`, `lerp`, `step`,
   `smoothstep`, `abs`, `sign`, `frac`, `floor`, `ceil`, `rcp`, `rsqrt`,
   `sqrt`, `exp`, `exp2`, `log`, `log2`, `pow`, `sin`, `cos`, `tan`,
@@ -282,7 +283,7 @@ What vcg understands:
   `ddy`, `fwidth`.
 
 That covers a good part of what ports are written with: of 281 shaders
-from four public Vita ports and vitaGL's samples, 242 compile and give the
+from four public Vita ports and vitaGL's samples, 245 compile and give the
 same results as their source on the PC. The 200 of them that could be
 checked on a Vita were all right there too (run 56).
 
@@ -293,11 +294,10 @@ hand in gxptool's short form: `tools/gxptool/README.md`.
 ## Limits and known gaps
 
 - **vcg:** no half-precision maths (computed as float), no loops whose
-  count is only known at run time, no indexing by a value only known at run
-  time (skinning needs that), no cube maps, no `ddx`/`ddy`, no textures in
-  vertex shaders, and no `discard` in the same shader as a texture read at
-  computed coordinates. Shaders that need the hardware's `dual` instruction
-  forms (the LCD3x shader, for one) don't compile yet.
+  count is only known at run time, no arrays of structs as uniforms, no
+  textures in vertex shaders, and one color output. Shaders that need the
+  hardware's `dual` instruction forms (the LCD3x shader, for one) don't
+  compile yet.
 - **Library:** no PVRTC textures, and no float or tiled render targets.
   Scissor snaps to a 32 px grid, as GXM's region clip
   does.

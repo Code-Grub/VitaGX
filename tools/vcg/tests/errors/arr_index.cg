@@ -1,6 +1,0 @@
-// expect: an array index must be known when the shader is compiled
-uniform float4 k[4];
-float4 main(float4 c : COLOR) : COLOR
-{
-	return k[c.x * 3.0];
-}

@@ -38,6 +38,9 @@ float ev_in_uniform(uint32_t seed, const char *name, int k);
  * with nearest filtering and repeat wrapping. Not the hardware's filter;
  * both programs under test see the same texels. */
 void ev_in_sample(uint32_t seed, const char *sampler, float u, float v, float out[4]);
+/* The same for a cube map (at: a direction) and with a mip level: mode 0
+ * none, 1 lod is added to the usual one, 2 lod is the level. */
+void ev_in_texel(uint32_t seed, const char *sampler, int cube, const float *at, int mode, float lod, float out[4]);
 /* Component comp (0-3) of a vertex attribute, by its parameter name. */
 float ev_in_attribute(uint32_t seed, const char *name, int comp);
 /* Chosen inputs in place of the seeded ones, for a host stand-in of a test

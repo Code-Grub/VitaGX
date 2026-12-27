@@ -491,6 +491,17 @@ static rval rcall(const vcg_node *n)
 			vcg_error(n->loc, "%s needs %d components", f, want);
 		return r;
 	}
+	if (!strcmp(f, "tex2Dlod") || !strcmp(f, "tex2Dbias") || !strncmp(f, "texCUBE", 7)) {
+		int cube = f[3] == 'C', mode = !f[cube ? 7 : 5] ? 0 : strstr(f, "bias") ? 1 : 2;
+		if (n->nlist != 2)
+			vcg_error(n->loc, "%s takes 2 arguments", f);
+		rval s = reval(n->list[0]), at = reval(n->list[1]);
+		if (s.n || !s.sampler || at.n < (mode ? 4 : 3))
+			vcg_error(n->loc, "%s needs a sampler and a coordinate", f);
+		rval r = rnum(0, 4);
+		ev_in_texel(S.seed, s.sampler, cube, at.v, mode, mode ? at.v[3] : 0, r.v);
+		return r;
+	}
 	if (!strcmp(f, "tex2D") || !strcmp(f, "tex2Dproj")) {
 		if (n->nlist != 2)
 			vcg_error(n->loc, "tex2D takes 2 arguments");
@@ -796,9 +807,8 @@ static rval reval(const vcg_node *n)
 		return rlookup(n->name, n->loc);
 	case N_INDEX: {
 		rval a = reval(n->a), k = reval(n->b);
-		int i = (int)k.v[0];
-		if (i < 0 || i >= (a.nsub ? a.nsub : a.n))
-			vcg_error(n->loc, "bad index");
+		int m = a.nsub ? a.nsub : a.n, i = (int)k.v[0];
+		i = i < 0 ? 0 : i >= m ? m - 1 : i; /* what vcg does past the ends */
 		if (a.nsub)
 			return a.sub[i];
 		return rnum(a.v[i], 1);
@@ -888,10 +898,9 @@ static place rplace(const vcg_node *n)
 	p = rplace(n->a);
 	int idx[4], len = 0;
 	if (n->kind == N_INDEX) {
-		int i = (int)reval(n->b).v[0];
+		int i = (int)reval(n->b).v[0], m = p.v->nsub ? p.v->nsub : p.v->n;
+		i = i < 0 ? 0 : i >= m ? m - 1 : i;
 		if (p.v->nsub) {
-			if (i < 0 || i >= p.v->nsub)
-				vcg_error(n->loc, "bad index");
 			p.v = &p.v->sub[i];
 			return p;
 		}

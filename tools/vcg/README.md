@@ -120,7 +120,7 @@ program, build the target `vcglib`.
 SceShaccCg queries vitaGL uses, on top of `vcgCompile`. It is written from
 the interface, with none of vitaShaRK's code. On the Vita it compiles in a
 thread of its own with 512 KB of stack, since callers may have little.
-`examples/vcgshark` draws 34 pictures with vitaGL, once with it and once
+`examples/vcgshark` draws 37 pictures with vitaGL, once with it and once
 with Sony's compiler.
 
 ## The language
@@ -161,7 +161,8 @@ float4 main(float2 vTexcoord : TEXCOORD0,
   `break`, `continue`, `discard` (milestone 4, below).
 - **Comparisons and logic:** `< <= > >= == !=`, `&& || !`, `?:`,
   `bool`/`int` values (computed as float), `any`, `all`.
-- **Built-ins:** `tex2D` and `tex2Dproj` (at an unmodified TEXCOORD input it is a hardware
+- **Built-ins:** `tex2Dlod`, `tex2Dbias`, `texCUBE`, `texCUBElod`,
+  `texCUBEbias`; `tex2D` and `tex2Dproj` (at an unmodified TEXCOORD input it is a hardware
   pre-fetch before the program runs; anywhere else an `smp2d` in the
   program), `min`, `max`, `saturate`, `clamp`, `lerp`, `dot`, `mul`,
   `frac`, `floor`, `ceil`, `abs`, `sign`, `step`, `smoothstep`, `rcp`,
@@ -221,9 +222,23 @@ void main(float3 aPosition, float2 aTexcoord, float4 aColor,
 
 Not in vcg yet, with a clear error: loops whose count depends on a
 value known only when the shader runs, `break`/`continue` inside an `if` on
-such a value, `v[i]` and array elements with a computed `i`, `discard` in a
-vertex shader, half maths (computed as float), cube maps, `bit_cast`, and more
+such a value, arrays of structs as uniforms, `discard` in a
+vertex shader, half maths (computed as float), `bit_cast`, and more
 than 128 words of whole matrices and constants.
+
+### Arrays indexed by a value
+
+`a[i]` with an `i` the shader works out:
+
+- **A uniform array** stays in memory. The index is cut to a whole number and
+  kept inside the array, turned into an address (`pack.u16.f32`,
+  `imad.u16.u32`) and the element is loaded from there. `a[i * 3]`,
+  `a[i * 3 + 1]` and `a[i * 3 + 2]` share one address and one wait.
+- **Anything else** (local and constant arrays, vectors, rows of a matrix) is
+  a chain of choices, one for each element, 64 at most.
+
+An index past the ends gives the element at that end. Sony's compiler leaves
+that open; a wrong address can stop the GPU.
 
 ### More uniforms than registers
 
@@ -491,9 +506,9 @@ sequence with run 6's shaders (probe 18) beside the same replay with
 today's shaders (test 19). Until probe 18 shows the fault and 19 doesn't,
 this stays a reading of Sony's code, not a proven fact.
 
-GXP 1.5 shaders with two samplers need a texture query block whose layout
-is unknown, so vcg writes those as GXP 1.4, which has none. The Vita takes
-both.
+Shaders with several samplers are written as GXP 1.4, which has no texture
+query block, from before that block's layout was known; the Vita takes both.
+With a cube map they are 1.5, since the block is what marks it.
 
 Samplers read in the code keep their state (4 words each) at the start of
 the constant block. The table that says so counts texture unit * 4 + word:

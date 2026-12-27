@@ -1,0 +1,21 @@
+// arrays read where the shader says while it runs, as for moving a mesh by
+// its bones
+uniform float4x4 uMvp;
+uniform float4x4 uBones[12];
+uniform float4 uRows[90];
+uniform float3 uMove[20];
+uniform float uScale[20];
+uniform int uOne;
+void main(float4 p, float4 w, float4 which, float4 out o : POSITION, float4 out c : COLOR, float2 out t : TEXCOORD0)
+{
+	float4 at = saturate(which) * 11.0;
+	float4 q = mul(p, uBones[(int)at.x]) * w.x + mul(p, uBones[(int)at.y]) * w.y;
+	float3 r;
+	r.x = dot(uRows[at.z * 3 + 40], p);
+	r.y = dot(uRows[at.z * 3 + 41], p);
+	r.z = dot(uRows[at.z * 3 + 42], p);
+	o = mul(q * 0.125 + float4(r, 1.0), uMvp);
+	int i = (int)at.w;
+	c = float4(uMove[i], uScale[i + 7]);
+	t = uMove[uOne].zx * uScale[uOne];
+}

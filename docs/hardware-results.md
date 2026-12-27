@@ -206,3 +206,6 @@ up, each now handled in the code:
 | 70 | ports shaders | 55 pass, then `v_many` crashed the GPU: vertex loads without `skipinv` |
 | 71, 72 | ports shaders, vcg control flow, vcg on the Vita; vitaGL many times | 62 of 62, 20 of 20, 4 of 4; the clip planes' cause found (`clip_en`) |
 | 73 | vitaGL on vcg twice and on Sony's compiler; ports shaders, vcg control flow and vertex packs, vcg on the Vita | 34 of 34 each time; 62 of 62, 20 of 20, 24 of 24, 4 of 4 |
+| 74 | 13 small shaders through Sony's compiler: arrays indexed by a value, mip levels, cube maps, arrays of structs | nothing drawn |
+| 75 to 77 | vitaGL with mip levels, a cube map and an indexed array, on vcg and on Sony's compiler | the same pictures with both; the test's own expectations put right |
+| 78 | vitaGL on vcg twice and on Sony's compiler; ports shaders, vcg control flow and vertex packs, vcg on the Vita | 37 of 37 each time; 65 of 65, 20 of 20, 24 of 24, 4 of 4 |

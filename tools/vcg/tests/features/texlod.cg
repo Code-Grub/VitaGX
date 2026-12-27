@@ -1,0 +1,10 @@
+// texture reads from a chosen mip level, or from one off the usual
+uniform sampler2D uTex;
+uniform sampler2D uMore;
+uniform float uLevel;
+float4 main(float4 v : TEXCOORD0) : COLOR
+{
+	float4 c = tex2Dlod(uTex, float4(v.xy, 0, uLevel));
+	c += tex2Dbias(uTex, v) * 0.5;
+	return c * tex2D(uMore, v.xy) + tex2Dlod(uMore, float4(v.zw + c.xy, 0, v.x * 2));
+}

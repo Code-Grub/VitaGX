@@ -167,7 +167,7 @@ vita2d's `texture_tint_f`, from scratch:
 | `.scratch NAME N` | N SA words after the constant block that the secondary program writes for the primary (ClassiCube's fog factor) |
 | `.pa_scratch NAME N` | Fragment: N PA words (even) after the inputs, for a value phase 1 leaves for phase 2, as Sony's alpha-test shaders keep the color in PA (`r` registers also survive: hardware run 19, probes 19 and 20) |
 | `.kill_control` | Fragment: the program kills, so the constant block (put the word 0x0000e000 first with `.literal`) goes where the kill reads it: `sa0` with no uniforms, `sa4` with up to 4 uniform words (the kill gets `u27_0=0x204`, as Sony's fog alpha shaders), else first at `sa0` with the uniforms after it. A kill with the block anywhere else is refused: hardware runs 21 and 22 lost every kept pixel at `sa2`, `sa6` and `sa8` |
-| `.uniform NAME N [array=K] memory` | A uniform that stays in memory: it gets no registers. The constant block gets the buffer's address (and the offsets of far loads), and `load rN, NAME[k] WORDS [skipinv]` in the code reads 1 to 16 words of it. Follow the loads with `spec u58_55=2 category=2 u51_0=0x80000000000` before using them. In a vertex program every load needs `skipinv` |
+| `.uniform NAME N [array=K] memory` | A uniform that stays in memory: it gets no registers. The constant block gets the buffer's address (and the offsets of far loads), and `load rN, NAME[k] WORDS [at rA] [skipinv]` in the code reads 1 to 16 words of it. Follow the loads with `spec u58_55=2 category=2 u51_0=0x80000000000` before using them. `imad.u16.u32 rA, rA, #BYTES, _umem` works out an address for `at`. In a vertex program every load needs `skipinv` |
 | `.output position` / `color0` / `texcoordN [2|4]` / `psize` / `clipN` `[name=X]` | Vertex outputs. Registers: position o0-o3, color0 next, texcoords by index, psize, then the clip distances by index |
 | `.input iterate=V comps=N name=X` | Fragment input: iterated varying V (`texcoord0`-`9`, `color0`, `wpos`), 2 or 4 components |
 | `.input fetch=texcoordN sampler=S format=f16/f32 texel=Y` | Fragment input: texture S read at texcoordN before the program runs. Combine with `iterate=` on one line for one descriptor that does both |
@@ -214,7 +214,7 @@ All of this was fitted to the 47 sample shaders (vita2d's 7 and the 40 in
 | Register counts | PA: attributes/inputs and the output; SA: containers and scratch; temps: `r` registers. Each also grows to whatever the code touches (vector ops by mask and swizzle, times `rpt`) | Reproduces every count in the 11 rewritten shaders and the 5 temp-using samples. Registers named only inside a dual-issue instruction (fields, not operands) are not seen |
 | `sdk_version`, `unk_0x6c` | 1.4: 0 and the uniform word count (as every 1.4 sample). 1.5: SDL's 0x350 and 0x33dc0 | Unknown meaning. Other compilers' values (0x300/0x33a90, 0x310/0x33cc0) differ; override if it matters |
 | GUIDs | FNV-1a of the finished file with both GUIDs zero (binary) and of the short-form text (source), so different shaders never share one | Our own choice. Sony's method is unknown; whether libgxm checks them is what test 4 (GUID) of the test pack answers |
-| GXP 1.5 texture query block | 32 bytes: the sampler's formats, 3, zeros | All samples have one sampler; with more than one the layout is unknown, so it must be given with `.texture_query` |
+| GXP 1.5 texture query block | 32 bytes, two for each texture unit: the formats it is read in, then 3, or 11 for a cube map | One sampler in every sample; more, and cube maps, from Sony's compiler (hardware runs 66 and 74) |
 
 Not supported yet, because no sample shows them: attribute types other
 than f32, vertex outputs fog and color1, fragment inputs
@@ -246,6 +246,7 @@ knows yet. The GUIDs differ because ours are our own hashes.
 
 | Form | Group | Text | Example (vita2d unless named) |
 |---|---|---|---|
+| imad | 21 | `imad.u16.u32 rN, rM, #k, saK`: the low 16 bits of rM times k (63 at most) plus saK. One form of the group; the others stay `.inst` | `imad.u16.u32 r4, r4, #16, sa52` |
 | ldr | 29 | `ldr.u32 rN, saB, #words, #0 count=N-1`, or `saO` with 0x00010000 + bytes for the offset | `ldr.u32 r0, sa16, #120, #0 count=3` |
 | v32nmad | 1 | `mul add frc dsx dsy min max dp` `.f32 dest.mask, src1.swz, src2.swz` | `mul.f32 i0.xyzw, pa0.xy11, c1.yyyy` |
 | vmad | 3, bit 53 set | `mad.f32 dest.mask, iN.swz, src1.swz, iN.swz` (dest = i * src1 + i) | `mad.f32 i1.xyzw, i0.xxxx, sa0.xyzw, i1.xyzw` |

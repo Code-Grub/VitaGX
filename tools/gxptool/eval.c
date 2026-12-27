@@ -140,6 +140,23 @@ void ev_in_sample(uint32_t seed, const char *sampler, float u, float v, float ou
 		out[c] = (float)(key(seed, 3, sampler, (ty * 8 + tx) * 4 + c) & 255u) / 255.0f;
 }
 
+void ev_in_texel(uint32_t seed, const char *sampler, int cube, const float *at, int mode, float lod, float out[4])
+{
+	/* another texture for each level and kind of read, and for each side of
+	 * the cube, which is read where the direction meets it */
+	uint32_t s = seed + (uint32_t)mode * 7919u + (mode ? (uint32_t)(int)floorf(lod * 2.0f) * 104729u : 0);
+	if (!cube) {
+		ev_in_sample(s, sampler, at[0], at[1], out);
+		return;
+	}
+	int m = fabsf(at[0]) >= fabsf(at[1]) ? 0 : 1;
+	if (fabsf(at[2]) > fabsf(at[m]))
+		m = 2;
+	float d = fabsf(at[m]) > 0 ? fabsf(at[m]) : 1;
+	ev_in_sample(s + (uint32_t)(m * 2 + (at[m] < 0) + 1) * 1299709u, sampler, at[(m + 1) % 3] / d * 0.5f + 0.5f,
+	             at[(m + 2) % 3] / d * 0.5f + 0.5f, out);
+}
+
 static uint16_t f2h(float f)
 {
 	uint32_t x;
@@ -199,7 +216,7 @@ int ev_close(const float *a, const float *b, int n, float tol)
 /* ---- decoded program ---------------------------------------------------- */
 
 enum { BK_PA, BK_SA, BK_R, BK_O, BK_I, BK_C, BK_IMM };
-enum { K_PHAS, K_NOP, K_NMAD, K_MAD, K_PACK, K_MOV, K_DP, K_RCP, K_MAD2, K_OR, K_SPEC, K_TST, K_KILL, K_SMP, K_LDR, K_SOP2M,
+enum { K_PHAS, K_NOP, K_NMAD, K_MAD, K_PACK, K_MOV, K_DP, K_RCP, K_MAD2, K_OR, K_SPEC, K_TST, K_KILL, K_SMP, K_LDR, K_U16, K_IMAD, K_SOP2M,
        K_TSTU8 };
 /* K_RCP covers the vcomp group: rcp, rsq, exp (2^x) and log (log2) */
 enum { VC_RCP, VC_RSQ, VC_EXP, VC_LOG };
@@ -271,7 +288,7 @@ struct ev_prog {
 	int nlit;
 	int out_reg, out_f32;
 	int ndep;                /* dependent samplers: SA register of the state, name */
-	struct { int sa; char name[64]; } dep[16];
+	struct { int sa, cube; char name[64]; } dep[16];
 	char warn[16384];
 	int nwarn;
 	int dry; /* collecting warnings on the dry run */
@@ -286,6 +303,7 @@ typedef struct {
 	int iw[4][4]; /* instruction that last wrote each internal lane */
 	uint8_t pred[4], pdef[4], pu8[4]; /* pu8: written by tst.fpsub.u8 */
 	int killed;
+	uint8_t address[NW]; /* r registers that hold an address in the uniform buffer */
 	int loading; /* a load ran and no wait since */
 } mstate;
 
@@ -493,10 +511,12 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 		I->kind = K_KILL;
 		ok_fields = " ";
 		want = 0;
-	} else if (!strcmp(mn, "smp2d.f32") || !strcmp(mn, "smp2d.f16")) {
+	} else if (!strcmp(mn, "smp2d.f32") || !strcmp(mn, "smp2d.f16") || !strcmp(mn, "smp3d.f32") ||
+	           !strcmp(mn, "smp3d.f16")) {
 		I->kind = K_SMP;
 		I->f16 = mn[7] == '1';
-		ok_fields = " drc=1 ";
+		I->nch = mn[3] - '0';
+		ok_fields = " drc=1 lod_mode=1 lod_mode=2 ";
 		want = 4;
 	} else if (!strcmp(mn, "ldr.u32")) {
 		I->kind = K_LDR;
@@ -547,6 +567,14 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 		I->kind = K_OR;
 		ok_fields = " ";
 		want = 3;
+	} else if (!strcmp(mn, "pack.u16.f32")) {
+		I->kind = K_U16;
+		ok_fields = " ";
+		want = 2;
+	} else if (!strcmp(mn, "imad.u16.u32")) {
+		I->kind = K_IMAD;
+		ok_fields = " ";
+		want = 4;
 	} else if (!strncmp(mn, "pack.", 5)) {
 		I->kind = K_PACK;
 		ok_fields = " ";
@@ -694,11 +722,19 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 		I->pdst = o[0][1] - '0';
 		return 0;
 	}
+	if (I->kind == K_IMAD) {
+		if (parse_opnd(o[0], &I->d) || parse_opnd(o[1], &I->s[0]) || parse_opnd(o[3], &I->s[1]) || I->d.bank != BK_R ||
+		    I->s[0].bank != BK_R || I->s[1].bank != BK_SA || o[2][0] != '#')
+			return fail(err, errlen, "not modeled: %s (imad.u16.u32 rN, rN, #N, saN only)", I->text);
+		I->op = atoi(o[2] + 1);
+		I->mask = 1;
+		return 0;
+	}
 	if (I->kind == K_LDR) {
 		/* ldr.u32 rN, sa, #words or sa, #0 */
 		const char *cnt = strstr(line, "count=");
 		if (parse_opnd(o[0], &I->d) || parse_opnd(o[1], &I->s[0]) || strcmp(o[3], "#0") || I->d.bank != BK_R ||
-		    I->s[0].bank != BK_SA)
+		    (I->s[0].bank != BK_SA && I->s[0].bank != BK_R))
 			return fail(err, errlen, "not modeled: %s (ldr.u32 rN, saN, #N or saN, #0 only)", I->text);
 		I->op = -1; /* the offset, or -1: in a register */
 		if (o[2][0] == '#')
@@ -714,8 +750,14 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 		/* smp2d.FMT dest, coords, sampler state, #0 */
 		if (parse_opnd(o[0], &I->d) || parse_opnd(o[1], &I->s[0]) || parse_opnd(o[2], &I->s[1]) || I->d.swz[0] ||
 		    I->s[0].swz[0] || I->s[1].swz[0] || I->d.bank == BK_I || I->d.bank == BK_C || I->s[0].bank == BK_I ||
-		    I->s[0].bank == BK_C || I->s[1].bank != BK_SA || strcmp(o[3], "#0"))
-			return fail(err, errlen, "not modeled: %s (smp2d REG, REG, SAMPLER, #0 only)", I->text);
+		    I->s[0].bank == BK_C || I->s[1].bank != BK_SA)
+			return fail(err, errlen, "not modeled: %s (smp2d REG, REG, SAMPLER, #0 or REG only)", I->text);
+		/* the mip level: in a register, or #0 for the usual one */
+		const char *lm = strstr(line, "lod_mode=");
+		I->op = lm ? atoi(lm + 9) : 0;
+		if (I->op ? parse_opnd(o[3], &I->s[2]) || (I->s[2].bank != BK_R && I->s[2].bank != BK_PA && I->s[2].bank != BK_SA)
+		          : strcmp(o[3], "#0"))
+			return fail(err, errlen, "not modeled: the mip level of %s", I->text);
 		I->mask = 0xf;
 		return 0;
 	}
@@ -733,7 +775,9 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 		I->mask = 1;
 		return 0;
 	}
-	if (I->kind == K_PACK) {
+	if (I->kind == K_U16 && (I->d.bank != BK_R || I->mask != 1))
+		return fail(err, errlen, "not modeled: %s (pack.u16.f32 rN.x only)", I->text);
+	if (I->kind == K_PACK || I->kind == K_U16) {
 		char in[64], pair[2][64];
 		char *close = strchr(o[1], ')');
 		if (o[1][0] != '(' || !close || close[1] != '.' || strlen(close + 2) != 4)
@@ -907,7 +951,10 @@ ev_prog *ev_load(const gxp_program *p, const char *label, int flags, char *err, 
 		e->dep[e->ndep].sa = (int)(c19->base_sa_offset + sa);
 		for (uint32_t k = 0; k < p->hdr[H_PARAMETER_COUNT]; k++)
 			if (p->params[k].category == 2 && p->params[k].resource_index == at / 4)
+			{
 				snprintf(e->dep[e->ndep].name, sizeof(e->dep[0].name), "%s", p->params[k].name);
+				e->dep[e->ndep].cube = p->params[k].semantic_index == 16;
+			}
 		if (!e->dep[e->ndep].name[0])
 			BAD("dependent sampler state for texture unit %u, which no parameter has", at / 4);
 		e->ndep++;
@@ -1311,6 +1358,8 @@ static void wr_word(run *R, int bank, int n, uint32_t w)
 {
 	R->m->w[bank_ix(bank)][n] = w;
 	R->m->def[bank_ix(bank)][n] = 1;
+	if (bank == BK_R)
+		R->m->address[n] = 0;
 }
 
 /* off: words added to a non-internal destination (repeats) */
@@ -1378,11 +1427,28 @@ static int step(run *R)
 	case K_NOP:
 	case K_SPEC:
 		return 0;
+	case K_IMAD: {
+		uint32_t w;
+		if (rd_word(R, BK_R, I->s[0].n, &w))
+			return -1;
+		if (I->s[1].n != R->e->memsa || !R->e->hasmem)
+			return fail(R->err, R->errlen, "%s: only modeled for the uniform buffer's address", I->text);
+		wr_word(R, BK_R, I->d.n, (w & 0xffff) * (uint32_t)I->op);
+		R->m->address[I->d.n] = 1;
+		return 0;
+	}
 	case K_LDR: {
 		const ev_prog *e = R->e;
 		int at = I->op;
 		uint32_t w;
-		if (I->s[0].n != e->memsa)
+		int moved = 0;
+		if (I->s[0].bank == BK_R) {
+			if (rd_word(R, BK_R, I->s[0].n, &w))
+				return -1;
+			if (!R->m->address[I->s[0].n] || w % 4)
+				return fail(R->err, R->errlen, "%s: r%d holds no address", I->text, I->s[0].n);
+			moved = (int)w / 4;
+		} else if (I->s[0].n != e->memsa)
 			return fail(R->err, R->errlen, "%s: the uniform buffer's address is in sa%d", I->text, e->memsa);
 		if (at < 0) {
 			if (rd_word(R, BK_SA, I->s[1].n, &w))
@@ -1391,7 +1457,7 @@ static int step(run *R)
 				return fail(R->err, R->errlen, "%s: an offset of 0x%08x is not modeled", I->text, w);
 			at = (int)(w & 0xffff) / 4;
 		}
-		at += e->memat;
+		at += e->memat + moved;
 		for (int k = 0; k < I->nch; k++) {
 			int u = 0, in = 0;
 			for (; u < e->nu; u++) {
@@ -1478,7 +1544,20 @@ static int step(run *R)
 			return fail(R->err, R->errlen, "%s: no dependent sampler's state is at sa%d", I->text, I->s[1].n);
 		if (rd_word(R, I->s[0].bank, I->s[0].n, &wu) || rd_word(R, I->s[0].bank, I->s[0].n + 1, &wv))
 			return -1;
-		ev_in_sample(R->seed, e->dep[ds].name, wf(wu), wf(wv), t);
+		float at[3] = { wf(wu), wf(wv), 0 }, lod = 0;
+		if (I->nch == 3) {
+			if (rd_word(R, I->s[0].bank, I->s[0].n + 2, &wu))
+				return -1;
+			at[2] = wf(wu);
+		}
+		if (I->op) {
+			if (rd_word(R, I->s[2].bank, I->s[2].n, &wu))
+				return -1;
+			lod = wf(wu);
+		}
+		if ((I->nch == 3) != e->dep[ds].cube)
+			return fail(R->err, R->errlen, "%s: %s is %sa cube map", I->text, e->dep[ds].name, e->dep[ds].cube ? "" : "not ");
+		ev_in_texel(R->seed, e->dep[ds].name, I->nch == 3, at, I->op, lod, t);
 		if (I->d.n + 4 > NW)
 			return fail(R->err, R->errlen, "register out of range in %s", I->text);
 		for (int l = 0; l < 4; l++) {
@@ -1607,6 +1686,7 @@ static int step(run *R)
 		wr_word(R, I->d.bank, I->d.n, w);
 		return 0;
 	}
+	case K_U16:
 	case K_PACK: {
 		/* f32 source: four channels src1.x, src1.y, src2.x, src2.y; an
 		 * internal src1 gives its own four lanes */
@@ -1638,6 +1718,14 @@ static int step(run *R)
 		for (int l = 0; l < 4; l++)
 			if (I->mask >> l & 1)
 				res[l] = ch[strchr("xyzw", I->sel[l]) - "xyzw"];
+		if (I->kind == K_U16) {
+			/* the whole part, from 0 to 65535, in the low half; the high
+			 * half keeps what it had */
+			if (!(res[0] >= 0 && res[0] < 65536))
+				return fail(R->err, R->errlen, "%s of %g", I->text, res[0]);
+			wr_word(R, BK_R, I->d.n, 0xdead0000u | (uint32_t)res[0]);
+			return 0;
+		}
 		break;
 	}
 	default:
