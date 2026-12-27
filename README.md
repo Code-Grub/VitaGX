@@ -99,7 +99,7 @@ vcg knows a part of Cg, not all of it: see [Limits](#limits-and-known-gaps).
 ## Tested on real hardware
 
 Every feature above passed on a PS Vita (firmware 3.65) before it was
-called done: 81 hardware runs, and every one of the test apps passes in
+called done: 82 hardware runs, and every one of the test apps passes in
 full. Highlights:
 
 | | vgx | vitaGL |
