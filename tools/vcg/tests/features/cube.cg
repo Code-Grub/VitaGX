@@ -1,0 +1,11 @@
+// cube maps: read in a direction, with a mip level, and next to a flat one
+uniform samplerCUBE uSky;
+uniform sampler2D uTex;
+uniform float uLevel;
+float4 sky(samplerCUBE s, float3 at) { return texCUBE(s, at); }
+float4 main(float3 d : TEXCOORD0, float3 n : TEXCOORD1) : COLOR
+{
+	float4 c = sky(uSky, d) + sky(uSky, reflect(d, normalize(n)));
+	c += texCUBElod(uSky, float4(n.zxy, uLevel)) + texCUBEbias(uSky, float4(d * 2, uLevel));
+	return c * 0.25 + tex2D(uTex, d.xy);
+}

@@ -93,6 +93,7 @@ typedef struct {
 	int rows; /* matrices: rows (n is columns), else 0 */
 	int sidx; /* TY_STRUCT: index into vcg_unit.structs */
 	int arr;  /* arrays: elements (-1: as many as its value has), else 0 */
+	int cube; /* TY_SAMPLER2D: a samplerCUBE */
 } vcg_type;
 
 enum {

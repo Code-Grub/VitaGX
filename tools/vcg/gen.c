@@ -113,6 +113,7 @@ typedef struct {
 	char decl[72]; /* in the parameter table: element k of an array is NAME[k] */
 	int order, used;
 	int dep; /* read with smp2d in the code */
+	int cube; /* a samplerCUBE */
 } sampler;
 
 /* O_MDP: a matrix times a vector, mul(M, v) (s[0] = v, mat = M);
@@ -122,14 +123,18 @@ typedef struct {
  * O_RSQ, O_EXP, O_LOG: like O_RCP (one lane each, base 2 for exp and log);
  * O_SMP: a texture read at a computed coordinate (dst a B_DTEX base).
  * O_LDR: words of a uniform that stays in memory (dst a B_DTEX base).
+ * O_IDX: an element of a uniform array that is known when the shader runs:
+ * row off of uniform mat, plus s[0] elements of 16 (vec3, vec4), 8 or 4
+ * bytes. Legalised to O_U16 and O_ADDR, which work out the address in an r
+ * register, and an O_LDR from there.
  * Only in the legal list F: O_TST sets a predicate, O_PMOV is a predicated
  * move, O_STORE writes an internal register to r registers, O_SPEC waits for
  * texture reads, O_KILL discards (the end of phase 1). */
 enum { O_MOV, O_MUL, O_ADD, O_MIN, O_MAX, O_MAD, O_RCP, O_FRC, O_MDP, O_DP4, O_SEL, O_RSQ, O_EXP, O_LOG, O_SMP,
-       O_TST, O_PMOV, O_STORE, O_SPEC, O_KILL, O_KSOP, O_KOR, O_KTST, O_DSX, O_DSY, O_LDR, O_CLIP };
+       O_TST, O_PMOV, O_STORE, O_SPEC, O_KILL, O_KSOP, O_KOR, O_KTST, O_DSX, O_DSY, O_LDR, O_CLIP, O_IDX, O_U16, O_ADDR };
 static const char *const op_names[] = { "mov", "mul", "add", "min", "max", "mad", "rcp", "frc", "mdp", "dp4", "sel",
 	                                    "rsq", "exp", "log", "smp", "tst", "pmov", "store", "spec", "kill",
-	                                    "ksop", "kor", "ktst", "dsx", "dsy", "ldr", "clip" };
+	                                    "ksop", "kor", "ktst", "dsx", "dsy", "ldr", "clip", "idx", "u16", "addr" };
 
 #define DST_VOUT (-2) /* dst of an instruction writing a vertex output */
 
@@ -148,6 +153,7 @@ typedef struct {
 	int pdst;      /* O_TST: predicate written */
 	int pred;      /* O_TST, O_PMOV, O_KILL: guard, 0 none, k+1 = pk, -(k+1) = !pk */
 	int smp;       /* O_SMP: sampler index */
+	int at;        /* O_LDR: the base + 1 that holds the address, or 0 */
 	vcg_loc loc;
 } irop;
 
@@ -1240,6 +1246,7 @@ static val sampler_val(const char *name, vcg_type ty, int order, vcg_loc loc)
 		snprintf(G.smp[k].name, sizeof(G.smp[k].name), "%s", name);
 		snprintf(G.smp[k].decl, sizeof(G.smp[k].decl), "%s", name);
 		G.smp[k].order = order;
+		G.smp[k].cube = ty.cube;
 		G.nsmp++;
 	}
 	val v;
@@ -1503,6 +1510,89 @@ static int member_index(const val *v, const char *name, vcg_loc loc)
 static int is_struct(const val *v) { return v->agg && G.ag[v->agg - 1].kind == A_STRUCT; }
 
 /* [k] of an array, matrix or vector: k as a number */
+/* An index that is known only when the shader runs, on anything but a uniform
+ * array: every element is looked at, and the last one whose number k reaches
+ * is taken. That keeps an index past the ends at the ends. */
+#define MAXCHOICE 64
+
+static val lane_of(const val *a, int i)
+{
+	val r = *a;
+	r.n = 1;
+	r.c[0] = a->c[i];
+	return r;
+}
+
+static val choose(const val *a, val k, vcg_loc loc)
+{
+	int n = a->mat1 || a->agg ? count(a) : a->n;
+	if (n > MAXCHOICE)
+		vcg_error(loc, "an index that is known only when the shader runs can choose from %d values at most; make "
+		               "the array a uniform", MAXCHOICE);
+	val r = bad_val("an empty array");
+	for (int i = 0; i < n; i++) {
+		val e = a->mat1 || a->agg ? part(a, i, loc) : lane_of(a, i);
+		r = i ? vmerge(vcmp(CMP_GE, k, vconst((float)i, 1), loc).c[0].cn, e, r, loc) : e;
+	}
+	return r;
+}
+
+/* k = x + c with a constant c: x, and c added to *off. So a[i * 3 + 1] and
+ * a[i * 3 + 2] work out one address. */
+static val split_index(val k, int *off)
+{
+	for (int i = G.nops - 1; i >= 0 && k.c[0].base >= 0; i--) {
+		const irop *o = &G.ops[i];
+		if (o->dst != k.c[0].base || !(o->mask >> k.c[0].ch & 1))
+			continue;
+		if (o->op != O_ADD || o->neg)
+			return k;
+		for (int s = 0; s < 2; s++) {
+			comp c = o->s[s].c[k.c[0].ch], x = o->s[1 - s].c[k.c[0].ch];
+			if (c.base < 0 && c.k == floorf(c.k) && fabsf(c.k) < 4096 && x.base >= 0) {
+				*off += (int)c.k;
+				k.c[0] = x;
+				return k;
+			}
+		}
+		return k;
+	}
+	return k;
+}
+
+/* element k of uniform array a, read from memory while the shader runs */
+static val index_uniform(const val *a, val k, vcg_loc loc)
+{
+	int m = a->mat1 - 1, rows = G.b[m].mrows ? G.b[m].mrows : 1, n = count(a), off = 0;
+	int whole = k.isint;
+	k = split_index(k, &off);
+	/* Never far outside: a wrong address can stop the GPU. */
+	k = binop(O_MIN, k, vconst((float)(n - 1), 1), 0, loc);
+	k = binop(O_MAX, k, vconst(0, 1), 0, loc);
+	if (!whole)
+		k = binop(O_ADD, vfrc(k, loc), k, 1, loc);
+	if (rows > 1)
+		k = binop(O_MUL, k, vconst((float)rows, 1), 0, loc);
+	val r = rows > 1 ? new_agg(A_MATRIX, 0, rows) : *a;
+	for (int j = 0; j < rows; j++) {
+		int t = new_base(B_DTEX, G.b[m].n, "_elem", loc);
+		irop *o = add_op(O_IDX, t, (1u << G.b[m].n) - 1, loc);
+		o->s[0] = k;
+		o->mat = m;
+		o->off = off * rows + j;
+		if (rows == 1)
+			return vbase(t);
+		G.ag[r.agg - 1].m[j] = vbase(t);
+	}
+	return r;
+}
+
+/* a[k] with k known only when the shader runs? */
+static int runs_index(const val *k)
+{
+	return k->n == 1 && k->ty != TY_BOOL && k->ty != TY_SAMPLER2D && !k->agg && !k->mat1 && !all_const(k);
+}
+
 static int index_of(const val *a, val k, vcg_loc loc)
 {
 	k = to_float(k, loc);
@@ -1800,6 +1890,10 @@ static val eval(const vcg_node *n)
 		val a = eval(n->a), k = eval(n->b);
 		if (a.ty == TY_SAMPLER2D || is_struct(&a))
 			vcg_error(n->loc, "indexing is only supported on arrays, vectors and matrices");
+		if (runs_index(&k)) {
+			k = to_float(k, n->loc);
+			return a.mat1 && G.b[a.mat1 - 1].isarr ? index_uniform(&a, k, n->loc) : choose(&a, k, n->loc);
+		}
 		int i = index_of(&a, k, n->loc);
 		if (a.mat1 || a.agg)
 			return part(&a, i, n->loc);
@@ -1828,6 +1922,51 @@ static void nargs(const vcg_node *n, int k)
 		vcg_error(n->loc, "%s takes %d argument%s", n->name, k, k == 1 ? "" : "s");
 }
 
+/* A texture read in the code (smp2d, smp3d for a cube map): c has the
+ * coordinate, lod the mip level (mode 2) or what is added to it (mode 1). */
+static val dep_read(const vcg_node *n, int smp, val c, int mode, val lod)
+{
+	if (G.is_vertex)
+		vcg_error(n->loc, "texture reads in vertex shaders are not supported");
+	for (int i = 0; i < G.nops; i++) {
+		const irop *o = &G.ops[i];
+		if (o->op == O_SMP && o->smp == smp && o->off == mode && same_val(&o->s[0], &c) &&
+		    (!mode || same_val(&o->s[1], &lod)))
+			return vbase(o->dst);
+	}
+	char name[16];
+	int count = 0;
+	for (int i = 0; i < G.nb; i++)
+		count += G.b[i].kind == B_DTEX;
+	snprintf(name, sizeof(name), "_dtex%d", count);
+	int t = new_base(B_DTEX, 4, name, n->loc);
+	irop *o = add_op(O_SMP, t, 0xf, n->loc);
+	o->s[0] = c;
+	o->off = mode;
+	if (mode)
+		o->s[1] = lod;
+	o->smp = smp;
+	return vbase(t);
+}
+
+/* tex2Dlod, tex2Dbias, texCUBE, texCUBElod, texCUBEbias. The level is the
+ * coordinate's fourth component. */
+static val tex_level(const vcg_node *n)
+{
+	const char *f = n->name;
+	int cube = f[3] == 'C', mode = !f[cube ? 7 : 5] ? 0 : strstr(f, "bias") ? 1 : 2;
+	nargs(n, 2);
+	val s = eval(n->list[0]), c = arg(n, 1), lod = c;
+	if (s.ty != TY_SAMPLER2D || G.smp[s.sampler].cube != cube)
+		vcg_error(n->loc, "the first argument of %s must be a %s", f, cube ? "samplerCUBE" : "sampler2D");
+	if (c.n < (mode ? 4 : 3))
+		vcg_error(n->loc, "%s needs a %d-component coordinate", f, mode ? 4 : 3);
+	lod.n = 1;
+	lod.c[0] = c.c[3];
+	c.n = cube ? 3 : 2;
+	return dep_read(n, s.sampler, c, mode, lod);
+}
+
 static val tex2d(const vcg_node *n)
 {
 	nargs(n, 2);
@@ -1846,6 +1985,8 @@ static val tex2d(const vcg_node *n)
 	}
 	if (s.ty != TY_SAMPLER2D)
 		vcg_error(n->loc, "the first argument of tex2D must be a sampler2D");
+	if (G.smp[s.sampler].cube)
+		vcg_error(n->loc, "tex2D needs a sampler2D, not a samplerCUBE");
 	if (uv.ty == TY_SAMPLER2D || uv.n < 2)
 		vcg_error(n->loc, "tex2D needs a 2-component coordinate");
 	uv = to_float(uv, n->loc);
@@ -1855,24 +1996,8 @@ static val tex2d(const vcg_node *n)
 	 * read: smp2d in the code (Sony: FXAA, sharp bilinear, xBR). */
 	if (b < 0 || G.b[b].kind != B_INPUT || strncmp(G.b[b].sem, "texcoord", 8) != 0 || uv.c[0].ch != 0 ||
 	    uv.c[1].base != b || uv.c[1].ch != 1) {
-		if (G.is_vertex)
-			vcg_error(n->loc, "texture reads in vertex shaders are not supported");
-		val c = uv;
-		c.n = 2;
-		for (int i = 0; i < G.nops; i++)
-			if (G.ops[i].op == O_SMP && G.ops[i].smp == s.sampler && same_comp(&G.ops[i].s[0].c[0], &c.c[0]) &&
-			    same_comp(&G.ops[i].s[0].c[1], &c.c[1]))
-				return vbase(G.ops[i].dst);
-		char name[16];
-		int count = 0;
-		for (int i = 0; i < G.nb; i++)
-			count += G.b[i].kind == B_DTEX;
-		snprintf(name, sizeof(name), "_dtex%d", count);
-		int t = new_base(B_DTEX, 4, name, n->loc);
-		irop *o = add_op(O_SMP, t, 0xf, n->loc);
-		o->s[0] = c;
-		o->smp = s.sampler;
-		return vbase(t);
+		uv.n = 2;
+		return dep_read(n, s.sampler, uv, 0, uv);
 	}
 	for (int i = 0; i < G.nb; i++)
 		if (G.b[i].kind == B_TEXEL && G.b[i].sampler == s.sampler && G.b[i].coord == b)
@@ -1920,6 +2045,8 @@ static val vatan2(val y, val x, vcg_loc loc)
 typedef struct {
 	int lanes; /* 1: idx[0..len) of a vector, else part i */
 	int i, idx[4], len;
+	int run;   /* part (or lane, when lanes is set) k, known when it runs */
+	val k;
 } step;
 
 typedef struct place {
@@ -1933,6 +2060,10 @@ static val get_place(const place *p)
 	val v = G.vars[p->v].v;
 	for (int k = 0; k < p->n; k++) {
 		const step *s = &p->s[k];
+		if (s->run) {
+			v = choose(&v, s->k, (vcg_loc){ "?", 0 });
+			continue;
+		}
 		if (!s->lanes) {
 			v = part(&v, s->i, (vcg_loc){ "?", 0 });
 			continue;
@@ -1963,7 +2094,18 @@ static void find_place(const vcg_node *n, place *p)
 	step s;
 	memset(&s, 0, sizeof(s));
 	if (n->kind == N_INDEX) {
-		s.i = index_of(&v, eval(n->b), n->loc);
+		val k = eval(n->b);
+		if (runs_index(&k)) {
+			if (p->n && p->s[p->n - 1].lanes)
+				vcg_error(n->loc, "can't write to a component of a swizzle that is known only when the shader runs");
+			s.run = 1;
+			s.k = to_float(k, n->loc);
+			if (p->n == 8)
+				vcg_error(n->loc, "too many parts of parts");
+			p->s[p->n++] = s;
+			return;
+		}
+		s.i = index_of(&v, k, n->loc);
 		if (!v.agg && !v.mat1) {
 			s.lanes = s.len = 1;
 			s.idx[0] = s.i;
@@ -2000,6 +2142,21 @@ static val put(val v, const place *p, int k, val r, vcg_loc loc)
 	if (k == p->n)
 		return r;
 	const step *s = &p->s[k];
+	if (s->run) {
+		/* every element: changed if it is the one, else as it was */
+		int n = v.agg || v.mat1 ? count(&v) : v.n;
+		for (int i = 0; i < n; i++) {
+			val e = v.agg || v.mat1 ? part(&v, i, loc) : lane_of(&v, i);
+			int from = i ? vcmp(CMP_GE, s->k, vconst((float)i, 1), loc).c[0].cn : C_TRUE;
+			int to = i < n - 1 ? vcmp(CMP_LT, s->k, vconst((float)i + 1, 1), loc).c[0].cn : C_TRUE;
+			val x = vmerge(c_and(from, to, loc), put(e, p, k + 1, r, loc), e, loc);
+			if (v.agg || v.mat1)
+				v = with_part(v, i, x, loc);
+			else
+				v.c[i] = x.c[0];
+		}
+		return v;
+	}
 	if (!s->lanes) {
 		val x = put(part(&v, s->i, loc), p, k + 1, r, loc);
 		return with_part(v, s->i, x, loc);
@@ -2049,10 +2206,13 @@ static void write_place(const place *p, val r, vcg_loc loc)
 	if (p->n) {
 		const step *s = &p->s[0], *l = &p->s[p->n - 1];
 		unsigned lanes = 0xf;
+		for (int i = 0; i < p->n; i++)
+			if (p->s[i].run)
+				s = NULL; /* any of it */
 		if (l->lanes)
 			for (int i = lanes = 0; i < l->len; i++)
 				lanes |= 1u << l->idx[i];
-		m = s->lanes ? lanes : p->n <= 2 && is_struct(&x->v) ? (uint64_t)lanes << (4 * s->i)
+		m = !s ? ~(uint64_t)0 : s->lanes ? lanes : p->n <= 2 && is_struct(&x->v) ? (uint64_t)lanes << (4 * s->i)
 		                                                    : (uint64_t)0xf << (4 * (s->i & 15));
 	}
 	x->wmask |= m;
@@ -2141,7 +2301,7 @@ static int distance_to(const val *v, vcg_type ty)
 	if (v->agg || v->mat1 || (v->ty == TY_SAMPLER2D) != (ty.base == TY_SAMPLER2D))
 		return -1;
 	if (v->ty == TY_SAMPLER2D)
-		return 0;
+		return G.smp[v->sampler].cube == ty.cube ? 0 : -1;
 	int d = v->n == ty.n ? 0 : v->n == 1 ? 8 : v->n > ty.n ? 32 : -1;
 	if (d < 0)
 		return d;
@@ -2275,6 +2435,9 @@ static val call(const vcg_node *n)
 			vcg_error(n->loc, "%s needs %d components, got %d", f, ty.n, k);
 		return r;
 	}
+	if (!strcmp(f, "tex2Dlod") || !strcmp(f, "tex2Dbias") || !strcmp(f, "texCUBE") || !strcmp(f, "texCUBElod") ||
+	    !strcmp(f, "texCUBEbias"))
+		return tex_level(n);
 	if (!strcmp(f, "tex2D") || !strcmp(f, "tex2Dproj"))
 		return tex2d(n);
 	if (!strcmp(f, "min") || !strcmp(f, "max")) {
@@ -2606,7 +2769,7 @@ static val call(const vcg_node *n)
 		return v;
 	}
 	static const char *const later[] = {
-		"tex2Dlod", "tex2Dbias", "texCUBE", "texCUBEbias", "texCUBElod", "bit_cast", "faceforward", "refract", "lit", "determinant",
+		"bit_cast", "faceforward", "refract", "lit", "determinant",
 	};
 	for (unsigned i = 0; i < sizeof(later) / sizeof(later[0]); i++)
 		if (!strcmp(f, later[i]))
@@ -2858,7 +3021,7 @@ static void mark_op(const irop *o, int *temp_live)
 {
 	for (int k = 0; k < 3; k++)
 		mark_val(&o->s[k], temp_live);
-	if (o->op == O_MDP || o->op == O_DP4)
+	if (o->op == O_MDP || o->op == O_DP4 || o->op == O_IDX)
 		G.b[o->mat].used = 1;
 	if (o->op == O_SEL)
 		for (int l = 0; l < 4; l++)
@@ -2946,6 +3109,16 @@ static void redirect(comp *c, const int *to)
 		c->base = to[c->base];
 }
 
+/* Arrays indexed while the shader runs are read from memory in any case. */
+static void index_in_memory(void)
+{
+	for (int i = 0; i < G.nops && !G.far_mode; i++)
+		if (G.ops[i].live && G.ops[i].op == O_IDX) {
+			G.far_mode = 1;
+			G.others = other_words();
+		}
+}
+
 /* Choose what stays in memory and point the program at its copies in r
  * registers, which want_uniforms loads. */
 static void far_uniforms(vcg_loc loc)
@@ -2962,6 +3135,11 @@ static void far_uniforms(vcg_loc loc)
 			elems[G.b[i].parent ? G.b[i].parent - 1 : i] += G.b[i].parent || !G.b[i].rows;
 	/* the address takes 2 words, and each load may need one for its offset */
 	int need = G.others + 2;
+	for (int i = 0; i < G.nops; i++)
+		if (G.ops[i].live && G.ops[i].op == O_IDX) {
+			need += elems[G.ops[i].mat] * !G.b[G.ops[i].mat].far + 1;
+			G.b[G.ops[i].mat].far = 1;
+		}
 	while (near_words() + need > SA_WORDS) {
 		int big = -1;
 		for (int i = 0; i < G.nb; i++)
@@ -3583,20 +3761,27 @@ static void legal_sel(const irop *o)
  * keeps values in r there: sharp bilinear, xBR) */
 static void legal_smp(const irop *o)
 {
-	val c = o->s[0];
-	int b = one_base(&c, 3);
-	if (!(b >= 0 && (G.b[b].kind == B_INPUT || is_rbase(b)) && c.c[0].ch % 2 == 0 && c.c[1].ch == c.c[0].ch + 1)) {
-		int cs = new_base(B_SPILL, 2, NULL, o->loc);
-		int t;
-		if (is_temp_val(&c, 3) && c.c[0].ch == 0 && c.c[1].ch == 1)
-			t = one_base(&c, 3);
-		else
-			t = materialize(c, 3, o->loc).c[0].base;
-		emit_store(t, cs, 3, o->loc);
+	val c = o->s[0], lod = o->s[1];
+	unsigned m = (1u << c.n) - 1;
+	int b = one_base(&c, m), direct = b >= 0 && (G.b[b].kind == B_INPUT || is_rbase(b)) && c.c[0].ch % 2 == 0;
+	for (int l = 1; l < c.n; l++)
+		direct &= c.c[l].ch == c.c[0].ch + l;
+	if (!direct) {
+		int cs = new_base(B_SPILL, c.n, NULL, o->loc);
+		int t = is_temp_val(&c, m) && is_identity(&c, c.n) ? one_base(&c, m) : materialize(c, m, o->loc).c[0].base;
+		emit_store(t, cs, m, o->loc);
 		c = vbase(cs);
+	}
+	if (o->off) {
+		int ls = new_base(B_SPILL, 1, NULL, o->loc);
+		emit_store(materialize(lod, 1, o->loc).c[0].base, ls, 1, o->loc);
+		lod = vbase(ls);
 	}
 	irop *e = emit_op(O_SMP, o->dst, 0xf, o->loc);
 	e->s[0] = c;
+	e->off = o->off;
+	if (o->off)
+		e->s[1] = lod;
 	e->smp = o->smp;
 	emit_op(O_SPEC, -3, 0, o->loc);
 	pred_forget();
@@ -3628,6 +3813,50 @@ static void want_uniforms(int *wanted, int next, vcg_loc loc)
 		mark_op(&G.ops[j], wanted);
 	}
 	emit_op(O_SPEC, -3, 0, loc);
+	pred_forget();
+}
+
+/* Elements whose place is known when the shader runs: op i, and the ones after
+ * it with the same index, so that they share the address and the wait. */
+static void legal_index(int i)
+{
+	const irop *o = &G.ops[i];
+	int stride[3], addr[3], na = 0;
+	/* the addresses, then the loads: nothing may come between a load and its
+	 * wait but loads */
+	for (int j = i; j < 2 * G.nops; j++) {
+		if (j == G.nops)
+			j += i;
+		int load = j >= G.nops;
+		const irop *q = &G.ops[j % G.nops];
+		if (!q->live || q->op != O_IDX || G.b[q->dst].loaded || !same_comp(&q->s[0].c[0], &o->s[0].c[0]))
+			continue;
+		int st = G.b[q->mat].n >= 3 ? 16 : 4 * G.b[q->mat].n, k = 0;
+		while (k < na && stride[k] != st)
+			k++;
+		if (!load && k == na) {
+			val v = q->s[0];
+			if (one_base(&v, 1) < 0)
+				v = materialize(v, 1, q->loc);
+			int a = new_base(B_SPILL, 1, NULL, q->loc);
+			irop *u = emit_op(O_U16, a, 1, q->loc);
+			u->s[0] = v;
+			irop *d = emit_op(O_ADDR, a, 1, q->loc);
+			d->s[0] = vbase(a);
+			d->off = st;
+			stride[na] = st;
+			addr[na++] = a;
+		}
+		if (!load)
+			continue;
+		irop *e = emit_op(O_LDR, q->dst, q->mask, q->loc);
+		e->s[0] = vbase(addr[k]);
+		e->at = addr[k] + 1;
+		e->mat = q->mat;
+		e->off = q->off;
+		G.b[q->dst].loaded = 1;
+	}
+	emit_op(O_SPEC, -3, 0, o->loc);
 	pred_forget();
 }
 
@@ -3683,6 +3912,10 @@ static void legal_op(const irop *o, int idx)
 	case O_EXP:
 	case O_LOG:
 		legal_rcp(o);
+		return;
+	case O_IDX:
+		if (!G.b[o->dst].loaded)
+			legal_index(idx);
 		return;
 	case O_FRC:
 		legal_frc(o);
@@ -3939,7 +4172,25 @@ static void inst_text(char *o, size_t ol, const irop *e)
 		int b = e->s[0].c[0].base;
 		regname(rd, sizeof(rd), e->dst);
 		reg_off(rc, sizeof(rc), b, e->s[0].c[0].ch);
-		snprintf(o, ol, "smp2d.f32 %s, %s, %s, #0", rd, rc, G.smp[e->smp].name);
+		int n = snprintf(o, ol, "smp%dd.f32 %s, %s, %s, ", G.smp[e->smp].cube ? 3 : 2, rd, rc, G.smp[e->smp].name);
+		if (e->off)
+			snprintf(o + n, ol - (size_t)n, "r%d lod_mode=%d", G.b[e->s[1].c[0].base].reg, e->off);
+		else
+			snprintf(o + n, ol - (size_t)n, "#0");
+		return;
+	}
+	if (e->op == O_U16) {
+		pack_src(s1, sizeof(s1), &e->s[0], 1);
+		snprintf(o, ol, "pack.u16.f32 r%d.x, %s", G.b[e->dst].reg, s1);
+		return;
+	}
+	if (e->op == O_ADDR) {
+		snprintf(o, ol, "imad.u16.u32 r%d, r%d, #%d, _umem", G.b[e->dst].reg, G.b[e->dst].reg, e->off);
+		return;
+	}
+	if (e->op == O_LDR && e->at) {
+		snprintf(o, ol, "load r%d, %s[%d] %d at r%d", G.b[e->dst].reg, G.b[e->mat].name, e->off, G.b[e->mat].n,
+		         G.b[e->at - 1].reg);
 		return;
 	}
 	if (e->op == O_LDR) {
@@ -4384,7 +4635,7 @@ static void vertex_legalize(void)
 		int b = one_base(v, (1u << G.vo[k].n) - 1), def = -1;
 		ready[k] = -1;
 		for (int l = 0; l < v->n; l++)
-			if (v->c[l].base >= 0 && (G.b[v->c[l].base].kind == B_TEMP || G.b[v->c[l].base].kind == B_SPILL))
+			if (v->c[l].base >= 0 && (G.b[v->c[l].base].kind == B_TEMP || in_r(v->c[l].base)))
 				for (int i = 0; i < G.nops; i++)
 					if (G.ops[i].live && G.ops[i].dst == v->c[l].base && i > ready[k])
 						ready[k] = i;
@@ -5142,7 +5393,7 @@ static void list_params(const vcg_genopts *opt)
 				snprintf(many, sizeof(many), "[%d]", mrows ? b->rows / mrows : b->rows);
 			snprintf(line, sizeof(line), "%s%s%s%s %s\n", b->whole ? "int" : "float", size, rows, many, b->decl);
 		} else if (G.smp[i - no].used)
-			snprintf(line, sizeof(line), "sampler2D %s\n", G.smp[i - no].decl);
+			snprintf(line, sizeof(line), "%s %s\n", G.smp[i - no].cube ? "samplerCUBE" : "sampler2D", G.smp[i - no].decl);
 		else
 			continue;
 		size_t l = strlen(line);
@@ -5252,6 +5503,7 @@ static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const
 	dead_code();
 	fuse_mad();
 	dead_code();
+	index_in_memory();
 	if (G.far_mode)
 		far_uniforms(floc);
 	vertex_regs(floc);
@@ -5635,6 +5887,7 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 		}
 	}
 
+	index_in_memory();
 	if (G.far_mode) {
 		far_uniforms(floc);
 		out = G.roots[0];
@@ -5779,14 +6032,15 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 	whole_names(&s);
 	list_params(opt);
 	sb(&s, ".shader fragment\n");
-	/* GXP 1.5 describes each sampler in a block whose layout for two is
-	 * unknown; 1.4 has none, and the Vita takes both */
+	/* Programs with several samplers were 1.4 before the block that describes
+	 * them in 1.5 was understood, and stay so: the Vita takes both. A cube map
+	 * needs the block. */
 	int nused = 0, version = 0;
 	for (int i = 0; i < G.nsmp; i++)
-		nused += G.smp[i].used;
+		nused += G.smp[i].used ? 1 + 100 * G.smp[i].cube : 0;
 	for (int i = 0; i < nextra; i++)
 		version |= !strncmp(extra[i], ".gxp ", 5);
-	if (nused > 1 && !version)
+	if (nused > 1 && nused < 100 && !version)
 		sb(&s, ".gxp 1.4\n");
 	for (int i = 0; i < nextra; i++)
 		sb(&s, "%s\n", extra[i]);
@@ -5837,7 +6091,7 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 	for (int i = 0; i < ns; i++)
 	{
 		const sampler *q = &G.smp[sorder[i]];
-		sb(&s, ".sampler %s%s", q->name, q->dep ? " dependent" : "");
+		sb(&s, ".sampler %s%s%s", q->name, q->dep ? " dependent" : "", q->cube ? " cube" : "");
 		sb(&s, strcmp(q->name, q->decl) ? " name=%s\n" : "\n", q->decl);
 	}
 	/* Every Sony shader that discards (the five ClassiCube alpha-test

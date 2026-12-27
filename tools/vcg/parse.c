@@ -75,7 +75,11 @@ int vcg_type_name(const char *s, vcg_type *t)
 		return t->base = TY_VOID, 1;
 	if (strcmp(s, "sampler2D") == 0)
 		return t->base = TY_SAMPLER2D, 1;
-	if (strcmp(s, "samplerCUBE") == 0 || strcmp(s, "sampler3D") == 0 || strcmp(s, "sampler1D") == 0 ||
+	if (strcmp(s, "samplerCUBE") == 0) {
+		t->cube = 1;
+		return t->base = TY_SAMPLER2D, 1;
+	}
+	if (strcmp(s, "sampler3D") == 0 || strcmp(s, "sampler1D") == 0 ||
 	    strcmp(s, "sampler2DRECT") == 0 || strcmp(s, "sampler") == 0)
 		return t->base = TY_SAMPLER_OTHER, 1;
 	for (unsigned i = 0; i < sizeof(bases) / sizeof(bases[0]); i++) {

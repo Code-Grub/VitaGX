@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- vcg: arrays indexed by a value the shader works out, as for moving a mesh
+  by its bones. Elements of uniform arrays are read from memory; local and
+  constant arrays, vectors and matrix rows are chosen from, up to 64. An
+  index past the ends gives the element at that end.
+- vcg: `tex2Dlod` and `tex2Dbias`, and cube maps: `texCUBE`, `texCUBElod`
+  and `texCUBEbias` (GLSL's `texture2DLod`, `textureCube` and so on).
+- gxptool: `imad.u16.u32`, `.sampler ... cube`, `load ... at rN`, and the
+  GXP 1.5 texture query block for any number of samplers.
 - vcg: `ddx`, `ddy` and `fwidth` (GLSL's `dFdx`, `dFdy`).
 - vcg: more uniforms than the 128 words instructions reach. Arrays that
   don't fit stay in memory, and the elements a shader uses are loaded from
@@ -16,13 +24,13 @@
   right only now and then.
 - vcg fix: a single `float` uniform after one `float3` compiles.
 - vcg compiles long shaders about three times faster.
-- Of the 281 port shaders, 242 now compile and match their source.
+- Of the 281 port shaders, 245 now compile and match their source.
 - vitaGL without Sony's compiler: `libvcgshark.a` offers vitaShaRK's
   functions, done by vcg. Link `vcgshark vcg` instead of `vitashark
   SceShaccCgExt SceShaccCg_stub`, with no change to the code, and the app
   no longer needs `libshacccg.suprx`. vitaGL's fixed functions (textures,
   fog, alpha test, clip planes, lights) and a program's own GLSL and Cg
-  drew the same as with Sony's compiler, 34 of 34 pictures (run 73). An
+  drew the same as with Sony's compiler, 37 of 37 pictures (run 78). An
   ordinary shader takes 6 to 20 ms to compile there, Sony's compiler 160
   to 250 ms. Lighting takes longer: 1.4 s with eight lights, against 0.7. New test
   program in `examples/vcgshark`, built when vitaGL is installed.

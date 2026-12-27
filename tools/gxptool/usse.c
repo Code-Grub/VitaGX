@@ -1349,6 +1349,51 @@ static int ldr_parse(ctx *c, const char *mn, const char *ops, char *err, size_t 
 	return 0;
 }
 
+/* ================= group 21: imad, address of an array element ============ */
+/* imad.u16.u32 dest, src0, #n, saK: dest = the low 16 bits of src0 * n + saK.
+ * One of the many forms of the group, as Sony's compiler works out where an
+ * array element is (hardware runs 66 and 74); the others stay .inst. */
+static const ufield F_imad[] = {
+	{"pred", 56, 3, FN}, {"skipinv", 55, 1, FN}, {"nosched", 54, 1, FN}, {"s0_bank", 34, 1, FN},
+	{"dest_bank", 32, 2, FN}, {"dest_n", 21, 7, FN}, {"s0_n", 14, 7, FN}, {"s1_n", 7, 7, FN},
+	{"s2_n", 0, 7, FN},
+};
+
+static int imad_claims(const char *mn) { return strcmp(mn, "imad.u16.u32") == 0; }
+
+static int imad_print(ctx *c, char *mn, size_t mnl, char *ops, size_t opsl)
+{
+	unsigned db = use(c, "dest_bank");
+	if (db != 0 && db != 2)
+		return 0;
+	snprintf(mn, mnl, "imad.u16.u32");
+	const char *s0 = use(c, "s0_bank") ? "pa" : "r";
+	snprintf(ops, opsl, "%s%u, %s%u, #%u, sa%u", db ? "pa" : "r", use(c, "dest_n"), s0, use(c, "s0_n"), use(c, "s1_n"),
+	         use(c, "s2_n"));
+	return 1;
+}
+
+static int imad_parse(ctx *c, const char *mn, const char *ops, char *err, size_t errlen)
+{
+	static const char *const fields[4] = { "dest_n", "s0_n", "s1_n", "s2_n" };
+	char o[5][48];
+	if (split_ops(ops, o, 5) != 4)
+		return fail(err, errlen, "%s takes 4 operands: dest, src0, #n, sa", mn);
+	for (int i = 0; i < 4; i++) {
+		int pa = i < 2 && !strncmp(o[i], "pa", 2);
+		size_t l = i == 3 || pa ? 2 : 1;
+		if ((i < 2 && !pa && o[i][0] != 'r') || (i == 2 && o[i][0] != '#') || (i == 3 && strncmp(o[i], "sa", 2)) ||
+		    !all_digits(o[i] + l) || strtoul(o[i] + l, NULL, 10) > (i == 2 ? 63u : 127u))
+			return fail(err, errlen, "%s: can't use operand %s", mn, o[i]);
+		put(c, fields[i], strtoul(o[i] + l, NULL, 10));
+		if (i == 0)
+			put(c, "dest_bank", pa ? 2 : 0);
+		if (i == 1)
+			put(c, "s0_bank", (uint64_t)pa);
+	}
+	return 0;
+}
+
 /* ================= groups 4 and 5: dual issue ============================= */
 /* Two ops in one instruction: a primary op and a secondary op, one writing
  * the unified dest (dest_bank/dest_n), the other an internal register
@@ -1577,6 +1622,8 @@ static const form forms[] = {
 	  smp_print, smp_claims, smp_parse, 1, "group 28: texture sample" },
 	{ "ldr", 0xf800000000000000ull, 0xe800000000000000ull, 0, 0, F_ldr, NF(F_ldr), PRED_EXT,
 	  ldr_print, ldr_claims, ldr_parse, 1, "group 29: load words from memory" },
+	{ "imad", 0xf83ffff8f0000000ull, 0xa8020880b0000000ull, 0, 0, F_imad, NF(F_imad), PRED_EXT,
+	  imad_print, imad_claims, imad_parse, 1, "group 21: 16-bit value times a constant plus an SA register (one form)" },
 	{ "dual", 0xf000000000000000ull, 0x2000000000000000ull, 0, 0, F_dual, NF(F_dual), PRED_NONE,
 	  dual_print, dual_claims, dual_parse, 1, "groups 4-5: dual issue, a primary and a secondary op in one word" },
 	{ "vtstmsk", 0xf800000000000000ull, 0x7800000000000000ull, 0, 0, F_vtstmsk, NF(F_vtstmsk), PRED_EXT,

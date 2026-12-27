@@ -1,0 +1,3 @@
+// expect: tex2D needs a sampler2D, not a samplerCUBE
+uniform samplerCUBE uSky;
+float4 main(float3 d : TEXCOORD0) : COLOR { return tex2D(uSky, d.xy); }

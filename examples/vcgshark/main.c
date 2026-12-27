@@ -394,6 +394,9 @@ static GLuint program(int cg, const char *vs, const char *fs)
 	return p;
 }
 
+static GLenum g_kind = GL_TEXTURE_2D;
+static GLuint g_other, g_mips, g_cube;
+
 /* a quad that a matrix moves right by half the screen, columns first as GL
  * has them */
 static void draw_with(GLuint p, float amount)
@@ -407,7 +410,7 @@ static void draw_with(GLuint p, float amount)
 	glUniform1f(glGetUniformLocation(p, "uAmount"), amount);
 	glUniform1i(glGetUniformLocation(p, "uTex"), 0);
 	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(GL_TEXTURE_2D, g_tex[0]);
+	glBindTexture(g_kind, g_other ? g_other : g_tex[0]);
 	glEnableVertexAttribArray(0);
 	glEnableVertexAttribArray(1);
 	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, pos);
@@ -416,6 +419,47 @@ static void draw_with(GLuint p, float amount)
 	glDisableVertexAttribArray(0);
 	glDisableVertexAttribArray(1);
 	glUseProgram(0);
+}
+
+/* the same quad with another texture */
+static void draw_tex(GLuint p, float amount, GLenum kind, GLuint tex)
+{
+	g_kind = kind;
+	g_other = tex;
+	draw_with(p, amount);
+	g_other = 0;
+	g_kind = GL_TEXTURE_2D;
+}
+
+/* 64x64 texels with mip levels, and the six sides of a cube. vitaGL makes the
+ * levels itself, each texel the average of four. In every 4x4 texels the
+ * first is red, the three next to it are black and the other twelve blue:
+ * where the test looks, level 0 is red, level 1 a quarter of that, and the
+ * rest 1/16 red and 3/4 blue. */
+static void make_textures(void)
+{
+	static const unsigned char side[6][3] = { { 255, 0, 0 }, { 0, 255, 255 }, { 0, 255, 0 },
+	                                          { 255, 0, 255 }, { 0, 0, 255 }, { 255, 255, 0 } };
+	unsigned char t[64 * 64 * 4];
+	glGenTextures(1, &g_mips);
+	glBindTexture(GL_TEXTURE_2D, g_mips);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	for (int i = 0; i < 64 * 64; i++) {
+		int a = i % 4, b = i / 64 % 4, first = a < 2 && b < 2;
+		memcpy(t + 4 * i, (const unsigned char[4]){ a + b ? 0 : 255, 0, first ? 0 : 255, 255 }, 4);
+	}
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, t);
+	glGenerateMipmap(GL_TEXTURE_2D);
+	glGenTextures(1, &g_cube);
+	glBindTexture(GL_TEXTURE_CUBE_MAP, g_cube);
+	for (int s = 0; s < 6; s++) {
+		for (int i = 0; i < 64 * 64; i++)
+			memcpy(t + 4 * i, (const unsigned char[4]){ side[s][0], side[s][1], side[s][2], 255 }, 4);
+		glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + s, 0, GL_RGBA, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, t);
+	}
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 }
 
 static void own_shaders(void)
@@ -444,6 +488,38 @@ static void own_shaders(void)
 	begin("GLSL, dFdx");
 	draw_with(program(0, glslV, slopeF), 0); /* 1 / 960 a pixel across, 1 / 544 down */
 	check("GLSL, dFdx and dFdy", (const int[4][3]){ { 51, 51, 51 }, { 64, 64, 64 }, { 51, 51, 51 }, { 64, 64, 64 } }, 3);
+
+	/* level 2 above and 1 below, and the last level through the bias */
+	static const char lodF[] =
+		"precision mediump float;\nuniform sampler2D uTex;\nvarying vec2 vUv;\nvarying float vHeight;\n"
+		"void main() {\n\tvec4 a = texture2DLod(uTex, vUv, vUv.y > 0.5 ? 2.0 : 1.0);\n"
+		"\tvec4 b = texture2D(uTex, vUv, 20.0);\n\tgl_FragColor = vec4(a.rgb * 0.5 + b.rgb * 0.25 + vHeight * 0.0, 1.0);\n}\n";
+	begin("GLSL, mip levels");
+	p = program(0, glslV, lodF);
+	draw_tex(p, 0, GL_TEXTURE_2D, g_mips);
+	check("GLSL, chosen mip levels", (const int[4][3]){ { 51, 51, 51 }, { 12, 0, 143 }, { 51, 51, 51 }, { 36, 0, 48 } }, 4);
+
+	/* a cube with a color on each side: up, then down (vitaGL has the sides
+	 * at -x and -y the other way round, with Sony's compiler too) */
+	static const char cubeF[] =
+		"precision mediump float;\nuniform samplerCube uTex;\nvarying vec2 vUv;\nvarying float vHeight;\n"
+		"void main() {\n\tvec3 d = vec3(vUv.x - 0.5, vHeight - 0.5, 0.2);\n"
+		"\tgl_FragColor = vec4(textureCube(uTex, d).rgb * 0.5 + textureCube(uTex, d.yxz).rgb * 0.25, 1.0);\n}\n";
+	begin("GLSL, cube");
+	draw_tex(program(0, glslV, cubeF), 0, GL_TEXTURE_CUBE_MAP, g_cube);
+	check("GLSL, a cube map", (const int[4][3]){ { 51, 51, 51 }, { 64, 128, 0 }, { 51, 51, 51 }, { 64, 128, 191 } }, 3);
+
+	/* which color of a list, worked out for each pixel */
+	static const char listF[] =
+		"precision mediump float;\nuniform vec4 uList[6];\nvarying vec2 vUv;\nvarying float vHeight;\n"
+		"void main() {\n\tgl_FragColor = uList[int(vUv.y * 5.9)] + vHeight * 0.0;\n}\n";
+	static const GLfloat list[24] = { 1, 0, 0, 1, 0, 0.5f, 0, 1, 0, 0, 1, 1, 1, 1, 0, 1, 0.25f, 0.5f, 0.75f, 1, 0, 1, 1, 1 };
+	begin("GLSL, list");
+	p = program(0, glslV, listF);
+	glUseProgram(p);
+	glUniform4fv(glGetUniformLocation(p, "uList"), 6, list);
+	draw_with(p, 0);
+	check("GLSL, an array indexed by a value", (const int[4][3]){ { 51, 51, 51 }, { 64, 128, 191 }, { 51, 51, 51 }, { 0, 128, 0 } }, 3);
 
 	static const char cgV[] =
 		"void main(float3 aPos, float2 aUv, uniform float4x4 uMvp, float4 out o : POSITION, float2 out t : TEXCOORD0) {\n"
@@ -484,6 +560,7 @@ int main(void)
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 	}
 	fixed_functions();
+	make_textures();
 	own_shaders();
 	if (g_bad)
 		g_fail++;

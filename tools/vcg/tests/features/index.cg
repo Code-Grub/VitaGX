@@ -1,0 +1,21 @@
+// the same with what is not a uniform array: constants, local arrays,
+// vectors and the rows of a matrix; and a load that decides where a texture
+// is read
+static const float kSteps[5] = { 0.1, 0.7, 0.3, 0.9, 0.5 };
+uniform float4 uFar[40];
+uniform float4x4 uM;
+uniform int uPick;
+uniform sampler2D uTex;
+float4 main(float4 v : TEXCOORD0) : COLOR
+{
+	float x = saturate(v.x);
+	float4 q[3];
+	q[0] = v;
+	q[1] = v * v;
+	q[2] = v.wzyx;
+	q[(int)(x * 2.9)] = 0.25;
+	float4 r = q[(int)(saturate(v.y) * 2.9)] + kSteps[(int)(x * 4.9)];
+	r += uM[(int)(x * 3.9)] * v[(int)(saturate(v.z) * 3.9)];
+	r[(int)(x * 3.9)] += 1.0;
+	return r + uFar[uPick * 5] + tex2D(uTex, v.xy * uFar[(int)(x * 39.0)].xy);
+}

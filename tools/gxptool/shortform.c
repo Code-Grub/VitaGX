@@ -37,7 +37,7 @@ typedef struct {
 
 typedef struct { char name[NAMEL], pname[NAMEL]; int comps, type, semantic, semantic_index; } attrib;
 typedef struct { char name[NAMEL], pname[NAMEL]; int comps, array, align, offset, words, stride, memory; } uniform;
-typedef struct { char name[NAMEL], pname[NAMEL]; int unit, dependent, fetched, semantic, fmt; } sampler; /* fmt: 1 read as f32, 2 as f16 */
+typedef struct { char name[NAMEL], pname[NAMEL]; int unit, dependent, fetched, semantic, fmt, cube; } sampler; /* fmt: 1 read as f32, 2 as f16 */
 typedef struct { char name[NAMEL]; uint32_t w[4]; int n, offset; } literal;
 typedef struct { int kind, index, comps, reg; char name[NAMEL]; } voutput; /* kind 0 position 1 color0 2 texcoord 3 psize 4 clip */
 typedef struct {
@@ -401,7 +401,7 @@ static int parse(const char *text, decl *d, char *err, size_t errlen)
 			if (d->ns == 16)
 				BAD("at most 16 samplers");
 			if (w.n < 1)
-				BAD(".sampler NAME [unit=N] [dependent] [semantic=N] [name=NAME]");
+				BAD(".sampler NAME [unit=N] [dependent] [cube] [semantic=N] [name=NAME]");
 			w.used[0] = 1;
 			snprintf(sm->name, NAMEL, "%s", w.w[0]);
 			const char *un = kv(&w, "unit"), *se = kv(&w, "semantic"), *pn = kv(&w, "name");
@@ -410,6 +410,7 @@ static int parse(const char *text, decl *d, char *err, size_t errlen)
 			if (un && (num(un, &sm->unit) || sm->unit < 0 || sm->unit > 15))
 				BAD("bad texture unit");
 			sm->dependent = flag(&w, "dependent");
+			sm->cube = flag(&w, "cube");
 			sm->semantic = -1;
 			if (se && (num(se, &sm->semantic) || sm->semantic < 0 || sm->semantic > 255))
 				BAD("bad semantic");
@@ -604,7 +605,7 @@ typedef struct {
 
 static int align(int v, int a) { return (v + a - 1) / a * a; }
 
-/* "load rN, NAME[k] WORDS [skipinv]": reads part of a .uniform ... memory. Returns 1
+/* "load rN, NAME[k] WORDS [at rA] [skipinv]": reads part of a .uniform ... memory. Returns 1
  * and what it names if s is one, 0 if not, -1 for a bad one. */
 static int load_line(const decl *d, const char *s, int *reg, int *offset, int *count, char *err, size_t errlen, int line)
 {
@@ -1080,14 +1081,21 @@ static int emit(decl *d, layout *L, uint32_t bguid, uint32_t sguid, sbuf *b, cha
 			if (is_load > 0 && !secondary) {
 				/* from the address in the constant block; Sony's words but for
 				 * the registers */
+				const char *at = strstr(s, " at r");
 				loff -= L->size_u;
-				sb_add(&one, "ldr.u32 r%d, sa%d, ", lreg, L->sa_c + L->umem);
+				if (at) /* from an address the code worked out */
+					sb_add(&one, "ldr.u32 r%d, r%d, ", lreg, atoi(at + 5));
+				else
+					sb_add(&one, "ldr.u32 r%d, sa%d, ", lreg, L->sa_c + L->umem);
 				if (loff <= LOADNEAR)
 					sb_add(&one, "#%d", loff);
 				for (int k = 0; loff > LOADNEAR && k < L->nfar; k++)
 					if (L->far[k] == 4 * loff)
 						sb_add(&one, "sa%d", L->sa_c + L->far_at + k);
 				sb_add(&one, ", #0 count=%d%s", lwords - 1, strstr(s, " skipinv") ? " skipinv" : "");
+			} else if (!is_load && L->umem >= 0 && !secondary && strstr(s, ", _umem")) {
+				/* the address of the uniforms in memory */
+				sb_add(&one, "%.*ssa%d%s", (int)(strstr(s, "_umem") - s), s, L->sa_c + L->umem, strstr(s, "_umem") + 5);
 			} else if (is_load || substitute(d, s, &one, secondary, line, err, errlen)) {
 				free(one.s);
 				free(copy);
@@ -1286,25 +1294,26 @@ static int emit(decl *d, layout *L, uint32_t bguid, uint32_t sguid, sbuf *b, cha
 			return fail(err, errlen, 0, "sampler '%s': can't tell whether it is read as f32 or f16; give semantic=1 (f32), 2 (f16) or 3 (both)", s->name);
 		}
 		int sem = s->semantic >= 0 ? s->semantic : s->fmt;
-		sb_add(b, ".param \"%s\" category=sampler type=f32 components=4 container=0 semantic=%d semantic_index=0 "
-		          "array_size=1 resource_index=%d\t; semantic: formats it is read in, 1 f32, 2 f16, 3 both (fits all 17 samples)\n",
-		       s->pname, sem, s->unit);
+		sb_add(b, ".param \"%s\" category=sampler type=f32 components=4 container=0 semantic=%d semantic_index=%d "
+		          "array_size=1 resource_index=%d\t; semantic: formats it is read in, 1 f32, 2 f16, 3 both; index 16 a cube map\n",
+		       s->pname, sem, s->cube ? 16 : 0, s->unit);
 	}
 
 	const char *tq = ov_get(d, "texture_query");
 	if (tq)
 		sb_add(b, "\n.texture_query %s\n", tq);
 	else if (v15 && d->ns) {
-		if (d->ns > 1) {
-			free(code.s);
-			return fail(err, errlen, 0, "GXP 1.5 with more than one sampler: the texture query block layout is "
-			                            "unknown, give it with .texture_query");
+		/* two bytes for each texture unit: the formats it is read in, and 3,
+		 * or 11 for a cube map (Sony, hardware runs 66 and 74) */
+		uint8_t q[32] = { 0 };
+		for (int k = 0; k < d->ns; k++) {
+			q[2 * d->s[k].unit] = (uint8_t)(d->s[k].semantic >= 0 ? d->s[k].semantic : d->s[k].fmt);
+			q[2 * d->s[k].unit + 1] = d->s[k].cube ? 11 : 3;
 		}
-		int fm = d->s[0].semantic >= 0 ? d->s[0].semantic : d->s[0].fmt;
-		sb_add(b, "\n.texture_query %02x 03", fm);
-		for (int k = 2; k < 32; k++)
-			sb_add(b, " 00");
-		sb_add(b, "\t; 32 bytes in every 1.5 sample with one sampler: its read formats (as the sampler's semantic), 3, zeros. Rest unknown\n");
+		sb_add(b, "\n.texture_query");
+		for (int k = 0; k < 32; k++)
+			sb_add(b, " %02x", q[k]);
+		sb_add(b, "\t; each unit's read formats, and 3, or 11 for a cube map\n");
 	}
 
 	sb_add(b, "%s", code.s);
