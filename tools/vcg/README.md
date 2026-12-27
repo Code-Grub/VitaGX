@@ -468,6 +468,7 @@ compiler writes:
 | `dp3.f32`, `dp4.f32` | `dot`, `length`, `normalize`; two lanes as `iN.xy1` and `.xy00` |
 | `s1mod=2` and `3`, `s0abs` | `abs(x)` and `-abs(x)` |
 | `c1.yyyy` (1.0) and `c4.xxxx` (2.0) as src2 | `1 - x`, `x * 2` |
+| `mad3.f32 d, i0.111, sa0.xyz, i0.xyz g1neg` | `b - a` on three lanes with `b` a uniform or input |
 | `cmov.f32 ... test_hi`, up to four lanes | `step`, `x < y ? 1 : 0`, `a < b ? a : b` with both in internal registers |
 | Results written to `r` registers, two lanes at a time | texture coordinates, values kept across a texture read |
 
@@ -475,7 +476,8 @@ A repeated calculation is done once, looking back 128 operations. Maths on
 uniforms and constants alone goes into the secondary program, which runs once
 per draw, as with Sony's compiler (`_u0`, `_u1`, ... in the short form); not
 when the shader is large or keeps uniforms in memory. Single values that make
-up a vector are worked out in their lane of it. Registers are used again as
+up a vector are worked out in their lane of it, and lanes nothing reads are
+left out. Registers are used again as
 soon as they are free. Not done yet: `half` at half precision, and jumps on
 conditions that differ from pixel to pixel.
 

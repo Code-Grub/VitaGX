@@ -1,0 +1,16 @@
+// Lanes nothing reads are left out (an alpha replaced by 1 at the end, one
+// channel of a product), and b - a with b outside the internal registers is
+// one mad3.
+uniform sampler2D uTex;
+uniform float4 uA;
+uniform float4 uB;
+float4 main(float4 p : TEXCOORD0, float4 q : TEXCOORD1) : COLOR
+{
+	float4 t = tex2D(uTex, p.xy);
+	float4 v = (t * uA + q) * 0.5;
+	float4 w = (v * v + p) * uB;
+	float4 c = lerp(v, uA, q.x) + lerp(p * t, uB, w.y) * w.w;
+	c = p.z < 0.25 ? c * 0.5 : c + q.w;
+	c.w = 1.0;
+	return c;
+}

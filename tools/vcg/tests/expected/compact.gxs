@@ -47,16 +47,16 @@
 	dp3.f32 r2.x, i0.xy1, uB.xy00 rpt_mode=3 nosched
 	mad2.f32 r4.x, p+2.yyyy, q.xxxx, uA.yyyy s0abs s2mod=1 nosched
 	add.f32 i0.x, q.zzzz, c0.xxxx s1mod=3 nosched
-	mad2.f32 r6.x, p.yyyy, c4.xxxx, i0.xxxx nosched
-	pack.f32.f32 i0.xyzw, (q, q+2).xyzw nosched
-	dp4.f32 i0.x, i0.xyzw, uA.xyzw rpt_mode=3 nosched
+	mad2.f32 i0.x, p.yyyy, c4.xxxx, i0.xxxx nosched
+	pack.f32.f32 i1.xyzw, (q, q+2).xyzw nosched
+	dp4.f32 r6.x, i1.xyzw, uA.xyzw rpt_mode=3 nosched
 	pack.f32.f32 i1.xy, (p, p+2).zwww nosched
 	pack.f32.f32 i2.x, (r4, r4).xxxx nosched
-	pack.f32.f32 i2.y, (r6, r6).xxxx nosched
-	dp3.f32 i0.y, i1.xy1, i2.xy00 rpt_mode=3 nosched
+	pack.f32.f32 i2.y, (i0, #0).xxxx nosched
+	dp3.f32 r6.y, i1.xy1, i2.xy00 rpt_mode=3 nosched
 	mad2.f32 r8.xy, p.xyzw, uA+2.yyyy, q.xyzw nosched
-	mad2.f32 r10.xy, p+2.xyzw, uA+2.yyyy, q+2.xyzw nosched
-	mad2.f32 r12.xy, i0.xyzw, _k12.xxxx, p.xyzw
+	mad2.f32 r10.x, p+2.xxxx, uA+2.yyyy, q+2.xxxx nosched
+	mad2.f32 r12.xy, r6.xyzw, _k12.xxxx, p.xyzw
 	smp2d.f32 r12, r12, uTex, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched
@@ -73,12 +73,10 @@
 	pack.f32.f32 i1.x, (r0, r0).xxxx skipinv nosched
 	pack.f32.f32 i1.y, (r2, r2).xxxx skipinv nosched
 	pack.f32.f32 i1.z, (r4, r4).xxxx skipinv nosched
-	pack.f32.f32 i1.w, (r6, r6).xxxx skipinv nosched
-	mul.f32 i0.xyzw, i0.xyz1, c1.yyyy skipinv nosched
-	mad.f32 i0.xyzw, i1.xyzw, _k15.xxxx, i0.xyzw rpt_mode=3 skipinv nosched
-	pack.f32.f32 i1.xyzw, (r8, r10).xyzw skipinv nosched
-	mad2.f32 i1.xyzw, i1.xyzw, _k16.xxxx, _k17.xxxx skipinv nosched
-	add.f32 i0.xyzw, i0.xyzw, i1.xyzw skipinv nosched
+	mad.f32 i0.xyz, i1.xyzw, _k15.xxxx, i0.xyzw rpt_mode=3 skipinv nosched
+	pack.f32.f32 i1.xyz, (r8, r10).xyzz skipinv nosched
+	mad2.f32 i1.xyz, i1.xyzw, _k16.xxxx, _k17.xxxx skipinv nosched
+	add.f32 i0.xyz, i0.xyzz, i1.xyzw skipinv nosched
 	min.f32 i1.x, i0.xxxx, _u9.xxxx s1mod=2 skipinv nosched
 	pack.f32.f32 i2.xyz, (r12, r14).xyzz skipinv nosched
 	dp3.f32 i2.x, i2.xyz, _k18.xyzz rpt_mode=3 skipinv nosched

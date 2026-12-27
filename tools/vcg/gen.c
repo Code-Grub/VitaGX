@@ -3511,6 +3511,47 @@ static void once_per_draw(void)
 
 /* Pixel shaders: every mul used by one add becomes a mad with it, and the
  * sign or absolute value of a source goes into the instruction reading it. */
+/* Pixel shaders: leave out the lanes that nothing reads, such as an alpha that
+ * a constant replaces in the end. */
+static void trim_lanes(void)
+{
+	int *need = table(31);
+	CLEAR(need);
+	for (int r = 0; r < G.nroots; r++)
+		for (int j = 0; j < G.roots[r].n; j++)
+			if (G.roots[r].c[j].base >= 0)
+				need[G.roots[r].c[j].base] |= 1 << G.roots[r].c[j].ch;
+	for (int i = 0; i < G.ncn; i++)
+		if (G.cn[i].kind == C_LEAF && G.cn[i].d.base >= 0)
+			need[G.cn[i].d.base] |= 1 << G.cn[i].d.ch;
+	for (int i = G.nops - 1; i >= 0; i--) {
+		irop *o = &G.ops[i];
+		if (!o->live)
+			continue;
+		int lanes = o->op == O_MUL || o->op == O_ADD || o->op == O_MIN || o->op == O_MAX || o->op == O_MAD ||
+		            o->op == O_FRC || o->op == O_SEL;
+		if (lanes && G.b[o->dst].kind == B_TEMP && (o->mask & (unsigned)need[o->dst])) {
+			int n = 4;
+			o->mask &= (unsigned)need[o->dst];
+			while (!(o->mask >> (n - 1) & 1))
+				n--;
+			if (n < G.b[o->dst].n)
+				G.b[o->dst].n = n;
+			for (int k = 0; k < 3; k++) {
+				if (o->s[k].n > n)
+					o->s[k].n = n;
+				for (int j = 0; j < o->s[k].n; j++)
+					if (!(o->mask >> j & 1))
+						o->s[k].c[j] = (comp){ -1, 0, 0, 0 };
+			}
+		}
+		for (int k = 0; k < 3; k++)
+			for (int j = 0; j < o->s[k].n && j < 4 && o->s[k].ty != TY_BOOL; j++)
+				if (o->s[k].c[j].base >= 0)
+					need[o->s[k].c[j].base] |= 1 << o->s[k].c[j].ch;
+	}
+}
+
 static void fold_ops(void)
 {
 	int *uses = table(26), *by = table(27);
@@ -4276,6 +4317,19 @@ static void legal_bin(const irop *o, int idx)
 			e->s[1] = b;
 			return;
 		}
+	}
+	/* b - a, three lanes, a in an internal register and b in any other: one
+	 * mad3 with 1 (Sony: mad3.f32 i1.xyz, i0.111, sa0.xyz, i0.xyz g1neg) */
+	int plain = !G.is_vertex && o->op == O_ADD && o->neg && !o->abs[0] && m == 7 && is_temp_val(&a, m) &&
+	            one_base(&b, m) >= 0 && !is_temp_val(&b, m) && b.c[0].ch % 2 == 0;
+	for (int l = 0; l < 3 && plain; l++)
+		plain = a.c[l].ch == l && b.c[l].ch == b.c[0].ch + l;
+	if (plain) {
+		irop *e = emit_op(O_MAD, o->dst, m, o->loc);
+		e->s[1] = b;
+		e->s[2] = a;
+		e->form = 2;
+		return;
 	}
 	if (o->neg || o->abs[0]) {
 		if (!src2_ok(&b, m))
@@ -5387,6 +5441,13 @@ static void inst_text(char *o, size_t ol, const irop *e)
 			snprintf(s1, sizeof(s1), "c0");
 		snprintf(o, ol, "dp%d.f32 %s.%s, i%d.%s, %s.%s rpt_mode=3", nl == 4 ? 4 : 3, d, m,
 		         G.b[one_base(&e->s[0], (1u << nl) - 1)].reg, nl == 2 ? "xy1" : nl == 3 ? "xyz" : "xyzw", s1, w1);
+		return;
+	}
+	if (e->op == O_MAD && e->form == 2) {
+		char r[90];
+		int g = G.b[one_base(&e->s[2], 7)].reg;
+		reg_off(r, sizeof(r), one_base(&e->s[1], 7), e->s[1].c[0].ch);
+		snprintf(o, ol, "mad3.f32 %s.%s, i%d.111, %s.xyz, i%d.xyz rpt_mode=3 g1neg", d, m, g, r, g);
 		return;
 	}
 	if (e->op == O_MAD && e->form) {
@@ -7285,6 +7346,8 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 	G.nroots = 1;
 	dead_code();
 	once_per_draw();
+	trim_lanes();
+	dead_code();
 	fold_ops();
 	dead_code();
 
