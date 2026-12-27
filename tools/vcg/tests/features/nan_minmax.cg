@@ -1,0 +1,13 @@
+// What min and max make of n when it is not a number (u.x and u.y both 0):
+// they give the other number, on either side (hardware run 81).
+float4 main(float4 a : TEXCOORD0, float4 k : TEXCOORD1, uniform float4 u) : COLOR
+{
+	float n = exp2(u.x * log2(u.y));
+	float m = k.y + u.z;
+	float4 c;
+	c.x = min(n, m);
+	c.y = max(n, m);
+	c.z = max(min(k.x, n), m);
+	c.w = min(max(k.w, n), m);
+	return c;
+}

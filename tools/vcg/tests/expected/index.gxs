@@ -22,8 +22,9 @@
 .primary
 	phas imm wait_cond=7
 	nop nosched
-	max.f32 i0.x, v.xxxx, c0.xxxx nosched
+	pack.f32.f32 i0.x, (v, v+2).xxxx nosched
 	min.f32 i0.x, i0.1111, i0.xxxx nosched
+	max.f32 i0.x, i0.xxxx, c0.xxxx nosched
 	mov.f32 r0.x, i0.xxxx nosched
 	pack.f32.f32 i0.xyzw, (v, v+2).xyzw nosched
 	mul.f32 i0.xyzw, v.xyzw, i0.xyzw nosched
@@ -67,8 +68,9 @@
 	p1 mov.f32 i1.xyzw, i2.xyzw nosched
 	mov.f32 r12.xy, i1.xyzw nosched
 	mov.f32 r14.xy, i1.zwzw nosched
-	max.f32 i0.x, v.yyyy, c0.xxxx nosched
+	pack.f32.f32 i0.x, (v, v+2).yyyy nosched
 	min.f32 i0.x, i0.1111, i0.xxxx nosched
+	max.f32 i0.x, i0.xxxx, c0.xxxx nosched
 	mul.f32 i0.x, _k0.xxxx, i0.xxxx nosched
 	add.f32 i0.y, i0.xxxx, c0.xxxx s1mod=1 nosched
 	frc.f32 i0.y, i0.yyyy, i0.yyyy nosched
@@ -153,8 +155,9 @@
 	p1 mov.f32 i1.xyzw, i2.xyzw nosched
 	mov.f32 r6.xy, i1.xyzw nosched
 	mov.f32 r8.xy, i1.zwzw nosched
-	max.f32 i0.x, v.zzzz, c0.xxxx nosched
+	pack.f32.f32 i0.x, (v, v+2).zzzz nosched
 	min.f32 i0.x, i0.1111, i0.xxxx nosched
+	max.f32 i0.x, i0.xxxx, c0.xxxx nosched
 	mul.f32 i0.x, _k9.xxxx, i0.xxxx nosched
 	add.f32 i0.y, i0.xxxx, c0.xxxx s1mod=1 nosched
 	frc.f32 i0.y, i0.yyyy, i0.yyyy nosched

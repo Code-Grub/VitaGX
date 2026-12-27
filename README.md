@@ -99,7 +99,7 @@ vcg knows a part of Cg, not all of it: see [Limits](#limits-and-known-gaps).
 ## Tested on real hardware
 
 Every feature above passed on a PS Vita (firmware 3.65) before it was
-called done: 80 hardware runs, and every one of the test apps passes in
+called done: 81 hardware runs, and every one of the test apps passes in
 full. Highlights:
 
 | | vgx | vitaGL |
@@ -155,7 +155,7 @@ No Vita needed. Each runs with `ctest`:
 | Suite | Tests | What it checks |
 |---|---|---|
 | `tools/gxptool` | 70 | assembling, disassembling and evaluating shaders |
-| `tools/vcg` | 430 | compiling, comparing with Sony output, running shaders |
+| `tools/vcg` | 442 | compiling, comparing with Sony output, running shaders |
 | `tests/host` | 18 | the draw path, batching, vgx2d and test packs against a stand-in GXM |
 
 ```sh

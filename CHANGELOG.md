@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- vcg: `clamp`, `saturate` and `smoothstep` apply the upper limit first, as
+  Cg defines `clamp` and Sony's compiler does. It matters when a result is
+  not a number: vitaGL's lighting computes `pow(0, 0)` when a game leaves
+  the shininess at 0, and some lit surfaces came out black. Affects 0.3.0,
+  shaders built on a PC included.
+- vcg: `pow` takes the absolute value of its base, as Sony's compiler does.
+- `vcg --eval` also tries inputs that are exactly 0.
+- A full game, Nanosaur, runs on vitaGL with vcg and draws the same as with
+  Sony's compiler (run 81).
+
 ## 0.3.0
 
 Changes that may need an edit in your code:

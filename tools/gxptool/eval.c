@@ -32,6 +32,8 @@
  *     64-bit pair: .z and .w read 0 (run 1, test 5). Computed as 0, with a
  *     warning.
  *   - s1mod=1 negates src1 (run 6).
+ *   - min and max of a number and something that is not a number give the
+ *     number, on either side (run 81).
  *   - internal registers are lost when the thread is descheduled, and
  *     nosched on an instruction keeps the thread from being descheduled
  *     after the instruction that follows it (run 6 streaks, confirmed by
@@ -92,8 +94,18 @@ static int is_whole(const char *name)
 	return 0;
 }
 
+/* Every eighth seed makes about a quarter of the numbers exactly 0. Games
+ * leave uniforms at 0, and pow(0, 0) or 0 / 0 is where shaders that are
+ * otherwise the same part ways. */
+static int is_zero(uint32_t seed, uint32_t salt, const char *name, int k)
+{
+	return seed % 8 == 5 && key(seed, 16 + salt, name, k) % 4 == 0;
+}
+
 float ev_in_attribute(uint32_t seed, const char *name, int comp)
 {
+	if (is_zero(seed, 4, name, comp))
+		return 0.0f;
 	return unit(key(seed, 4, name, comp)) * 2.0f - 0.5f;
 }
 
@@ -114,6 +126,8 @@ float ev_in_varying(uint32_t seed, const char *what, int comp)
 	}
 	if (g_in && g_in->varying)
 		return g_in->varying(g_in->ctx, what, comp);
+	if (!is_pos && is_zero(seed, 1, what, comp))
+		return 0.0f;
 	float t = unit(key(seed, 1, what, comp));
 	return is_pos ? floorf(t * 512.0f) + 0.5f : t * 2.0f - 0.5f;
 }
@@ -124,6 +138,8 @@ float ev_in_uniform(uint32_t seed, const char *name, int k)
 		return g_in->uniform(g_in->ctx, name, k);
 	if (is_whole(name))
 		return floorf(unit(key(seed, 2, name, k)) * 8.0f);
+	if (is_zero(seed, 2, name, k))
+		return 0.0f;
 	return unit(key(seed, 2, name, k)) * 2.0f - 0.5f;
 }
 
@@ -133,6 +149,9 @@ void ev_in_sample(uint32_t seed, const char *sampler, float u, float v, float ou
 		g_in->sample(g_in->ctx, sampler, u, v, out);
 		return;
 	}
+	/* where a / 0 leads isn't modeled: the same texel every time */
+	if (!(fabsf(u) < 1e8f && fabsf(v) < 1e8f))
+		u = v = 0.0f;
 	int tx = (int)floorf(u * 8.0f), ty = (int)floorf(v * 8.0f);
 	tx = ((tx % 8) + 8) % 8;
 	ty = ((ty % 8) + 8) % 8;
@@ -206,6 +225,8 @@ int ev_close(const float *a, const float *b, int n, float tol)
 	for (int i = 0; i < n; i++) {
 		if ((isnan(a[i]) && isnan(b[i])) || (isinf(a[i]) && a[i] == b[i]))
 			continue; /* both not a number, or the same infinity */
+		if (!isfinite(a[i]) && !isfinite(b[i]))
+			continue; /* a / 0 and a * (1 / 0) overflow in their own ways */
 		float m = fabsf(a[i]) > fabsf(b[i]) ? fabsf(a[i]) : fabsf(b[i]);
 		if (!(fabsf(a[i] - b[i]) <= tol * (m > 1.0f ? m : 1.0f)))
 			return 0;
@@ -546,7 +567,7 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 	           !strcmp(mn, "log.f32.f32")) {
 		I->kind = K_RCP;
 		I->op = mn[0] == 'r' ? (mn[1] == 'c' ? VC_RCP : VC_RSQ) : mn[0] == 'e' ? VC_EXP : VC_LOG;
-		ok_fields = " s1mod=1 ";
+		ok_fields = " s1mod=1 s1mod=2 ";
 		want = 2;
 	} else if (!strcmp(mn, "sop2m.add.add")) {
 		/* sop2m.add.add rX.y, sa, #0 mod1: Sony's alpha test (ClassiCube,
@@ -1586,7 +1607,7 @@ static int step(run *R)
 			switch (I->op) {
 			case OP_MUL: res[l] = a * b; break;
 			case OP_ADD: res[l] = a + b; break;
-			case OP_MIN: res[l] = a < b ? a : b; break;
+			case OP_MIN: res[l] = fminf(a, b); break;
 			case OP_DSX:
 			case OP_DSY:
 				if (I->s[0].bank == BK_I)
@@ -1597,7 +1618,7 @@ static int step(run *R)
 					R->seen[R->pixel - 1][R->j][l] = a;
 				res[l] = R->pixel ? 0.0f : R->seen[I->op - OP_DSX][R->j][l] - a;
 				break;
-			case OP_MAX: res[l] = a > b ? a : b; break;
+			case OP_MAX: res[l] = fmaxf(a, b); break;
 			default: res[l] = a - floorf(a); break;
 			}
 		}
@@ -1665,6 +1686,8 @@ static int step(run *R)
 		float a, v;
 		if (rd_src(R, &I->s[0], I->s[0].swz[0], 0, 3, 0, &a))
 			return -1;
+		if (I->smod[1] == 2)
+			a = fabsf(a);
 		if (I->s1neg)
 			a = -a;
 		switch (I->op) {

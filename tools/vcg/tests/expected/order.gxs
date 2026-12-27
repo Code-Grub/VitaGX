@@ -20,8 +20,8 @@
 	add.f32 i0.y, u.yyyy, i0.yyyy skipinv nosched
 	pack.f32.f32 i0.z, (a, a+2).zzzz skipinv nosched
 	mul.f32 i0.z, u.xxxx, i0.zzzz skipinv nosched
+	min.f32 i0.z, _k0.xxxx, i0.zzzz skipinv nosched
 	max.f32 i0.y, i0.zzzz, i0.yyyy skipinv nosched
-	min.f32 i0.y, _k0.xxxx, i0.yyyy skipinv nosched
 	pack.f32.f32 i1.xy, (a, a+2).xyyy skipinv nosched
 	mul.f32 i1.xy, u.zzzz, i1.xyzw skipinv nosched
 	pack.f32.f32 i2.xy, (b, b+2).xyyy skipinv nosched
@@ -49,8 +49,8 @@
 	add.f32 i0.w, i0.wwww, i1.zzzz s1mod=1 skipinv nosched
 	rcp.f32.f32 i1.y, i1.y skipinv nosched
 	mul.f32 i0.w, i0.wwww, i1.yyyy skipinv nosched
-	max.f32 i0.w, i0.wwww, c0.xxxx skipinv nosched
 	min.f32 i0.w, i0.1111, i0.wwww skipinv nosched
+	max.f32 i0.w, i0.wwww, c0.xxxx skipinv nosched
 	mul.f32 i1.y, _k2.xxxx, i0.wwww skipinv nosched
 	add.f32 i1.y, _k3.xxxx, i1.yyyy skipinv nosched
 	mul.f32 i0.w, i0.wwww, i0.wwww skipinv nosched
