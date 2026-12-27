@@ -325,8 +325,8 @@ static rval rbin(char op, rval a, rval b, vcg_loc loc)
 		case 'A': a.v[i] = (float)((long long)a.v[i] & (long long)b.v[i]); break;
 		case 'S': a.v[i] = (float)((long long)a.v[i] * (1LL << (int)b.v[i])); break;
 		case 'R': a.v[i] = (float)((long long)a.v[i] >> (int)b.v[i]); break;
-		case '<': a.v[i] = a.v[i] < b.v[i] ? a.v[i] : b.v[i]; break; /* min */
-		case '>': a.v[i] = a.v[i] > b.v[i] ? a.v[i] : b.v[i]; break; /* max */
+		case '<': a.v[i] = fminf(a.v[i], b.v[i]); break; /* min */
+		case '>': a.v[i] = fmaxf(a.v[i], b.v[i]); break; /* max */
 		/* comparisons and logic: 1.0 true, 0.0 false */
 		case 'l': a.v[i] = a.v[i] < b.v[i]; break;
 		case 'L': a.v[i] = a.v[i] <= b.v[i]; break;
@@ -639,10 +639,10 @@ static rval rcall(const vcg_node *n)
 		return rbin(f[1] == 'i' ? '<' : '>', rarg(n, 0, 2), rarg(n, 1, 2), n->loc);
 	if (!strcmp(f, "saturate")) {
 		rval v = rarg(n, 0, 1);
-		return rbin('<', rbin('>', v, rnum(0, 1), n->loc), rnum(1, 1), n->loc);
+		return rbin('>', rbin('<', v, rnum(1, 1), n->loc), rnum(0, 1), n->loc);
 	}
-	if (!strcmp(f, "clamp"))
-		return rbin('<', rbin('>', rarg(n, 0, 3), rarg(n, 1, 3), n->loc), rarg(n, 2, 3), n->loc);
+	if (!strcmp(f, "clamp")) /* max(low, min(high, x)): it decides what not-a-number becomes */
+		return rbin('>', rbin('<', rarg(n, 0, 3), rarg(n, 2, 3), n->loc), rarg(n, 1, 3), n->loc);
 	if (!strcmp(f, "lerp")) {
 		rval a = rarg(n, 0, 3), b = rarg(n, 1, 3), t = rarg(n, 2, 3);
 		return rbin('+', a, rbin('*', t, rbin('-', b, a, n->loc), n->loc), n->loc);
@@ -678,7 +678,7 @@ static rval rcall(const vcg_node *n)
 		a = rcast(a, k, n->loc);
 		b = rcast(b, k, n->loc);
 		for (int i = 0; i < k; i++)
-			a.v[i] = powf(a.v[i], b.v[i]);
+			a.v[i] = exp2f(b.v[i] * log2f(fabsf(a.v[i]))); /* as Sony's compiler: pow(0, 0) is not a number */
 		return a;
 	}
 	if (!strcmp(f, "normalize")) {
@@ -706,7 +706,8 @@ static rval rcall(const vcg_node *n)
 		x = rcast(x, k, n->loc);
 		for (int i = 0; i < k; i++) {
 			float t = (x.v[i] - a.v[i]) * (1.0f / (b.v[i] - a.v[i]));
-			t = t < 0 ? 0 : t > 1 ? 1 : t;
+			t = t < 1 ? t : 1;
+			t = t > 0 ? t : 0;
 			x.v[i] = t * t * (3.0f - 2.0f * t);
 		}
 		return x;

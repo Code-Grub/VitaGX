@@ -1,0 +1,16 @@
+// What becomes of a result that is not a number: pow(0, 0) in lighting with
+// a shininess of 0 (vitaGL, Nanosaur). clamp and saturate apply the upper
+// limit first, so it ends as 1, or as the upper limit. pow uses the size of
+// a negative base.
+void main(float4 position, float4 a, float4 out oPos : POSITION, float4 out oColor : COLOR,
+          uniform float4 uMaterial, uniform float uShininess, uniform float uLow)
+{
+	float s = pow(max(a.x, 0.0), uShininess);
+	float4 c;
+	c.x = clamp(a.w + uMaterial.x * s, 0.0, 1.0);
+	c.y = saturate(uMaterial.y * s);
+	c.z = clamp(a.z, uLow, uMaterial.w);
+	c.w = smoothstep(0.0, 1.0, uMaterial.z * pow(a.y, uShininess));
+	oPos = position;
+	oColor = c;
+}

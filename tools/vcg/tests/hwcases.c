@@ -202,6 +202,9 @@ static int shader(const char *path, int seeds, int index)
 		int finite = 1;
 		for (int c = 0; !w->nout && !w->killed && c < 4; c++)
 			finite &= isfinite(w->v[c]);
+		for (int k = 0; k < w->nout; k++)
+			for (int c = 0; c < w->o[k].n; c++)
+				finite &= isfinite(w->o[k].v[c]);
 		if (!finite)
 			continue;
 		pick[n] = s;

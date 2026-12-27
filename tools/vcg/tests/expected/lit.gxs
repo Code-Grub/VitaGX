@@ -50,7 +50,7 @@
 	max.f32 i0.x, i0.xxxx, c0.xxxx skipinv nosched
 	pack.f32.f32 i2.x, (uShininess, uShininess).xxxx skipinv nosched
 	mul.f32 i2.x, _k0.xxxx, i2.xxxx skipinv nosched
-	log.f32.f32 i0.x, i0.x skipinv nosched
+	log.f32.f32 i0.x, i0.x s1mod=2 skipinv nosched
 	mul.f32 i0.x, i2.xxxx, i0.xxxx skipinv nosched
 	exp.f32.f32 i0.x, i0.x skipinv nosched
 	add.f32 i2.x, i2.0000, c0.xxxx skipinv nosched

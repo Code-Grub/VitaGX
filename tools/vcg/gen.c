@@ -121,6 +121,7 @@ typedef struct {
  * whole O_MDP that goes straight to an output) */
 /* O_SEL: lanes of s[0] where the lane's condition holds, else s[1];
  * O_RSQ, O_EXP, O_LOG: like O_RCP (one lane each, base 2 for exp and log);
+ * O_LOGA: log2 of the absolute value.
  * O_SMP: a texture read at a computed coordinate (dst a B_DTEX base).
  * O_LDR: words of a uniform that stays in memory (dst a B_DTEX base).
  * O_IDX: an element of a uniform array that is known when the shader runs:
@@ -131,10 +132,10 @@ typedef struct {
  * move, O_STORE writes an internal register to r registers, O_SPEC waits for
  * texture reads, O_KILL discards (the end of phase 1). */
 enum { O_MOV, O_MUL, O_ADD, O_MIN, O_MAX, O_MAD, O_RCP, O_FRC, O_MDP, O_DP4, O_SEL, O_RSQ, O_EXP, O_LOG, O_SMP,
-       O_TST, O_PMOV, O_STORE, O_SPEC, O_KILL, O_KSOP, O_KOR, O_KTST, O_DSX, O_DSY, O_LDR, O_CLIP, O_IDX, O_U16, O_ADDR };
+       O_TST, O_PMOV, O_STORE, O_SPEC, O_KILL, O_KSOP, O_KOR, O_KTST, O_DSX, O_DSY, O_LDR, O_CLIP, O_IDX, O_U16, O_ADDR, O_LOGA };
 static const char *const op_names[] = { "mov", "mul", "add", "min", "max", "mad", "rcp", "frc", "mdp", "dp4", "sel",
 	                                    "rsq", "exp", "log", "smp", "tst", "pmov", "store", "spec", "kill",
-	                                    "ksop", "kor", "ktst", "dsx", "dsy", "ldr", "clip", "idx", "u16", "addr" };
+	                                    "ksop", "kor", "ktst", "dsx", "dsy", "ldr", "clip", "idx", "u16", "addr", "log" };
 
 #define DST_VOUT (-2) /* dst of an instruction writing a vertex output */
 
@@ -568,8 +569,8 @@ static float fold1(int op, float a, float b, int neg)
 	switch (op) {
 	case O_MUL: return a * b;
 	case O_ADD: return a + b;
-	case O_MIN: return a < b ? a : b;
-	default: return a > b ? a : b;
+	case O_MIN: return fminf(a, b);
+	default: return fmaxf(a, b);
 	}
 }
 
@@ -654,6 +655,7 @@ static float fold_un(int op, float x)
 	case O_RCP: return 1.0f / x;
 	case O_RSQ: return 1.0f / sqrtf(x);
 	case O_EXP: return exp2f(x);
+	case O_LOGA: return log2f(fabsf(x));
 	default: return log2f(x);
 	}
 }
@@ -697,6 +699,14 @@ static val vunary(int op, val v, vcg_loc loc)
 		if (v.c[i].base >= 0)
 			r.c[i].base = t;
 	return r;
+}
+
+/* clamp: max(min(v, high), low), as Cg defines it and Sony's compiler does.
+ * The order decides what becomes of a v that is not a number: the upper
+ * limit. vitaGL's lighting gives that for a shininess of 0 (run 81). */
+static val limit(val v, val low, val high, vcg_loc loc)
+{
+	return binop(O_MAX, binop(O_MIN, v, high, 0, loc), low, 0, loc);
 }
 
 /* a / b; a constant b folds into a multiply, otherwise a * rcp(b) */
@@ -2448,14 +2458,12 @@ static val call(const vcg_node *n)
 	if (!strcmp(f, "saturate")) {
 		nargs(n, 1);
 		val v = arg(n, 0);
-		v = binop(O_MAX, v, vconst(0, v.n), 0, n->loc);
-		return binop(O_MIN, v, vconst(1, v.n), 0, n->loc);
+		return limit(v, vconst(0, v.n), vconst(1, v.n), n->loc);
 	}
 	if (!strcmp(f, "clamp")) {
 		nargs(n, 3);
 		val low = arg(n, 1), v = arg(n, 0);
-		v = binop(O_MAX, v, low, 0, n->loc);
-		return binop(O_MIN, v, arg(n, 2), 0, n->loc);
+		return limit(v, low, arg(n, 2), n->loc);
 	}
 	if (!strcmp(f, "mul")) {
 		nargs(n, 2);
@@ -2593,7 +2601,7 @@ static val call(const vcg_node *n)
 		return binop(O_MUL, v, vconst(0.693147181f, v.n), 0, n->loc);
 	}
 	if (!strcmp(f, "pow")) {
-		/* exp2(y * log2(x)) */
+		/* exp2(y * log2(|x|)), as Sony's compiler */
 		nargs(n, 2);
 		val x = arg(n, 0), y = arg(n, 1);
 		int k = x.n > y.n ? x.n : y.n;
@@ -2601,7 +2609,7 @@ static val call(const vcg_node *n)
 			return bcast(x, k, n->loc);
 		if (all_const(&y) && all_equal_const(&y, 2.0f))
 			return binop(O_MUL, x, x, 0, n->loc);
-		return vunary(O_EXP, binop(O_MUL, y, vunary(O_LOG, x, n->loc), 0, n->loc), n->loc);
+		return vunary(O_EXP, binop(O_MUL, y, vunary(O_LOGA, x, n->loc), 0, n->loc), n->loc);
 	}
 	if (!strcmp(f, "abs")) {
 		/* max(-x, x): s1mod=1 negates src1 (hardware run 6) */
@@ -2659,7 +2667,7 @@ static val call(const vcg_node *n)
 		val a = arg(n, 0), b = arg(n, 1), x = arg(n, 2);
 		val range = binop(O_ADD, a, b, 1, n->loc);
 		val t = vdiv(binop(O_ADD, a, x, 1, n->loc), range, n->loc);
-		t = binop(O_MIN, binop(O_MAX, t, vconst(0, t.n), 0, n->loc), vconst(1, t.n), 0, n->loc);
+		t = limit(t, vconst(0, t.n), vconst(1, t.n), n->loc);
 		val k = binop(O_ADD, binop(O_MUL, t, vconst(-2, t.n), 0, n->loc), vconst(3, t.n), 0, n->loc);
 		return binop(O_MUL, binop(O_MUL, t, t, 0, n->loc), k, 0, n->loc);
 	}
@@ -3911,6 +3919,7 @@ static void legal_op(const irop *o, int idx)
 	case O_RSQ:
 	case O_EXP:
 	case O_LOG:
+	case O_LOGA:
 		legal_rcp(o);
 		return;
 	case O_IDX:
@@ -4202,7 +4211,7 @@ static void inst_text(char *o, size_t ol, const irop *e)
 		snprintf(o, ol, "kill");
 		return;
 	}
-	if (e->op == O_RCP || e->op == O_RSQ || e->op == O_EXP || e->op == O_LOG) {
+	if (e->op == O_RCP || e->op == O_RSQ || e->op == O_EXP || e->op == O_LOG || e->op == O_LOGA) {
 		int l = 0, b, ch;
 		while (!(e->mask >> l & 1))
 			l++;
@@ -4215,7 +4224,7 @@ static void inst_text(char *o, size_t ol, const irop *e)
 			reg_off(r, sizeof(r), b, ch & ~1);
 			snprintf(s1, sizeof(s1), "%s.%c", r, "xy"[ch & 1]);
 		}
-		snprintf(o, ol, "%s.f32.f32 %s.%s, %s", op_names[e->op], d, m, s1);
+		snprintf(o, ol, "%s.f32.f32 %s.%s, %s%s", op_names[e->op], d, m, s1, e->op == O_LOGA ? " s1mod=2" : "");
 		return;
 	}
 	if (e->op == O_DSX || e->op == O_DSY) {
