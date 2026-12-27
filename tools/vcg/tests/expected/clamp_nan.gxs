@@ -14,24 +14,21 @@
 	log.f32.f32 i0.x, i0.x s1mod=2 skipinv nosched
 	mul.f32 i0.x, uShininess.xxxx, i0.xxxx skipinv nosched
 	exp.f32.f32 i0.x, i0.x skipinv nosched
-	mul.f32 i0.y, uMaterial.xxxx, i0.xxxx skipinv nosched
-	add.f32 i0.y, a.wwww, i0.yyyy skipinv nosched
-	min.f32 i0.y, i0.1111, i0.yyyy skipinv nosched
+	mad2.f32 i0.y, i0.xxxx, uMaterial.xxxx, a+2.yyyy skipinv nosched
+	min.f32 i0.y, i0.yyyy, c1.yyyy skipinv nosched
 	max.f32 i0.y, i0.yyyy, c0.xxxx skipinv nosched
 	mul.f32 i0.x, uMaterial.yyyy, i0.xxxx skipinv nosched
-	min.f32 i0.x, i0.1111, i0.xxxx skipinv nosched
+	min.f32 i0.x, i0.xxxx, c1.yyyy skipinv nosched
 	max.f32 i0.x, i0.xxxx, c0.xxxx skipinv nosched
-	pack.f32.f32 i0.z, (a, a+2).zzzz skipinv nosched
-	min.f32 i0.z, uMaterial.wwww, i0.zzzz skipinv nosched
-	max.f32 i0.z, uLow.xxxx, i0.zzzz skipinv nosched
+	min.f32 i0.z, a.zzzz, uMaterial+2.yyyy skipinv nosched
+	max.f32 i0.z, i0.zzzz, uLow.xxxx skipinv nosched
 	log.f32.f32 i0.w, a.y s1mod=2 skipinv nosched
 	mul.f32 i0.w, uShininess.xxxx, i0.wwww skipinv nosched
 	exp.f32.f32 i0.w, i0.w skipinv nosched
 	mul.f32 i0.w, uMaterial.zzzz, i0.wwww skipinv nosched
-	min.f32 i0.w, i0.1111, i0.wwww skipinv nosched
+	min.f32 i0.w, i0.wwww, c1.yyyy skipinv nosched
 	max.f32 i0.w, i0.wwww, c0.xxxx skipinv nosched
-	mul.f32 i1.x, _k0.xxxx, i0.wwww skipinv nosched
-	add.f32 i1.x, _k1.xxxx, i1.xxxx skipinv nosched
+	mad2.f32 i1.x, i0.wwww, _k0.xxxx, _k1.xxxx skipinv nosched
 	mul.f32 i0.w, i0.wwww, i0.wwww skipinv nosched
 	mul.f32 i0.w, i0.wwww, i1.xxxx skipinv nosched
 	pack.f32.f32 i1.x, (i0, #0).yyyy skipinv nosched

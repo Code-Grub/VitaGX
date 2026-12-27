@@ -6,8 +6,7 @@
 .primary
 	phas imm wait_cond=7
 	nop nosched
-	pack.f32.f32 i0.xyz, (_texel0, _texel0+2).xyzz skipinv nosched
-	mul.f32 i0.xyz, alpha.xxxx, i0.xyzw skipinv nosched
+	mul.f32 i0.xyz, _texel0.xyzz, alpha.xxxx skipinv nosched
 	add.f32 i1.w, i1.1111, c0.xxxx skipinv nosched
 	pack.f32.f32 i1.xyz, (i0, #0).xyzz skipinv
 	pack.f16.f32 out.xyzw, (i1, #0).xyzw skipinv

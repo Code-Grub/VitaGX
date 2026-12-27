@@ -118,7 +118,9 @@ hwcases cases.bin 24 mine_v.cg mine_f.cg
 
 and copy `cases.bin` to `ux0:data/vgx/VGXQ00001/`. It passes over shaders
 with more than four textures or six texture coordinates, and inputs whose
-answer hangs on rounding.
+answer hangs on rounding. Leave out shaders that read cube maps or write clip
+distances, which the app has no way to check (`cube.cg`, `clip_v.cg`): the
+vitaGL app draws both.
 
 - **Run 51** failed 27 of 45, all the app's doing: the GPU clamps color
   inputs from 0 to 1, and points need GXM's point mode, which vgx now sets.

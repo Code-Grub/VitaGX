@@ -400,7 +400,9 @@ SDL's point size).
    cost nothing; arithmetic appends an op to a straight-line list.
    Constants fold.
 4. **Clean up:** dead ops go; a `mul` used once by an `add` becomes `mad`
-   when every source fits it.
+   (vertex shaders: when every source fits it). In pixel shaders the same
+   goes for `(x + k) * c` with constants, and a minus or an `abs` goes into
+   the instruction that reads the value.
 5. **Legalise** each op for the operand rules below, moving values into a
    fresh internal register where they don't fit.
 6. **Allocate** every temporary to `i0`-`i2` (linear scan; single values
@@ -443,8 +445,28 @@ Copied from what Sony's compiler does in the sample shaders (marked
 - `mad` always carries `rpt_mode=3`.
 
 From the hardware runs (docs/testing.md): an f32 src2 of `mul`/`add`/...
-that is not an internal register only has `.x` and `.y`, so vcg always puts
-src2 in `i0`-`i3` (or a constant from the built-in table).
+that is not an internal register only has `.x` and `.y`. Pixel shaders read it
+from there when its lanes are within one such pair, which every single value
+is. Everything else, and in vertex shaders all of it, goes into `i0`-`i2`
+first (or comes from the built-in constant table).
+
+### Compact pixel shaders
+
+How fast a pixel shader runs is mostly how many instructions it has. A full
+game (Jazz2, hardware run 86) ran a third slower than on Sony's compiler
+until vcg used these, all of them forms Sony's compiler writes:
+
+| Form | Used for |
+|---|---|
+| `mad2.f32`, three sources from anywhere (the first not from uniforms) | `a * b + c`, `x * 2 - 1`, `(x + k) * c` |
+| `dp3.f32`, `dp4.f32` | `dot`, `length`, `normalize`; two lanes as `iN.xy1` and `.xy00` |
+| `s1mod=2` and `3`, `s0abs` | `abs(x)` and `-abs(x)` |
+| `c1.yyyy` (1.0) and `c4.xxxx` (2.0) as src2 | `1 - x`, `x * 2` |
+| Results written to `r` registers, two lanes at a time | texture coordinates, values kept across a texture read |
+
+A repeated calculation is done once, looking back 128 operations. Not done
+yet: maths on uniforms alone once per draw (Sony's secondary program), `half`
+at half precision, and four comparisons in one instruction.
 
 vcg's own choices, all confirmed by hardware run 6 (16 of 16 passed, every
 pixel within 1 step except test 12's streaks, which come from scheduling):

@@ -10,15 +10,11 @@
 .primary
 	phas imm wait_cond=1
 	nop nosched
-	pack.f32.f32 i0.x, (c, c+2).xxxx skipinv nosched
-	add.f32 i0.x, u.xxxx, i0.xxxx s1mod=1 skipinv nosched
-	pack.f32.f32 i1.xyzw, (c, c+2).xyzw skipinv nosched
-	mul.f32 i1.xyzw, i1.2222, i1.xyzw skipinv nosched
-	pack.f32.f32 i0.y, (t, t).xxxx skipinv nosched
-	add.f32 i0.y, t.yyyy, i0.yyyy skipinv nosched
+	add.f32 i0.x, u.xxxx, c.xxxx s1mod=1 skipinv nosched
+	mul.f32 i1.xyzw, c.xyzw, c4.xxxx skipinv nosched
+	add.f32 i0.y, t.xxxx, t.yyyy skipinv nosched
 	add.f32 i0.y, i0.1111, i0.yyyy s1mod=1 skipinv nosched
-	pack.f32.f32 i0.z, (c, c+2).zzzz skipinv nosched
-	add.f32 i0.z, u.yyyy, i0.zzzz s1mod=1 skipinv nosched
+	add.f32 i0.z, u.yyyy, c+2.xxxx s1mod=1 skipinv nosched
 	pack.f32.f32 i2.xyzw, (c, c+2).xyzw skipinv nosched
 	tst.sub.f32 p0, i0, c0 dest_ext sign_test=2 zero_test=2 crcomb_and dest_bank=1 skipinv u54=1
 	p0 mov.f32 i2.xyzw, i1.xyzw skipinv nosched

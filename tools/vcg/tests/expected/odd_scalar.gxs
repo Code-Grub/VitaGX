@@ -8,6 +8,6 @@
 	phas imm wait_cond=7
 	nop nosched
 	pack.f32.f32 i0.xyzw, (v, v+2).xyzw skipinv nosched
-	mul.f32 i0.xyzw, uPower.xxxx, i0.xyzw skipinv nosched
-	add.f32 i0.xyzw, uFade[0].xyzx, i0.xyzw skipinv
+	pack.f32.f32 i1.xyzw, (uFade[0], uFade[0]+2).xyzx skipinv nosched
+	mad.f32 i0.xyzw, i0.xyzw, uPower.xxxx, i1.xyzw rpt_mode=3 skipinv
 	pack.f16.f32 out.xyzw, (i0, #0).xyzw skipinv

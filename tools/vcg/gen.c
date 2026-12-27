@@ -3499,7 +3499,33 @@ static void fold_ops(void)
 			a->s[1] = y;
 			a->s[2] = c;
 			m->live = 0;
-			/* the texts of both are one place in the source now */
+		}
+		/* (x + k) * c with constants k and c is x * c + k * c, one mad, as
+		 * Sony writes it */
+		for (int side = 0; side < 2 && a->op == O_MUL; side++) {
+			const val av = a->s[side], c = a->s[1 - side];
+			int t = one_base(&av, a->mask), k = 0;
+			if (t < 0 || G.b[t].kind != B_TEMP || uses[t] != av.n || !by[t] || G.ops[by[t] - 1].op != O_ADD || !all_const(&c))
+				continue;
+			const irop *m = &G.ops[by[t] - 1];
+			while (k < 2 && !all_const(&m->s[k]))
+				k++;
+			if (k == 2)
+				continue;
+			val x = m->s[1 - k], w = c;
+			x.n = av.n;
+			for (int l = 0; l < av.n; l++) {
+				x.c[l] = m->s[1 - k].c[av.c[l].ch];
+				w.c[l].k = m->s[k].c[av.c[l].ch].k * c.c[l].k;
+			}
+			a->op = O_MAD;
+			/* the add may negate its first source; the mul its first */
+			a->neg2 = (m->neg && k == 0) ^ a->neg;
+			a->neg ^= m->neg && k == 1;
+			a->s[0] = x;
+			a->s[1] = c;
+			a->s[2] = w;
+			G.ops[by[t] - 1].live = 0;
 		}
 	}
 	for (int i = 0; i < G.nops; i++) {
@@ -4054,11 +4080,17 @@ static int moves(const val *v, unsigned m)
 static int in_i(const val *v, unsigned m) { return is_temp_val(v, m) && table_swz(v, m, 32) >= 0; }
 static int mad_src1_ok(const val *v, unsigned m)
 {
-	int k = 1;
+	/* constants: one for all lanes, or a different one for each from x on, so
+	 * that the literal is read as .xxxx or in order */
+	int k = 1, same = 1, differ = (m & (m + 1)) == 0;
 	for (int l = 0; l < 4; l++)
-		if (m >> l & 1)
-			k &= v->c[l].base < 0;
-	return k || (one_base(v, m) >= 0 && table_swz(v, m, 32) >= 0);
+		for (int j = 0; j <= l; j++)
+			if ((m >> l & 1) && (m >> j & 1)) {
+				k &= v->c[l].base < 0;
+				same &= v->c[l].k == v->c[j].k;
+				differ &= j == l || v->c[l].k != v->c[j].k;
+			}
+	return (k && (same || differ)) || (one_base(v, m) >= 0 && table_swz(v, m, 32) >= 0);
 }
 
 static void legal_mad(const irop *o)
@@ -4568,6 +4600,42 @@ static void legal_op(const irop *o, int idx)
 	}
 }
 
+/* Three or four values kept in r registers, worked out two at a time, each
+ * pair straight into its registers (Sony: add.f32 r0.xy, r0.xyzw, pa2.xyzw;
+ * add.f32 r2.xy, pa4.xy00, r2.xyzw), when no source has to be moved for it. */
+static int legal_halves(const irop *o)
+{
+	int mad = o->op == O_MAD, ns = mad ? 3 : 2;
+	irop h[2];
+	if (G.is_vertex || (!mad && o->op != O_MUL && o->op != O_ADD && o->op != O_MIN && o->op != O_MAX))
+		return 0;
+	for (int p = 0; p < 2; p++) {
+		h[p] = *o;
+		h[p].mask = o->mask >> (2 * p) & 3;
+		h[p].off = p;
+		if (h[p].mask != 1 && h[p].mask != 3)
+			return 0;
+		for (int k = 0; k < ns; k++) {
+			val v = vconst(0, 2);
+			for (int l = 0; l < 2; l++)
+				v.c[l] = o->s[k].c[2 * p + (h[p].mask >> l & 1 ? l : 0)];
+			if (mad ? !mad2_ok(&v, h[p].mask, k) : k == 0 ? one_base(&v, h[p].mask) < 0 : !src2_ok(&v, h[p].mask))
+				return 0;
+			h[p].s[k] = v;
+		}
+	}
+	for (int p = 0; p < 2; p++) {
+		irop *e = emit_op(o->op, o->dst, h[p].mask, o->loc);
+		*e = h[p];
+		e->live = 1;
+		e->form = mad;
+		for (int k = 0; k < ns; k++)
+			if (one_base(&e->s[k], e->mask) < 0 && const_src2(&e->s[k], e->mask) < 0)
+				literalize(&e->s[k], e->mask, o->loc);
+	}
+	return 1;
+}
+
 /* an op whose result was moved to r registers: computed into an internal
  * register, then stored */
 static void legal_top(const irop *o, int idx)
@@ -4576,6 +4644,8 @@ static void legal_top(const irop *o, int idx)
 	int straight = !G.is_vertex && !(o->mask & ~3u) &&
 	               (o->op == O_MUL || o->op == O_ADD || o->op == O_MIN || o->op == O_MAX || o->op == O_MAD || o->op == O_DP ||
 	                o->op == O_FRC || o->op == O_RCP || o->op == O_RSQ || o->op == O_EXP || o->op == O_LOG || o->op == O_LOGA);
+	if (o->dst >= 0 && G.b[o->dst].kind == B_SPILL && !straight && legal_halves(o))
+		return;
 	if (o->dst >= 0 && G.b[o->dst].kind == B_SPILL && !straight) {
 		irop c = *o;
 		c.dst = new_base(B_TEMP, G.b[o->dst].n, NULL, o->loc);
@@ -4706,7 +4776,7 @@ static void inst_text(char *o, size_t ol, const irop *e)
 	if (e->dst < 0)
 		snprintf(d, sizeof(d), "out");
 	else if (in_r(e->dst))
-		snprintf(d, sizeof(d), "r%d", G.b[e->dst].reg);
+		snprintf(d, sizeof(d), "r%d", G.b[e->dst].reg + 2 * (e->op != O_SMP && e->op != O_LDR ? e->off : 0));
 	else
 		snprintf(d, sizeof(d), "i%d", G.b[e->dst].reg);
 	if (e->op == O_MOV) {
@@ -5722,14 +5792,69 @@ static int pick_victim(int nb0, int bad, const val *out)
  * (hardware run 67). One that needed more room moves everything. */
 static void spill(int v, int *spilled, int nb0, const val *out, int attempt)
 {
-	int *lane = table(13);
-	for (int n = 0; v >= 0; n++) {
-		spilled[v] = 1;
-		G.b[v].kind = B_SPILL; /* the next attempt sets it again */
-		if (G.maxb == SOMEB && (attempt < 8 || n >= 2 * attempt))
-			return;
-		int bad = alloc_try(out, 0, lane);
-		v = bad < 0 ? -1 : pick_victim(nb0, bad, out);
+	int most = G.maxb != SOMEB ? G.maxb : attempt < 8 ? 1 : 2 * attempt + 1;
+	spilled[v] = 1;
+	G.b[v].kind = B_SPILL; /* the next attempt sets it again */
+	if (most == 1)
+		return;
+	/* what alloc_try and pick_victim would find one after the other, in one
+	 * pass over the program */
+	int *last = table(13), *def = table(11), *use = table(12), *has = table(28), own[NIREG];
+	CLEAR(has);
+	for (int t = 0; t < G.nb; t++)
+		last[t] = def[t] = use[t] = -1;
+	for (int r = 0; r < NIREG; r++)
+		own[r] = -1;
+	for (int i = 0; i < nF; i++) {
+		unsigned rm = F[i].op == O_DP4 || F[i].op == O_DP ? 0xfu : F[i].mask;
+		if (F[i].dst >= 0 && def[F[i].dst] < 0)
+			def[F[i].dst] = i;
+		for (int k = 0; k < 3; k++)
+			for (int j = 0; j < F[i].s[k].n && j < 4; j++)
+				if (F[i].s[k].c[j].base >= 0) {
+					use[F[i].s[k].c[j].base] = i;
+					if ((rm >> j & 1) && (F[i].op == O_MAD || k < 2))
+						last[F[i].s[k].c[j].base] = i;
+				}
+	}
+	for (int j = 0; out && j < out->n; j++)
+		if (out->c[j].base >= 0)
+			last[out->c[j].base] = use[out->c[j].base] = nF;
+	for (int i = 0, n = 1; i < nF; i++) {
+		int t = F[i].dst, read = F[i].op == O_SMP || F[i].op == O_LDR;
+		for (int r = 0; r < NIREG; r++)
+			if (own[r] >= 0 && last[own[r]] <= i && own[r] != t)
+				own[r] = -1;
+		for (;;) {
+			int full = 1, across = 0, w = -1;
+			for (int r = 0; r < NIREG; r++) {
+				full &= own[r] >= 0;
+				across |= read && own[r] >= 0 && last[own[r]] > i;
+			}
+			if (!across && !(full && t >= 0 && G.b[t].kind == B_TEMP && !has[t]))
+				break;
+			for (int r = 0; r < NIREG; r++) {
+				int o = own[r];
+				if (o < 0 || o >= nb0 || def[o] >= i || use[o] <= i)
+					continue;
+				if (w < 0 || use[o] - def[o] > use[own[w]] - def[own[w]] ||
+				    (use[o] - def[o] == use[own[w]] - def[own[w]] && o < own[w]))
+					w = r;
+			}
+			if (w < 0 || n++ == most)
+				return;
+			spilled[own[w]] = 1;
+			G.b[own[w]].kind = B_SPILL;
+			own[w] = -1;
+		}
+		if (t < 0 || G.b[t].kind != B_TEMP || has[t])
+			continue;
+		has[t] = 1;
+		for (int r = 0; r < NIREG; r++)
+			if (own[r] < 0) {
+				own[r] = last[t] < 0 ? -1 : t;
+				break;
+			}
 	}
 }
 
@@ -6726,6 +6851,14 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 	room_for_code();
 	memcpy(bsave, G.b, sizeof(base) * (size_t)nb0);
 	CLEAR(spilled);
+	/* a coordinate worked out for one texture read goes straight to the r
+	 * registers it is read from */
+	for (int i = 0; i < G.nops; i++) {
+		const val *c = &G.ops[i].s[0];
+		int b = c->n == 2 && G.ops[i].live && G.ops[i].op == O_SMP ? one_base(c, 3) : -1;
+		if (b >= 0 && G.b[b].kind == B_TEMP && c->c[0].ch == 0 && c->c[1].ch == 1 && G.b[b].n == 2 && uses_of(b) == 2)
+			spilled[b] = 1;
+	}
 	val out0 = out, outsrc = out;
 	for (int attempt = 0;; attempt++) {
 		G.nb = nb0;
@@ -6996,7 +7129,9 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 		vcg_warn_mute(1);
 		if (g_why == WHY_SIZE && a.more < 2)
 			a.more++;
-		else if (g_why == WHY_REGS && !a.tight)
+		else if (g_why == WHY_REGS && !a.tight && a.more < 2)
+			/* not for the very largest: it never helped one, and trying took
+			 * most of the 17 s the Vita spent on a shader that doesn't fit */
 			a.tight = 1;
 		else if (g_why == WHY_ORDER && a.tight == 1)
 			a.tight = 2;

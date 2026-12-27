@@ -10,38 +10,27 @@
 .primary
 	phas imm wait_cond=7
 	nop nosched
-	pack.f32.f32 i0.x, (uMode, uMode).xxxx skipinv nosched
-	add.f32 i0.x, i0.1111, i0.xxxx s1mod=1 skipinv nosched
-	mov.f32 r0.x, i0.xxxx skipinv nosched
-	mul.f32 i0.xyzw, v.xyzw, c12.xxxx skipinv nosched
-	mov.f32 r2.xy, i0.xyzw skipinv nosched
-	mov.f32 r4.xy, i0.zwzw skipinv nosched
-	pack.f32.f32 i0.x, (uMode, uMode).xxxx skipinv nosched
-	add.f32 i0.x, _k0.xxxx, i0.xxxx s1mod=1 skipinv nosched
-	pack.f32.f32 i1.xy, (v, v+2).xyyy skipinv nosched
-	pack.f32.f32 i2.xy, (uCell, uCell).xyyy skipinv nosched
-	tst.sub.f32 p0, i0, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 skipinv u54=1
-	p0 mov.f32 i1.xy, i2.xyzw skipinv nosched
-	pack.f32.f32 i0.xy, (i1, #0).xyyy skipinv nosched
-	pack.f32.f32 i0.zw, (v, v+2).zzzw skipinv nosched
-	pack.f32.f32 i1.xyzw, (r2, r4).xyzw skipinv nosched
-	tst.sub.f32 p1, r0, c0 dest_ext zero_test=1 crcomb_and dest_bank=1 skipinv u54=1
-	p1 mov.f32 i0.xyzw, i1.xyzw skipinv nosched
-	add.f32 i1.x, i1.hhhh, c0.xxxx skipinv nosched
-	pack.f32.f32 i1.y, (_k1, _k1).xxxx skipinv nosched
-	pack.f32.f32 i1.z, (uMode, uMode).xxxx skipinv nosched
-	tst.sub.f32 p0, i1, c0 dest_ext s2vscomp sign_test=1 zero_test=2 crcomb_and chan_cc=2 dest_bank=1 skipinv u54=1
-	p0 mov.f32 i1.x, i1.yyyy skipinv nosched
-	add.f32 i1.x, uMode.xxxx, i1.xxxx skipinv nosched
-	mul.f32 i1.x, i1.xxxx, c12.xxxx skipinv nosched
-	add.f32 i1.y, i1.xxxx, c0.xxxx s1mod=1 skipinv nosched
-	frc.f32 i1.y, i1.yyyy, i1.yyyy skipinv nosched
-	add.f32 i1.y, i1.xxxx, i1.yyyy skipinv nosched
-	frc.f32 i1.z, i1.xxxx, i1.xxxx skipinv nosched
-	add.f32 i1.z, i1.zzzz, i1.xxxx s1mod=1 skipinv nosched
-	tst.sub.f32 p1, i1, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 skipinv u54=1
-	p1 mov.f32 i1.z, i1.yyyy skipinv nosched
-	mul.f32 i1.x, i1.2222, i1.zzzz skipinv nosched
-	pack.f32.f32 i1.y, (uMode, uMode).xxxx skipinv nosched
-	add.f32 i1.x, i1.xxxx, i1.yyyy s1mod=1 skipinv
-	add.f16 out.xyzw, i0.xyzw, i1.xxxx skipinv
+	add.f32 i0.x, uMode.1111, uMode.xxxx s1mod=1 skipinv nosched
+	mul.f32 i1.xyzw, v.xyzw, c12.xxxx skipinv nosched
+	add.f32 i0.y, _k0.xxxx, uMode.xxxx s1mod=1 skipinv nosched
+	pack.f32.f32 i2.xy, (v, v+2).xyyy skipinv nosched
+	tst.sub.f32 p0, i0, c0 dest_ext s2vscomp sign_test=2 zero_test=1 chan_cc=1 dest_bank=1 skipinv u54=1
+	p0 mov.f32 i2.xy, uCell.xyzw skipinv nosched
+	pack.f32.f32 i2.zw, (v, v+2).zzzw skipinv nosched
+	tst.sub.f32 p1, i0, c0 dest_ext zero_test=1 crcomb_and dest_bank=1 skipinv u54=1
+	p1 mov.f32 i2.xyzw, i1.xyzw skipinv nosched
+	add.f32 i0.x, i0.hhhh, c0.xxxx skipinv nosched
+	pack.f32.f32 i0.y, (_k1, _k1).xxxx skipinv nosched
+	tst.sub.f32 p0, uMode, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 skipinv u54=1
+	p0 mov.f32 i0.x, i0.yyyy skipinv nosched
+	add.f32 i0.x, uMode.xxxx, i0.xxxx skipinv nosched
+	mul.f32 i0.x, i0.xxxx, c12.xxxx skipinv nosched
+	add.f32 i0.y, i0.xxxx, c0.xxxx s1mod=1 skipinv nosched
+	frc.f32 i0.y, i0.yyyy, i0.yyyy skipinv nosched
+	add.f32 i0.y, i0.xxxx, i0.yyyy skipinv nosched
+	frc.f32 i0.z, i0.xxxx, i0.xxxx skipinv nosched
+	add.f32 i0.z, i0.zzzz, i0.xxxx s1mod=1 skipinv nosched
+	tst.sub.f32 p1, i0, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 skipinv u54=1
+	p1 mov.f32 i0.z, i0.yyyy skipinv nosched
+	mad2.f32 i0.x, i0.zzzz, c4.xxxx, uMode.xxxx s1mod=1 skipinv
+	add.f16 out.xyzw, i2.xyzw, i0.xxxx skipinv

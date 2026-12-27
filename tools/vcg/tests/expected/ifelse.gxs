@@ -8,8 +8,7 @@
 .primary
 	phas imm wait_cond=7
 	nop nosched
-	pack.f32.f32 i0.x, (vTex, vTex).xxxx skipinv nosched
-	add.f32 i0.x, vTex.yyyy, i0.xxxx s1mod=1 skipinv nosched
+	add.f32 i0.x, vTex.yyyy, vTex.xxxx s1mod=1 skipinv nosched
 	pack.f32.f32 i1.xy, (uB, uB+2).yxxx skipinv nosched
 	pack.f32.f32 i1.zw, (vColor, vColor+2).zzzw skipinv nosched
 	pack.f32.f32 i2.xyzw, (uA, uA+2).xyzw skipinv nosched

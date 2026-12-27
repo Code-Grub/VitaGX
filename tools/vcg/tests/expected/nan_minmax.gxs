@@ -9,8 +9,7 @@
 	log.f32.f32 i0.x, u.y skipinv nosched
 	mul.f32 i0.x, u.xxxx, i0.xxxx skipinv nosched
 	exp.f32.f32 i0.x, i0.x skipinv nosched
-	pack.f32.f32 i0.y, (k, k+2).yyyy skipinv nosched
-	add.f32 i0.y, u.zzzz, i0.yyyy skipinv nosched
+	add.f32 i0.y, k.yyyy, u+2.xxxx skipinv nosched
 	min.f32 i0.z, i0.xxxx, i0.yyyy skipinv nosched
 	max.f32 i0.w, i0.xxxx, i0.yyyy skipinv nosched
 	min.f32 i1.x, k.xxxx, i0.xxxx skipinv nosched

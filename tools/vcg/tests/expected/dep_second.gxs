@@ -5,21 +5,16 @@
 .sampler over dependent
 .literal _k0 0.699999988 0
 .literal _k1 0.100000001 0
+.literal _k2 0.5 0
 .input fetch=texcoord0 sampler=base format=f32 texel=_texel0
 
 .primary
 	phas imm wait_cond=7
-	nop nosched
-	mul.f32 i0.xyzw, _texel0.xyzw, c12.xxxx nosched
-	mov.f32 r0.xy, i0.xyzw nosched
-	mov.f32 r2.xy, i0.zwzw nosched
-	pack.f32.f32 i0.xy, (_texel0, _texel0+2).xyyy nosched
-	mul.f32 i0.xy, _k0.xxxx, i0.xyzw nosched
-	add.f32 i0.xy, _k1.xxxx, i0.xyzw nosched
-	mov.f32 r8.xy, i0.xyzw
-	smp2d.f32 r4, r8, over, #0
+	mad2.f32 r0.xy, _texel0.xyzw, _k0.xxxx, _k1.xxxx
+	smp2d.f32 r2, r0, over, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched
-	mul.f32 i0.xyzw, r4.xyzw, c12.xxxx skipinv nosched
-	pack.f32.f32 i1.xyzw, (r0, r2).xyzw skipinv
-	add.f16 out.xyzw, i1.xyzw, i0.xyzw skipinv
+	mul.f32 i0.xyzw, r2.xyzw, c12.xxxx skipinv nosched
+	pack.f32.f32 i1.xyzw, (_texel0, _texel0+2).xyzw skipinv nosched
+	mad.f32 i0.xyzw, i1.xyzw, _k2.xxxx, i0.xyzw rpt_mode=3 skipinv
+	pack.f16.f32 out.xyzw, (i0, #0).xyzw skipinv

@@ -11,8 +11,7 @@
 .primary
 	phas imm wait_cond=7
 	nop nosched
-	pack.f32.f32 i0.x, (uPick, uPick).xxxx skipinv nosched
-	mul.f32 i0.x, _k0.xxxx, i0.xxxx skipinv nosched
+	mul.f32 i0.x, _k0.xxxx, uPick.xxxx skipinv nosched
 	add.f32 i1.x, i0.xxxx, c0.xxxx s1mod=1 skipinv nosched
 	frc.f32 i1.x, i1.xxxx, i1.xxxx skipinv nosched
 	add.f32 i1.x, i0.xxxx, i1.xxxx skipinv nosched
@@ -21,8 +20,7 @@
 	tst.sub.f32 p0, i0, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 skipinv u54=1
 	p0 mov.f32 i2.x, i1.xxxx skipinv nosched
 	mov.f32 r0.x, i2.xxxx skipinv nosched
-	pack.f32.f32 i0.x, (r0, r0).xxxx skipinv nosched
-	min.f32 i0.x, _k1.xxxx, i0.xxxx skipinv nosched
+	min.f32 i0.x, _k1.xxxx, r0.xxxx skipinv nosched
 	max.f32 i0.x, i0.xxxx, c0.xxxx skipinv nosched
 	mul.f32 i0.x, _k2.xxxx, i0.xxxx skipinv nosched
 	pack.u16.f32 r2.x, (i0, #0).xxxx skipinv nosched
@@ -30,112 +28,72 @@
 	load r4, lights[0] 1 at r2 skipinv
 	load r6, lights[2] 4 at r2 skipinv
 	load r10, lights[6] 3 at r2 skipinv
-	load r14, lights[10] 2 at r2 skipinv
-	load r16, lights[14] 3 at r2 skipinv
-	load r20, lights[18] 3 at r2 skipinv
-	load r24, lights[22] 3 at r2 skipinv
-	load r28, lights[28] 1 at r2 skipinv
+	load r14, lights[9] 1 at r2 skipinv
+	load r16, lights[10] 2 at r2 skipinv
+	load r18, lights[14] 3 at r2 skipinv
+	load r22, lights[18] 3 at r2 skipinv
+	load r26, lights[22] 3 at r2 skipinv
+	load r30, lights[28] 1 at r2 skipinv
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched
 	pack.f32.f32 i0.xyz, (v, v+2).xyzz skipinv nosched
 	add.f32 i0.xyz, r10.xyzz, i0.xyzw s1mod=1 skipinv nosched
-	mul.f32 i1.xyz, r16.xyzz, i0.xyzw skipinv nosched
-	add.f32 i2.x, i1.xxxx, i1.yyyy skipinv nosched
-	add.f32 i1.x, i2.xxxx, i1.zzzz skipinv nosched
-	mov.f32 r2.x, i1.xxxx skipinv nosched
-	mul.f32 i1.xyz, r20.xyzz, i0.xyzw skipinv nosched
-	add.f32 i2.x, i1.xxxx, i1.yyyy skipinv nosched
-	add.f32 i1.x, i2.xxxx, i1.zzzz skipinv nosched
-	mov.f32 r10.x, i1.xxxx skipinv nosched
-	mul.f32 i0.xyz, r24.xyzz, i0.xyzw skipinv nosched
-	add.f32 i1.x, i0.xxxx, i0.yyyy skipinv nosched
-	add.f32 i0.x, i1.xxxx, i0.zzzz skipinv nosched
-	pack.f32.f32 i1.xyz, (r4, r4).xxxx skipinv nosched
+	dp3.f32 r2.x, i0.xyz, r18.xyzz rpt_mode=3 skipinv nosched
+	dp3.f32 r10.x, i0.xyz, r22.xyzz rpt_mode=3 skipinv nosched
+	dp3.f32 i0.x, i0.xyz, r26.xyzz rpt_mode=3 skipinv nosched
+	mul.f32 i1.xyz, r6.xyzz, r30.xxxx skipinv nosched
 	pack.f32.f32 i2.x, (r2, r2).xxxx skipinv nosched
 	pack.f32.f32 i2.y, (r10, r10).xxxx skipinv nosched
 	pack.f32.f32 i2.z, (i0, #0).xxxx skipinv nosched
-	mul.f32 i0.xyz, i2.xyzz, i1.xyzw skipinv nosched
-	pack.f32.f32 i1.xyz, (r6, r8).xyzz skipinv nosched
-	mul.f32 i1.xyz, r28.xxxx, i1.xyzw skipinv nosched
-	add.f32 i0.xyz, i0.xyzz, i1.xyzw skipinv nosched
+	mad.f32 i0.xyz, i2.xyzw, r4.xxxx, i1.xyzw rpt_mode=3 skipinv nosched
 	mov.f32 r2.xy, i0.xyzw skipinv nosched
 	mov.f32 r4.x, i0.zzzz skipinv nosched
 	load r6, lights[36] 3 skipinv
 	load r10, lights[44] 3 skipinv
-	load r16, lights[48] 3 skipinv
-	load r20, lights[52] 3 skipinv
-	load r24, lights[30] 1 skipinv
+	load r18, lights[48] 3 skipinv
+	load r22, lights[52] 3 skipinv
 	load r26, lights[32] 4 skipinv
 	load r30, lights[58] 1 skipinv
-	load r32, lights[102] 2 skipinv
+	load r32, lights[30] 1 skipinv
+	load r34, lights[102] 2 skipinv
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched
 	pack.f32.f32 i0.xyz, (v, v+2).xyzz skipinv nosched
 	add.f32 i0.xyz, r6.xyzz, i0.xyzw s1mod=1 skipinv nosched
-	mul.f32 i1.xyz, r10.xyzz, i0.xyzw skipinv nosched
-	add.f32 i2.x, i1.xxxx, i1.yyyy skipinv nosched
-	add.f32 i1.x, i2.xxxx, i1.zzzz skipinv nosched
-	mov.f32 r6.x, i1.xxxx skipinv nosched
-	mul.f32 i1.xyz, r16.xyzz, i0.xyzw skipinv nosched
-	add.f32 i2.x, i1.xxxx, i1.yyyy skipinv nosched
-	add.f32 i1.x, i2.xxxx, i1.zzzz skipinv nosched
-	mov.f32 r8.x, i1.xxxx skipinv nosched
-	mul.f32 i0.xyz, r20.xyzz, i0.xyzw skipinv nosched
-	add.f32 i1.x, i0.xxxx, i0.yyyy skipinv nosched
-	add.f32 i0.x, i1.xxxx, i0.zzzz skipinv nosched
-	pack.f32.f32 i1.xyz, (r24, r24).xxxx skipinv nosched
+	dp3.f32 r6.x, i0.xyz, r10.xyzz rpt_mode=3 skipinv nosched
+	dp3.f32 r8.x, i0.xyz, r18.xyzz rpt_mode=3 skipinv nosched
+	dp3.f32 i0.x, i0.xyz, r22.xyzz rpt_mode=3 skipinv nosched
+	mul.f32 i1.xyz, r26.xyzz, r30.xxxx skipinv nosched
 	pack.f32.f32 i2.x, (r6, r6).xxxx skipinv nosched
 	pack.f32.f32 i2.y, (r8, r8).xxxx skipinv nosched
 	pack.f32.f32 i2.z, (i0, #0).xxxx skipinv nosched
-	mul.f32 i0.xyz, i2.xyzz, i1.xyzw skipinv nosched
-	pack.f32.f32 i1.xyz, (r26, r28).xyzz skipinv nosched
-	mul.f32 i1.xyz, r30.xxxx, i1.xyzw skipinv nosched
-	add.f32 i0.xyz, i0.xyzz, i1.xyzw skipinv nosched
-	add.f32 i0.xyz, r2.xyzz, i0.xyzw skipinv nosched
-	mov.f32 r2.xy, i0.xyzw skipinv nosched
-	mov.f32 r4.x, i0.zzzz skipinv nosched
-	pack.f32.f32 i0.x, (r0, r0).xxxx skipinv nosched
-	add.f32 i0.x, i0.1111, i0.xxxx skipinv nosched
-	min.f32 i0.x, _k1.xxxx, i0.xxxx skipinv nosched
-	max.f32 i0.x, i0.xxxx, c0.xxxx skipinv nosched
-	mul.f32 i0.x, _k2.xxxx, i0.xxxx skipinv nosched
-	pack.u16.f32 r6.x, (i0, #0).xxxx skipinv nosched
-	imad.u16.u32 r6, r6, #4, _umem skipinv
-	load r8, lights[2] 4 at r6 skipinv
-	spec u58_55=2 category=2 u51_0=0x80000000000
-	nop nosched
-	pack.f32.f32 i0.xyz, (r8, r10).xyzz skipinv nosched
-	mul.f32 i0.xyz, r32.xyxx, i0.xyzw skipinv nosched
-	add.f32 i0.xyz, r2.xyzz, i0.xyzw skipinv nosched
-	mov.f32 r2.xy, i0.xyzw skipinv nosched
-	mov.f32 r4.x, i0.zzzz skipinv nosched
-	pack.f32.f32 i0.x, (r0, r0).xxxx skipinv nosched
+	mad.f32 i0.xyz, i2.xyzw, r32.xxxx, i1.xyzw rpt_mode=3 skipinv nosched
+	add.f32 r6.xy, r2.xyyy, i0.xyzw skipinv nosched
+	add.f32 r8.x, r2.zzzz, i0.zzzz skipinv nosched
+	add.f32 i0.x, r0.xxxx, c1.yyyy skipinv nosched
 	min.f32 i0.x, _k1.xxxx, i0.xxxx skipinv nosched
 	max.f32 i0.x, i0.xxxx, c0.xxxx skipinv nosched
 	mul.f32 i0.x, _k2.xxxx, i0.xxxx skipinv nosched
 	pack.u16.f32 r0.x, (i0, #0).xxxx skipinv nosched
 	imad.u16.u32 r0, r0, #4, _umem skipinv
-	load r6, lights[9] 1 at r0 skipinv
+	load r2, lights[2] 4 at r0 skipinv
+	spec u58_55=2 category=2 u51_0=0x80000000000
+	mad2.f32 r10.xy, r2.xyzw, r34.xyzw, r6.xyzw skipinv nosched
+	mad2.f32 r12.x, r4.xxxx, r34.xxxx, r8.xxxx skipinv nosched
+	add.f32 r0.x, r14.2222, r14.xxxx s1mod=1 skipinv nosched
+	load r2, lights[147] 1 skipinv
+	load r4, lights[0] 1 skipinv
+	load r6, lights[60] 1 skipinv
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched
-	pack.f32.f32 i0.x, (r6, r6).xxxx skipinv nosched
-	add.f32 i0.x, i0.2222, i0.xxxx s1mod=1 skipinv nosched
-	mov.f32 r0.x, i0.xxxx skipinv nosched
-	load r6, lights[147] 1 skipinv
-	load r8, lights[0] 1 skipinv
-	load r10, lights[60] 1 skipinv
-	spec u58_55=2 category=2 u51_0=0x80000000000
-	nop nosched
-	pack.f32.f32 i0.x, (r2, r4).xxxx skipinv nosched
-	add.f32 i0.x, r6.xxxx, i0.xxxx skipinv nosched
-	pack.f32.f32 i1.x, (r2, r4).xxxx skipinv nosched
+	add.f32 i0.x, r10.xxxx, r2.xxxx skipinv nosched
+	pack.f32.f32 i1.x, (r10, r12).xxxx skipinv nosched
 	tst.sub.f32 p1, r0, c0 dest_ext sign_test=2 zero_test=2 crcomb_and dest_bank=1 skipinv u54=1
 	p1 mov.f32 i1.x, i0.xxxx skipinv nosched
-	pack.f32.f32 i0.x, (r2, r4).yyyy skipinv nosched
-	add.f32 i0.x, r8.xxxx, i0.xxxx skipinv nosched
-	add.f32 i0.x, r24.xxxx, i0.xxxx skipinv nosched
-	add.f32 i0.x, r10.xxxx, i0.xxxx skipinv nosched
+	add.f32 i0.x, r10.yyyy, r4.xxxx skipinv nosched
+	add.f32 i0.x, i0.xxxx, r32.xxxx skipinv nosched
+	add.f32 i0.x, i0.xxxx, r6.xxxx skipinv nosched
 	pack.f32.f32 i1.y, (i0, #0).xxxx skipinv nosched
-	pack.f32.f32 i1.z, (r2, r4).zzzz skipinv nosched
-	pack.f32.f32 i1.w, (r14, r14).yyyy skipinv
+	pack.f32.f32 i1.z, (r10, r12).zzzz skipinv nosched
+	pack.f32.f32 i1.w, (r16, r16).yyyy skipinv
 	pack.f16.f32 out.xyzw, (i1, #0).xyzw skipinv

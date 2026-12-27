@@ -10,29 +10,23 @@
 	phas imm wait_cond=7
 	nop nosched
 	pack.f32.f32 i0.x, (uLevel, uLevel).xxxx nosched
-	mov.f32 r16.x, i0.xxxx
-	smp2d.f32 r0, v, uTex, r16 lod_mode=2
+	mov.f32 r18.x, i0.xxxx
+	smp2d.f32 r0, v, uTex, r18 lod_mode=2
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched
 	pack.f32.f32 i0.x, (v, v+2).wwww nosched
-	mov.f32 r18.x, i0.xxxx
-	smp2d.f32 r4, v, uTex, r18 lod_mode=1
+	mov.f32 r20.x, i0.xxxx
+	smp2d.f32 r4, v, uTex, r20 lod_mode=1
 	spec u58_55=2 category=2 u51_0=0x80000000000
-	nop nosched
-	mul.f32 i0.xyzw, r4.xyzw, c12.xxxx nosched
-	add.f32 i0.xyzw, r0.xyzw, i0.xyzw nosched
-	mul.f32 i1.xyzw, _texel0.xyzw, i0.xyzw nosched
-	mov.f32 r8.xy, i1.xyzw nosched
-	mov.f32 r10.xy, i1.zwzw nosched
-	add.f32 i0.xy, v.zwww, i0.xyzw nosched
-	pack.f32.f32 i1.x, (v, v+2).xxxx nosched
-	mul.f32 i1.x, i1.2222, i1.xxxx nosched
-	mov.f32 r20.xy, i0.xyzw nosched
-	pack.f32.f32 i0.x, (i1, #0).xxxx nosched
+	mad2.f32 r8.xy, r4.xyzw, c12.xxxx, r0.xyzw nosched
+	mad2.f32 r10.xy, r6.xyzw, c12.xxxx, r2.xyzw nosched
+	add.f32 r12.xy, v.zwww, r8.xyzw nosched
+	mul.f32 i0.x, v.xxxx, c4.xxxx nosched
 	mov.f32 r22.x, i0.xxxx
-	smp2d.f32 r12, r20, uMore, r22 lod_mode=2
+	smp2d.f32 r14, r12, uMore, r22 lod_mode=2
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched
-	pack.f32.f32 i0.xyzw, (r12, r14).xyzw skipinv nosched
-	pack.f32.f32 i1.xyzw, (r8, r10).xyzw skipinv
-	add.f16 out.xyzw, i1.xyzw, i0.xyzw skipinv
+	pack.f32.f32 i0.xyzw, (r8, r10).xyzw skipinv nosched
+	pack.f32.f32 i1.xyzw, (r14, r16).xyzw skipinv nosched
+	mad.f32 i0.xyzw, i0.xyzw, _texel0.xyzw, i1.xyzw rpt_mode=3 skipinv
+	pack.f16.f32 out.xyzw, (i0, #0).xyzw skipinv

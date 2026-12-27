@@ -9,6 +9,6 @@
 	nop nosched
 	pack.f32.f32 i0.xyzw, (_texel0, _texel0+2).xyzw skipinv nosched
 	add.f32 i0.xyzw, vColor.xyzw, i0.xyzw s1mod=1 skipinv nosched
-	mul.f32 i0.xyzw, uMix.xyzw, i0.xyzw skipinv nosched
-	pack.f32.f32 i1.xyzw, (vColor, vColor+2).xyzw skipinv
-	add.f16 out.xyzw, i0.xyzw, i1.xyzw skipinv
+	pack.f32.f32 i1.xyzw, (vColor, vColor+2).xyzw skipinv nosched
+	mad.f32 i0.xyzw, i0.xyzw, uMix.xyzw, i1.xyzw rpt_mode=3 skipinv
+	pack.f16.f32 out.xyzw, (i0, #0).xyzw skipinv

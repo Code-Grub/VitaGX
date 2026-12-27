@@ -9,11 +9,8 @@
 	phas imm wait_cond=7
 	nop nosched
 	pack.f32.f32 i0.xyz, (c, c+2).xyzz skipinv nosched
-	mul.f32 i0.xyz, k.xyzz, i0.xyzw skipinv nosched
-	add.f32 i1.x, i0.xxxx, i0.yyyy skipinv nosched
-	add.f32 i0.x, i1.xxxx, i0.zzzz skipinv nosched
-	pack.f32.f32 i1.xy, (uv, uv).xyyy skipinv nosched
-	mul.f32 i1.xy, _k0.xxxx, i1.xyzw skipinv nosched
+	dp3.f32 i0.x, i0.xyz, k.xyzz rpt_mode=3 skipinv nosched
+	mul.f32 i1.xy, _k0.xxxx, uv.xyzw skipinv nosched
 	frc.f32 i1.xy, i1.xyyy, i1.xyzw skipinv nosched
 	frc.f32 i2.x, i0.xxxx, i0.xxxx skipinv nosched
 	add.f32 i0.x, i2.xxxx, i0.xxxx s1mod=1 skipinv nosched

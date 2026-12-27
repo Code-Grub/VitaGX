@@ -14,6 +14,11 @@
 - 279 of 281 shaders from ports compile and match their source, up from 245.
   (Five of those are Max Payne's, which the survey now fills in as the game
   does.)
+- vcg: pixel shaders take about a third fewer instructions: one for a dot
+  product or for `a * b + c`, none for a minus, an `abs` or reading a uniform.
+  A full game with its own shaders, Jazz2, ran a third slower than on Sony's
+  compiler and now runs close to it.
+- vcg: gives up sooner on a shader that doesn't fit.
 - vcg: vertex shaders work out a repeated `int(i)` or `?:` once.
 - gxptool: `.structs` in the short form.
 - `examples/showcase`: four scenes with shadows, a mirrored floor, 2D and glow.

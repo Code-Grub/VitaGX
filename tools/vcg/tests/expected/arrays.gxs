@@ -11,14 +11,14 @@
 	nop nosched
 	pack.f32.f32 i0.xyzw, (_k0, _k0).xxxx skipinv nosched
 	mul.f32 i0.xyzw, uPoints[0].xyzw, i0.xyzw skipinv nosched
-	mul.f32 i0.xyzw, _k1.xyxy, i0.xyzw skipinv nosched
 	mul.f32 i1.xyzw, uPoints[1].xyzw, c12.xxxx skipinv nosched
 	mul.f32 i1.xyzw, i1.0101, i1.xyzw skipinv nosched
-	add.f32 i0.xyzw, i0.xyzw, i1.xyzw skipinv nosched
+	pack.f32.f32 i2.xyzw, (_k1, _k1).xyxy skipinv nosched
+	mad.f32 i0.xyzw, i0.xyzw, i2.xyzw, i1.xyzw rpt_mode=3 skipinv nosched
 	pack.f32.f32 i1.xyzw, (_k0, _k0).xxxx skipinv nosched
 	mul.f32 i1.xyzw, uPoints[2].xyzw, i1.xyzw skipinv nosched
-	mul.f32 i1.xyzw, i1.1h1h, i1.xyzw skipinv nosched
-	add.f32 i0.xyzw, i0.xyzw, i1.xyzw skipinv nosched
+	add.f32 i2.xyzw, i2.1h1h, c0.xxxx skipinv nosched
+	mad.f32 i0.xyzw, i1.xyzw, i2.xyzw, i0.xyzw rpt_mode=3 skipinv nosched
 	add.f32 i0.xyzw, uPoints[3].xyzw, i0.xyzw skipinv nosched
 	pack.f32.f32 i1.xyzw, (_texel0, _texel0+2).xyzw skipinv
 	add.f16 out.xyzw, i0.xyzw, i1.xyzw skipinv
