@@ -21,6 +21,7 @@
 
 /* ---- diagnostics and memory ----------------------------------------- */
 
+static int g_mute; /* warnings said already */
 static jmp_buf *g_jmp;
 static char *g_err;
 static size_t g_errlen;
@@ -48,8 +49,12 @@ void vcg_warnings_to(char *buf, size_t len)
 	g_warnlen = len;
 }
 
+void vcg_warn_mute(int on) { g_mute = on; }
+
 void vcg_warn(vcg_loc at, const char *fmt, ...)
 {
+	if (g_mute)
+		return;
 	char msg[500];
 	int n = snprintf(msg, 200, "%s:%d: warning: ", at.file ? at.file : "?", at.line);
 	va_list ap;
@@ -115,6 +120,7 @@ int vcg_guard(void (*fn)(void *), void *ctx, char *err, size_t errlen)
 	if (!failed)
 		fn(ctx);
 	g_jmp = NULL;
+	g_mute = 0;
 	vcg_free_all();
 	return failed ? -1 : 0;
 }

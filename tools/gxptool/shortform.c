@@ -36,7 +36,7 @@ typedef struct {
 } sym;
 
 typedef struct { char name[NAMEL], pname[NAMEL]; int comps, type, semantic, semantic_index; } attrib;
-typedef struct { char name[NAMEL], pname[NAMEL]; int comps, array, align, offset, words, stride; } uniform;
+typedef struct { char name[NAMEL], pname[NAMEL]; int comps, array, align, offset, words, stride, memory; } uniform;
 typedef struct { char name[NAMEL], pname[NAMEL]; int unit, dependent, fetched, semantic, fmt; } sampler; /* fmt: 1 read as f32, 2 as f16 */
 typedef struct { char name[NAMEL]; uint32_t w[4]; int n, offset; } literal;
 typedef struct { int kind, index, comps, reg; char name[NAMEL]; } voutput; /* kind 0 position 1 color0 2 texcoord 3 psize 4 clip */
@@ -381,11 +381,12 @@ static int parse(const char *text, decl *d, char *err, size_t errlen)
 			if (d->nu == MAXN)
 				BAD("too many uniforms");
 			if (w.n < 2 || num(w.w[1], &u->comps) || u->comps < 1 || u->comps > 4)
-				BAD(".uniform NAME COMPONENTS [array=N] [align=N] [name=NAME]");
+				BAD(".uniform NAME COMPONENTS [array=N] [align=N] [memory] [name=NAME]");
 			w.used[0] = w.used[1] = 1;
 			snprintf(u->name, NAMEL, "%s", w.w[0]);
 			const char *ar = kv(&w, "array"), *pn = kv(&w, "name"), *al = kv(&w, "align");
 			u->align = 0;
+			u->memory = flag(&w, "memory");
 			if (al && (num(al, &u->align) || (u->align != 2 && u->align != 4)))
 				BAD("align is 2 or 4");
 			snprintf(u->pname, NAMEL, "%s", pn ? pn : u->name);
@@ -588,6 +589,9 @@ out:
 typedef struct {
 	uint32_t hdr[H_FIELD_COUNT];
 	int sa_u, sa_c, size_u, size_c;  /* containers 14 and 19 */
+	int size_all;                    /* uniform words with those that stay in memory */
+	int umem;                        /* where the uniform buffer's address goes in the constant block, or -1 */
+	int far[MAXN], nfar, far_at;     /* offsets of loads too big for the instruction (bytes), and their place */
 	int dep[16], ndep;               /* the dependent samplers, in order */
 	int dep_base;                    /* where their state starts in the constant block */
 	int pa_decl, texunit[2];
@@ -600,6 +604,37 @@ typedef struct {
 
 static int align(int v, int a) { return (v + a - 1) / a * a; }
 
+/* "load rN, NAME[k] WORDS [skipinv]": reads part of a .uniform ... memory. Returns 1
+ * and what it names if s is one, 0 if not, -1 for a bad one. */
+static int load_line(const decl *d, const char *s, int *reg, int *offset, int *count, char *err, size_t errlen, int line)
+{
+	char nm[NAMEL];
+	int k = 0, used = 0;
+	s += strspn(s, " \t");
+	if (strncmp(s, "load ", 5))
+		return 0;
+	if (sscanf(s, "load r%d, %63[A-Za-z0-9_]%n", reg, nm, &used) != 2)
+		return fail(err, errlen, line, "load rN, NAME[k] WORDS");
+	s += used;
+	if (*s == '[' && (sscanf(s, "[%d]%n", &k, &used) != 1 || k < 0))
+		return fail(err, errlen, line, "bad index after '%s'", nm);
+	else if (*s == '[')
+		s += used;
+	if (sscanf(s, " %d", count) != 1 || *count < 1 || *count > 16)
+		return fail(err, errlen, line, "load reads 1 to 16 words");
+	for (int i = 0; i < d->nu; i++)
+		if (d->u[i].memory && !strcmp(d->u[i].name, nm)) {
+			if (k * d->u[i].stride + *count > align(d->u[i].words, d->u[i].stride))
+				return fail(err, errlen, line, "'%s' has %d words; that reaches past it", nm, d->u[i].words);
+			*offset = d->u[i].offset + k * d->u[i].stride;
+			return 1;
+		}
+	return fail(err, errlen, line, "load needs a uniform declared with memory, not '%s'", nm);
+}
+
+/* the biggest offset, in words, that fits in the instruction */
+#define LOADNEAR 127
+
 static int do_layout(decl *d, layout *L, char *err, size_t errlen)
 {
 	memset(L, 0, sizeof(*L));
@@ -608,8 +643,16 @@ static int do_layout(decl *d, layout *L, char *err, size_t errlen)
 	 * vec2 aligned to 2 words, vec3/vec4 to 4 (inferred: every sample has
 	 * vec4 matrices first, then vec2s). Arrays use a stride of 1, 2 or 4. */
 	int u = 0;
-	for (int i = 0; i < d->nu; i++) {
-		uniform *un = &d->u[i];
+	L->umem = -1;
+	for (int i = 0; i < 2 * d->nu; i++) {
+		/* those that stay in memory after the others */
+		uniform *un = &d->u[i % d->nu];
+		if (i == d->nu)
+			L->size_u = u;
+		if (un->memory != (i >= d->nu))
+			continue;
+		if (un->memory)
+			L->umem = 0;
 		int a = un->comps >= 3 ? 4 : un->comps;
 		un->stride = a;
 		u = align(u, un->align > a ? un->align : a);
@@ -617,7 +660,7 @@ static int do_layout(decl *d, layout *L, char *err, size_t errlen)
 		un->words = un->array > 1 ? a * un->array : un->comps;
 		u += un->words;
 	}
-	L->size_u = u;
+	L->size_all = u;
 
 	/* constant block: container 19 after the uniforms, starting on an even
 	 * register. Dependent sampler state first (4 words), then literals. A
@@ -633,8 +676,12 @@ static int do_layout(decl *d, layout *L, char *err, size_t errlen)
 		c += 4;
 	}
 	L->dep_base = first;
-	if (first && !L->ndep)
+	if (first && !L->ndep && L->umem < 0)
 		c = first = 0; /* just literals: one after the other */
+	if (L->umem >= 0) {
+		L->umem = c;
+		c += 2;
+	}
 	L->sa_c = align(L->size_u, 2);
 	L->sa_u = 0;
 	if (d->kill_control) {
@@ -659,13 +706,32 @@ static int do_layout(decl *d, layout *L, char *err, size_t errlen)
 		if (add_sym(d, l->name, B_SA, L->sa_c + l->offset, 1, l->n, 0, err, errlen))
 			return -1;
 	}
+	/* loads far into the uniforms take their offset from a register */
+	L->far_at = c;
+	for (const char *p = d->code; L->umem >= 0 && p && *p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : NULL) {
+		int reg, off, n, line = atoi(p), k = 0;
+		const char *t = strchr(p, '\t');
+		int is = t ? load_line(d, t + 1, &reg, &off, &n, err, errlen, line) : 0;
+		if (is < 0)
+			return -1;
+		off = (off - L->size_u) * 4;
+		if (!is || off <= 4 * LOADNEAR)
+			continue;
+		while (k < L->nfar && L->far[k] != off)
+			k++;
+		if (k == MAXN || off > 0xffff)
+			return fail(err, errlen, line, "too many loads, or uniforms past 64 KB");
+		if (k == L->nfar)
+			L->far[L->nfar++] = off;
+	}
+	c += L->nfar;
 	if (c < d->const_reserve)
 		c = d->const_reserve;
 	L->size_c = c;
 	if (d->kill_control && L->size_u > 4)
 		L->sa_u = align(L->size_c, 4);
 	for (int i = 0; i < d->nu; i++)
-		if (add_sym(d, d->u[i].name, B_SA, L->sa_u + d->u[i].offset, d->u[i].stride, d->u[i].words, 0, err, errlen))
+		if (!d->u[i].memory && add_sym(d, d->u[i].name, B_SA, L->sa_u + d->u[i].offset, d->u[i].stride, d->u[i].words, 0, err, errlen))
 			return -1;
 	for (int i = 0; i < L->ndep; i++)
 	    if (add_sym(d, d->s[L->dep[i]].name, B_SA, L->sa_c + L->dep_base + 4 * i, 4, 4, 0, err, errlen))
@@ -893,6 +959,15 @@ static void scan(const char *line, int secondary, usage *u)
 	const char *mn = tok[m];
 	if (strcmp(mn, "kill") == 0)
 		u->kill = 1;
+	if (strncmp(mn, "ldr.", 4) == 0) {
+		/* the count comes last */
+		for (int i = m + 1; i < nt; i++)
+			if (strncmp(tok[i], "count=", 6) == 0 && tok[m + 1][0] == 'r') {
+				int end = atoi(tok[m + 1] + 1) + atoi(tok[i] + 6) + 1;
+				if (end > u->r)
+					u->r = end;
+			}
+	}
 	const char *t32 = strstr(mn, ".f32"), *t16 = strstr(mn, ".f16");
 	int vec = t32 || t16, smp = strncmp(mn, "smp", 3) == 0, dp = strncmp(mn, "dp", 2) == 0;
 	int dst16 = t16 && (!t32 || t16 < t32);
@@ -1001,7 +1076,19 @@ static int emit(decl *d, layout *L, uint32_t bguid, uint32_t sguid, sbuf *b, cha
 			}
 			sbuf one = { 0 };
 			sb_add(&one, "%s", "");
-			if (substitute(d, s, &one, secondary, line, err, errlen)) {
+			int lreg, loff, lwords, is_load = load_line(d, s, &lreg, &loff, &lwords, err, errlen, line);
+			if (is_load > 0 && !secondary) {
+				/* from the address in the constant block; Sony's words but for
+				 * the registers */
+				loff -= L->size_u;
+				sb_add(&one, "ldr.u32 r%d, sa%d, ", lreg, L->sa_c + L->umem);
+				if (loff <= LOADNEAR)
+					sb_add(&one, "#%d", loff);
+				for (int k = 0; loff > LOADNEAR && k < L->nfar; k++)
+					if (L->far[k] == 4 * loff)
+						sb_add(&one, "sa%d", L->sa_c + L->far_at + k);
+				sb_add(&one, ", #0 count=%d%s", lwords - 1, strstr(s, " skipinv") ? " skipinv" : "");
+			} else if (is_load || substitute(d, s, &one, secondary, line, err, errlen)) {
 				free(one.s);
 				free(copy);
 				free(code.s);
@@ -1101,7 +1188,8 @@ static int emit(decl *d, layout *L, uint32_t bguid, uint32_t sguid, sbuf *b, cha
 	hdr_line(b, d, "program_flags", flags, d->fragment ?
 	         "bit 0 fragment; bit 11 an input fetches a texture; bit 12 an input is iterated; bit 3 kill; 0x180000 on every 1.5 sample. Bits 1 and 2 unknown, left 0" :
 	         "bit 16 on every vertex sample, 0x180000 on every 1.5 one. Bit 2 unknown, left 0");
-	hdr_line(b, d, "buffer_flags", L->size_u ? 0x10000000u : 0, "0x10000000 when there are default uniforms, as in every sample");
+	hdr_line(b, d, "buffer_flags", (L->size_u ? 0x10000000u : 0) | (L->umem >= 0 ? 0x20000000u : 0),
+	         "0x10000000 default uniforms in registers, 0x20000000 in memory (hardware run 66)");
 	hdr_line(b, d, "texunit_flags[0]", (uint32_t)L->texunit[0], "4 bits per unit: 1 fetched by an input, 2 dependent read");
 	hdr_line(b, d, "texunit_flags[1]", (uint32_t)L->texunit[1], "units 8-15");
 	hdr_line(b, d, "primary_reg_count", (uint64_t)pa, "PA: inputs/attributes and output, or what the code touches");
@@ -1119,8 +1207,8 @@ static int emit(decl *d, layout *L, uint32_t bguid, uint32_t sguid, sbuf *b, cha
 	hdr_line(b, d, "literal_buffer_count", 0, "0 in every sample");
 	hdr_line(b, d, "data_buffer_count", (uint64_t)L->size_c, "constant block words");
 	hdr_line(b, d, "texture_buffer_count", 0, "0 in every sample");
-	hdr_line(b, d, "default_uniform_buffer_count", (uint64_t)L->size_u, "uniform words");
-	hdr_line(b, d, "unk_0x6c", v15 ? 0x33dc0 : (uint64_t)L->size_u,
+	hdr_line(b, d, "default_uniform_buffer_count", (uint64_t)L->size_all, "uniform words");
+	hdr_line(b, d, "unk_0x6c", v15 ? 0x33dc0 : (uint64_t)L->size_all,
 	         v15 ? "unknown: SDL's value (pairs with sdk 0x350)" : "unknown: equals the uniform words in every 1.4 sample");
 
 	const char *hx = ov_get(d, "header_extra");
@@ -1164,6 +1252,9 @@ static int emit(decl *d, layout *L, uint32_t bguid, uint32_t sguid, sbuf *b, cha
 		for (int k = 0; k < d->l[i].n; k++)
 			sb_add(b, ".literal offset=%d data=0x%08x\t; %s sa%d\n", d->l[i].offset + k, d->l[i].w[k],
 			       d->l[i].name, L->sa_c + d->l[i].offset + k);
+	for (int k = 0; k < L->nfar; k++)
+		sb_add(b, ".literal offset=%d data=0x%08x\t; offset of a load, %d bytes\n", L->far_at + k, 0x10000u | (unsigned)L->far[k],
+		       L->far[k]);
 	/* Which word of which texture's state goes where: texture unit * 4 + word
 	 * (Sony's three samples only have unit 0; more by hardware run 55). */
 	for (int i = 0; i < L->ndep; i++)
@@ -1175,6 +1266,11 @@ static int emit(decl *d, layout *L, uint32_t bguid, uint32_t sguid, sbuf *b, cha
 		       L->size_u);
 	if (L->size_c)
 		sb_add(b, ".container index=19 src_offset=0 base_sa_offset=%d size_in_f32=%d\t; constant block\n", L->sa_c, L->size_c);
+	/* The address of the uniforms that stay in memory: of the first word that
+	 * is in no register, minus 4 (Sony, hardware run 66). */
+	if (L->umem >= 0)
+		sb_add(b, ".uniform_buffer reside_buffer=14 ldst_base_offset=%d ldst_base_value=0x%x\n", L->umem,
+		       (unsigned)(4 * L->size_u - 4));
 
 	sb_add(b, "\n");
 	for (int i = 0; i < d->na; i++)

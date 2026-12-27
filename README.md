@@ -75,7 +75,7 @@ vgx sits on. License: zlib.
   60).
 - **For vitaGL ports:** `libvcgshark.a` takes vitaShaRK's place, so a
   vitaGL app runs without `libshacccg.suprx` and compiles most shaders 10
-  times faster or more. Passed on a Vita (run 64); see
+  times faster or more. Passed on a Vita (run 73); see
   [docs/porting.md](docs/porting.md#keeping-vitagl) for how and what is
   missing.
 - **vcg:** compiles Cg-style vertex and fragment shaders to `.gxp` on your
@@ -278,10 +278,11 @@ What vcg understands:
   `cross`, `min`, `max`, `clamp`, `saturate`, `lerp`, `step`,
   `smoothstep`, `abs`, `sign`, `frac`, `floor`, `ceil`, `rcp`, `rsqrt`,
   `sqrt`, `exp`, `exp2`, `log`, `log2`, `pow`, `sin`, `cos`, `tan`,
-  `asin`, `acos`, `atan`, `atan2`, `fmod`, `trunc`, `transpose`, `normalize`, `length`, `distance`, `reflect`, `any`, `all`.
+  `asin`, `acos`, `atan`, `atan2`, `fmod`, `trunc`, `transpose`, `normalize`, `length`, `distance`, `reflect`, `any`, `all`, `ddx`,
+  `ddy`, `fwidth`.
 
 That covers a good part of what ports are written with: of 281 shaders
-from four public Vita ports and vitaGL's samples, 228 compile and give the
+from four public Vita ports and vitaGL's samples, 242 compile and give the
 same results as their source on the PC. The 200 of them that could be
 checked on a Vita were all right there too (run 56).
 

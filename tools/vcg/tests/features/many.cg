@@ -1,0 +1,15 @@
+// the same in a fragment shader, with a choice and a discard that depend on
+// values from memory
+uniform float4 uFar[70];
+uniform float uLimit;
+uniform sampler2D uTex;
+float4 main(float4 v : TEXCOORD0) : COLOR
+{
+	float4 c = v * uFar[1] + uFar[40] * uFar[69];
+	if (uFar[33].y > v.x)
+		c = uFar[34] - c;
+	c += tex2D(uTex, v.xy * uFar[50].zw + 0.5) * uFar[51];
+	if (uFar[2].w * 0.5 > v.w + uLimit)
+		discard;
+	return c;
+}

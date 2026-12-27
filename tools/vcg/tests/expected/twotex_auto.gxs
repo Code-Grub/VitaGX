@@ -9,10 +9,10 @@
 .primary
 	phas imm wait_cond=7
 	nop nosched
-	pack.f32.f32 i0.xy, (_texel0, _texel0+2).xyyy skipinv nosched
-	mul.f32 i0.xy, _k0.xxxx, i0.xyzw skipinv nosched
-	add.f32 i0.xy, uv.xyyy, i0.xyzw skipinv nosched
-	mov.f32 r4.xy, i0.xyzw skipinv
+	pack.f32.f32 i0.xy, (_texel0, _texel0+2).xyyy nosched
+	mul.f32 i0.xy, _k0.xxxx, i0.xyzw nosched
+	add.f32 i0.xy, uv.xyyy, i0.xyzw nosched
+	mov.f32 r4.xy, i0.xyzw
 	smp2d.f32 r0, r4, base, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched

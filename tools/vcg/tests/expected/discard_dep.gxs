@@ -17,22 +17,22 @@
 .primary
 	phas imm wait_cond=1
 	nop nosched
-	pack.f32.f32 i0.xy, (uv, uv).xyyy skipinv nosched
-	pack.f32.f32 i1.x, (uShift, uShift).xxxx skipinv nosched
-	pack.f32.f32 i1.y, (_k0, _k0).xxxx skipinv nosched
-	add.f32 i0.xy, i1.xyyy, i0.xyzw skipinv nosched
-	frc.f32 i0.xy, i0.xyyy, i0.xyzw skipinv nosched
-	mov.f32 r14.xy, i0.xyzw skipinv
+	pack.f32.f32 i0.xy, (uv, uv).xyyy nosched
+	pack.f32.f32 i1.x, (uShift, uShift).xxxx nosched
+	pack.f32.f32 i1.y, (_k0, _k0).xxxx nosched
+	add.f32 i0.xy, i1.xyyy, i0.xyzw nosched
+	frc.f32 i0.xy, i0.xyyy, i0.xyzw nosched
+	mov.f32 r14.xy, i0.xyzw
 	smp2d.f32 r0, r14, uTex, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched
-	pack.f32.f32 i0.x, (r0, r2).wwww skipinv nosched
-	add.f32 i0.x, uLimit.xxxx, i0.xxxx s1mod=1 skipinv nosched
-	mov.f32 r4.x, i0.xxxx skipinv nosched
-	pack.f32.f32 i0.xyzw, (r0, r2).xyzw skipinv nosched
-	mul.f32 i0.xyzw, uTint.xyzw, i0.xyzw skipinv nosched
-	mov.f32 r6.xy, i0.xyzw skipinv nosched
-	mov.f32 r8.xy, i0.zwzw skipinv
+	pack.f32.f32 i0.x, (r0, r2).wwww nosched
+	add.f32 i0.x, uLimit.xxxx, i0.xxxx s1mod=1 nosched
+	mov.f32 r4.x, i0.xxxx nosched
+	pack.f32.f32 i0.xyzw, (r0, r2).xyzw nosched
+	mul.f32 i0.xyzw, uTint.xyzw, i0.xyzw nosched
+	mov.f32 r6.xy, i0.xyzw nosched
+	mov.f32 r8.xy, i0.zwzw
 	smp2d.f32 r10, r0, uMask, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched

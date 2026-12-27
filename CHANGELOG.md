@@ -2,17 +2,30 @@
 
 ## Unreleased
 
+- vcg: `ddx`, `ddy` and `fwidth` (GLSL's `dFdx`, `dFdy`).
+- vcg: more uniforms than the 128 words instructions reach. Arrays that
+  don't fit stay in memory, and the elements a shader uses are loaded from
+  there. vitaGL's lighting now works with all eight lights. In gxptool:
+  the `ldr` instruction, and `.uniform ... memory` and `load` in the short
+  form.
+- vcg fix: what leads to a texture read at computed coordinates also runs
+  for the pixels just outside a triangle, as in Sony's shaders. Before,
+  the mip level along edges could be wrong.
+- vcg fix: clip distances (`CLP0` to `CLP7`) are written with the
+  instruction that makes the GPU clip. With a plain move the result was
+  right only now and then.
+- vcg fix: a single `float` uniform after one `float3` compiles.
+- vcg compiles long shaders about three times faster.
+- Of the 281 port shaders, 242 now compile and match their source.
 - vitaGL without Sony's compiler: `libvcgshark.a` offers vitaShaRK's
   functions, done by vcg. Link `vcgshark vcg` instead of `vitashark
   SceShaccCgExt SceShaccCg_stub`, with no change to the code, and the app
   no longer needs `libshacccg.suprx`. vitaGL's fixed functions (textures,
   fog, alpha test, clip planes, lights) and a program's own GLSL and Cg
-  drew the same as with Sony's compiler, 23 of 23 pictures (run 64). An
-  ordinary shader takes 6 to 20 ms to compile there, Sony's compiler 170
-  to 250 ms; with three lights it is 285 ms, against 650. New test
-  program in `examples/vcgshark`, built when vitaGL is installed. Not
-  yet: more than 128 words of uniforms, which vitaGL's lighting needs from
-  four lights on, or three with two textures.
+  drew the same as with Sony's compiler, 34 of 34 pictures (run 73). An
+  ordinary shader takes 6 to 20 ms to compile there, Sony's compiler 160
+  to 250 ms. Lighting takes longer: 1.4 s with eight lights, against 0.7. New test
+  program in `examples/vcgshark`, built when vitaGL is installed.
 - vcg compiles what vitaGL writes. New:
   - functions with the same name and different parameters, and any number
     of functions;

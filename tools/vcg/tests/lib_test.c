@@ -27,6 +27,7 @@ static int g_fail;
 
 static long g_live, g_count, g_failAt = -1;
 static size_t g_bytes, g_peak;
+static unsigned g_junk;
 
 static void *count_malloc(size_t n)
 {
@@ -36,6 +37,8 @@ static void *count_malloc(size_t n)
 	if (!p)
 		return NULL;
 	*p = n;
+	/* junk, other junk every time: the same bytes must come out */
+	memset((char *)p + 16, (int)(0x5a + 37 * g_junk++) & 0xff, n);
 	g_live++;
 	g_bytes += n;
 	if (g_bytes > g_peak)

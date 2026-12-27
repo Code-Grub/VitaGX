@@ -44,6 +44,7 @@ void vcg_warn(vcg_loc at, const char *fmt, ...)
 	__attribute__((format(printf, 2, 3)))
 #endif
 	;
+void vcg_warn_mute(int on);
 /* Collect warnings in buf instead of writing them to stderr; NULL undoes it. */
 void vcg_warnings_to(char *buf, size_t len);
 void vcg_reset(void);

@@ -1,0 +1,5 @@
+// a single float after an array of one float3: it must start on an even
+// register all the same
+uniform float3 uFade[1];
+uniform float uPower;
+float4 main(float4 v : TEXCOORD0) : COLOR { return v * uPower + uFade[0].xyzx; }
