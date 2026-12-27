@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
 
 - vcg: `clamp`, `saturate` and `smoothstep` apply the upper limit first, as
   Cg defines `clamp` and Sony's compiler does. It matters when a result is
@@ -9,6 +9,7 @@
   shaders built on a PC included.
 - vcg: `pow` takes the absolute value of its base, as Sony's compiler does.
 - `vcg --eval` also tries inputs that are exactly 0.
+- `VGX_VERSION_PATCH` in `vgx.h`.
 - A full game, Nanosaur, runs on vitaGL with vcg and draws the same as with
   Sony's compiler (run 81).
 
