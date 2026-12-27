@@ -17,7 +17,7 @@
 - vcg: pixel shaders take about a third fewer instructions: one for a dot
   product or for `a * b + c`, none for a minus, an `abs` or reading a uniform.
   A full game with its own shaders, Jazz2, needed about half as much time again for
-  a frame than on Sony's compiler, and now 5 to 9% more.
+  a frame than on Sony's compiler, and now 4 to 9% more.
 - vcg: an `if` on uniforms jumps over the side that isn't needed.
 - vcg: up to four comparisons in one instruction (`cmov`).
 - vcg: blurs run at half precision.
