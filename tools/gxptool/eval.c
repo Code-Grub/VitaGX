@@ -31,7 +31,8 @@
  *   - an f32 src2 of mul/add/min/max that is not an internal register is one
  *     64-bit pair: .z and .w read 0 (run 1, test 5). Computed as 0, with a
  *     warning.
- *   - s1mod=1 negates src1 (run 6).
+ *   - s1mod=1 negates src1 (run 6), 2 takes its absolute value and 3 does
+ *     both, as in Sony's shaders.
  *   - min and max of a number and something that is not a number give the
  *     number, on either side (run 81).
  *   - internal registers are lost when the thread is descheduled, and
@@ -623,7 +624,7 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 			return fail(err, errlen, "not modeled: %s", I->text);
 		I->kind = K_NMAD;
 		I->f16 = d[2] == '1';
-		ok_fields = " s1mod=1 ";
+		ok_fields = " s1mod=1 s1mod=2 s1mod=3 ";
 		want = 3;
 	}
 
@@ -1626,8 +1627,7 @@ static int step(run *R)
 				return -1;
 			if (I->op < OP_FRC && rd_src(R, &I->s[1], I->s[1].swz[l], I->f16, 2, l, &b))
 				return -1;
-			if (I->s1neg)
-				a = -a;
+			a = I->smod[1] ? smod(a, I->smod[1]) : I->s1neg ? -a : a;
 			switch (I->op) {
 			case OP_MUL: res[l] = a * b; break;
 			case OP_ADD: res[l] = a + b; break;

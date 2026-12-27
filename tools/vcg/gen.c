@@ -130,6 +130,8 @@ typedef struct {
 /* O_SEL: lanes of s[0] where the lane's condition holds, else s[1];
  * O_RSQ, O_EXP, O_LOG: like O_RCP (one lane each, base 2 for exp and log);
  * O_LOGA: log2 of the absolute value.
+ * O_DP: the dot product of s[0] and s[1], 2 to 4 lanes, in one lane (pixel
+ * shaders).
  * O_SMP: a texture read at a computed coordinate (dst a B_DTEX base).
  * O_LDR: words of a uniform that stays in memory (dst a B_DTEX base).
  * O_IDX: an element of a uniform array that is known when the shader runs:
@@ -140,10 +142,10 @@ typedef struct {
  * move, O_STORE writes an internal register to r registers, O_SPEC waits for
  * texture reads, O_KILL discards (the end of phase 1). */
 enum { O_MOV, O_MUL, O_ADD, O_MIN, O_MAX, O_MAD, O_RCP, O_FRC, O_MDP, O_DP4, O_SEL, O_RSQ, O_EXP, O_LOG, O_SMP,
-       O_TST, O_PMOV, O_STORE, O_SPEC, O_KILL, O_KSOP, O_KOR, O_KTST, O_DSX, O_DSY, O_LDR, O_CLIP, O_IDX, O_U16, O_ADDR, O_LOGA };
+       O_TST, O_PMOV, O_STORE, O_SPEC, O_KILL, O_KSOP, O_KOR, O_KTST, O_DSX, O_DSY, O_LDR, O_CLIP, O_IDX, O_U16, O_ADDR, O_LOGA, O_DP };
 static const char *const op_names[] = { "mov", "mul", "add", "min", "max", "mad", "rcp", "frc", "mdp", "dp4", "sel",
 	                                    "rsq", "exp", "log", "smp", "tst", "pmov", "store", "spec", "kill",
-	                                    "ksop", "kor", "ktst", "dsx", "dsy", "ldr", "clip", "idx", "u16", "addr", "log" };
+	                                    "ksop", "kor", "ktst", "dsx", "dsy", "ldr", "clip", "idx", "u16", "addr", "log", "dp" };
 
 #define DST_VOUT (-2) /* dst of an instruction writing a vertex output */
 
@@ -151,7 +153,10 @@ typedef struct {
 	int op, dst; /* dst: temp base, -1 for the fragment output (f16), DST_VOUT */
 	unsigned mask;
 	val s[3];
-	int neg; /* s[0] negated (src1 modifier) */
+	int neg; /* s[0] negated (src1 modifier); O_MAD: the product */
+	int neg2;   /* O_MAD: s[2] negated */
+	int abs[3]; /* the source without its sign, before neg */
+	int form;   /* O_MAD in the legal list: 1 for mad2, whose sources can be any registers */
 	int live;
 	int mat;       /* O_MDP, O_DP4: the matrix base */
 	int vout, off; /* DST_VOUT: output and word offset in it; for ops in
@@ -576,14 +581,11 @@ static int same_val(const val *a, const val *b)
 	return 1;
 }
 
-/* vertex shaders: the temporary of an op already computed with the same
- * sources (no CSE in fragment shaders, so their output stays what hardware
- * runs 6 to 9 checked) */
+/* the temporary of an op already computed with the same sources */
 static int reuse_op(int op, unsigned mask, const val *s0, const val *s1, int neg)
 {
-	if (!G.is_vertex)
-		return -1;
-	for (int i = 0; i < G.nops; i++) {
+	/* a long pixel shader looks back a little only: this runs for every op */
+	for (int i = G.is_vertex || G.nops < 128 ? 0 : G.nops - 128; i < G.nops; i++) {
 		const irop *o = &G.ops[i];
 		if (o->op == op && o->mask == mask && o->neg == neg && same_val(&o->s[0], s0) &&
 		    (!s1 || same_val(&o->s[1], s1)))
@@ -697,6 +699,20 @@ static val vunary(int op, val v, vcg_loc loc)
 	v.isint = 0;
 	v = to_float(v, loc);
 	no_matrix(&v, loc);
+	/* 1 / (1 / x): what dividing by a sqrt gives */
+	for (int i = G.nops - 1; op == O_RCP && !G.is_vertex && v.n && v.c[0].base >= 0 && i >= 0 && i > G.nops - 128; i--) {
+		if (G.ops[i].dst != v.c[0].base)
+			continue;
+		int same = G.ops[i].op == O_RCP;
+		for (int l = 1; l < v.n; l++)
+			same &= v.c[l].base == v.c[0].base;
+		if (!same)
+			break;
+		val r = v;
+		for (int l = 0; l < v.n; l++)
+			r.c[l] = G.ops[i].s[0].c[v.c[l].ch];
+		return r;
+	}
 	if (v.ty == TY_SAMPLER2D)
 		vcg_error(loc, "a sampler can only be passed to tex2D");
 	val src = v, r = v;
@@ -1778,6 +1794,31 @@ static int index_of(const val *a, val k, vcg_loc loc)
 
 static val vdot(val a, val b, vcg_loc loc)
 {
+	int n = a.n > b.n ? a.n : b.n;
+	if (!G.is_vertex && n > 1 && !(all_const(&a) && all_const(&b))) {
+		/* one instruction; lanes times a constant 0 are left out */
+		a = bcast(to_float(a, loc), n, loc);
+		b = bcast(to_float(b, loc), n, loc);
+		val x = a, y = b;
+		int k = 0;
+		for (int i = 0; i < n; i++)
+			if (!(a.c[i].base < 0 && a.c[i].k == 0.0f) && !(b.c[i].base < 0 && b.c[i].k == 0.0f)) {
+				x.c[k] = a.c[i];
+				y.c[k++] = b.c[i];
+			}
+		x.n = y.n = k;
+		x.isint = y.isint = 0;
+		if (k >= 2) {
+			int t = reuse_op(O_DP, 1, &x, &y, 0);
+			if (t < 0) {
+				t = new_base(B_TEMP, 1, NULL, loc);
+				irop *o = add_op(O_DP, t, 1, loc);
+				o->s[0] = x;
+				o->s[1] = y;
+			}
+			return vbase(t);
+		}
+	}
 	val p = binop(O_MUL, a, b, 0, loc), r = p;
 	r.n = 1;
 	for (int i = 1; i < p.n; i++) {
@@ -2780,14 +2821,7 @@ static val call(const vcg_node *n)
 		val v = arg(n, 0);
 		if (f[0] == 'l' && v.n == 1)
 			return binop(O_MAX, v, v, 1, n->loc);
-		val d = binop(O_MUL, v, v, 0, n->loc), s2 = d;
-		s2.n = 1;
-		for (int i = 1; i < d.n; i++) {
-			val l = d;
-			l.n = 1;
-			l.c[0] = d.c[i];
-			s2 = binop(O_ADD, s2, l, 0, n->loc);
-		}
+		val s2 = vdot(v, v, n->loc);
 		val rs = vunary(O_RSQ, s2, n->loc);
 		if (f[0] == 'l')
 			return vunary(O_RCP, rs, n->loc);
@@ -3417,6 +3451,87 @@ static int is_temp_val(const val *v, unsigned m)
 	return b >= 0 && G.b[b].kind == B_TEMP;
 }
 
+/* Pixel shaders: every mul used by one add becomes a mad with it, and the
+ * sign or absolute value of a source goes into the instruction reading it. */
+static void fold_ops(void)
+{
+	int *uses = table(26), *by = table(27);
+	CLEAR(uses);
+	CLEAR(by);
+	for (int i = 0; i < G.nops; i++) {
+		const irop *o = &G.ops[i];
+		if (!o->live)
+			continue;
+		by[o->dst] = i + 1;
+		for (int k = 0; k < 3; k++)
+			for (int j = 0; j < o->s[k].n && o->s[k].ty != TY_BOOL; j++)
+				if (o->s[k].c[j].base >= 0)
+					uses[o->s[k].c[j].base]++;
+	}
+	/* conditions and results read it too: not for one op alone */
+	for (int i = 0; i < G.ncn; i++)
+		if (G.cn[i].kind == C_LEAF && G.cn[i].d.base >= 0)
+			uses[G.cn[i].d.base] += 100;
+	for (int r = 0; r < G.nroots; r++)
+		for (int j = 0; j < G.roots[r].n; j++)
+			if (G.roots[r].c[j].base >= 0)
+				uses[G.roots[r].c[j].base] += 100;
+	for (int i = 0; i < G.nops; i++) {
+		irop *a = &G.ops[i];
+		if (!a->live)
+			continue;
+		for (int side = 0; side < 2 && a->op == O_ADD; side++) {
+			const val mv = a->s[side];
+			int t = one_base(&mv, a->mask);
+			if (t < 0 || G.b[t].kind != B_TEMP || uses[t] != mv.n || !by[t] || G.ops[by[t] - 1].op != O_MUL)
+				continue;
+			irop *m = &G.ops[by[t] - 1];
+			val x = m->s[0], y = m->s[1], c = a->s[1 - side];
+			x.n = y.n = mv.n;
+			for (int l = 0; l < mv.n; l++) {
+				x.c[l] = m->s[0].c[mv.c[l].ch];
+				y.c[l] = m->s[1].c[mv.c[l].ch];
+			}
+			a->op = O_MAD;
+			a->neg2 = side == 1 && a->neg;
+			a->neg = m->neg ^ (side == 0 && a->neg);
+			a->s[0] = x;
+			a->s[1] = y;
+			a->s[2] = c;
+			m->live = 0;
+			/* the texts of both are one place in the source now */
+		}
+	}
+	for (int i = 0; i < G.nops; i++) {
+		irop *a = &G.ops[i];
+		if (!a->live || (a->op != O_MUL && a->op != O_ADD && a->op != O_MIN && a->op != O_MAX && a->op != O_MAD))
+			continue;
+		for (int k = 0; k < (a->op == O_MAD ? 3 : 2); k++) {
+			int t = one_base(&a->s[k], a->mask);
+			if (t < 0 || G.b[t].kind != B_TEMP || !by[t])
+				continue;
+			const irop *m = &G.ops[by[t] - 1];
+			if (m->op != O_MAX || !m->neg || !same_val(&m->s[0], &m->s[1]))
+				continue;
+			if (a->op != O_MAD && k == 1) {
+				/* only the first source has it */
+				if (a->neg || a->abs[0])
+					continue;
+				val s = a->s[0];
+				a->s[0] = a->s[1];
+				a->s[1] = s;
+			}
+			int at = a->op == O_MAD ? k : 0;
+			val v = m->s[0], w = a->s[at];
+			v.n = w.n;
+			for (int l = 0; l < w.n; l++)
+				v.c[l] = m->s[0].c[w.c[l].ch];
+			a->s[at] = v;
+			a->abs[at] = 1;
+		}
+	}
+}
+
 /* A mul (used once) feeding an add, every source fitting mad without extra
  * moves: dest = iA * src1 + iC. Sony writes every mad with rpt_mode=3, for
  * any write mask, so vcg does too. */
@@ -3751,8 +3866,10 @@ static int src1_ok(val *v, unsigned m, vcg_loc loc)
 	return !(b >= 0 && nonspecial);
 }
 
-/* Broadcast constant src2 from the built-in table: c0.xxxx is 0.0 and
- * c12.xxxx is 0.5 (Sony uses both); -1 if v is not one of those. */
+/* Broadcast constant src2 from the built-in table: c0.xxxx is 0.0,
+ * c12.xxxx 0.5, c1.yyyy 1.0 and c4.xxxx 2.0 (Sony uses all four); -1 if v is
+ * not one of those. */
+static const char *const_name(int k) { return k == 1 ? "c1.yyyy" : k == 4 ? "c4.xxxx" : k == 12 ? "c12.xxxx" : "c0.xxxx"; }
 static int const_src2(const val *v, unsigned m)
 {
 	float k = 0;
@@ -3765,12 +3882,17 @@ static int const_src2(const val *v, unsigned m)
 		k = v->c[i].k;
 		first = 0;
 	}
-	return k == 0.0f ? 0 : k == 0.5f ? 12 : -1;
+	return k == 0.0f ? 0 : k == 0.5f ? 12 : G.is_vertex ? -1 : k == 1.0f ? 1 : k == 2.0f ? 4 : -1;
 }
 
+static int pair_text(char *o, size_t ol, const val *v, unsigned m);
 static int src2_ok(const val *v, unsigned m)
 {
+	char t[200];
 	if (const_src2(v, m) >= 0)
+		return 1;
+	/* another register: its first two channels from an even word on */
+	if (!G.is_vertex && pair_text(t, sizeof(t), v, m))
 		return 1;
 	return is_temp_val(v, m) && table_swz(v, m, 16) >= 0;
 }
@@ -3796,7 +3918,7 @@ static void legal_bin(const irop *o, int idx)
 {
 	val a = o->s[0], b = o->s[1];
 	unsigned m = o->mask;
-	if (idx == out_candidate) {
+	if (idx == out_candidate && !o->abs[0]) {
 		/* Sony: the last op writes the f16 output itself when both sources
 		 * can sit in internal registers (SDL texture_f: two packs, mul.f16). */
 		int ok = (is_temp_val(&a, m) || is_pa(&a, m)) && (is_temp_val(&b, m) || is_pa(&b, m));
@@ -3811,7 +3933,7 @@ static void legal_bin(const irop *o, int idx)
 			return;
 		}
 	}
-	if (o->neg) {
+	if (o->neg || o->abs[0]) {
 		if (!src2_ok(&b, m))
 			b = materialize(b, m, o->loc);
 		if (!src1_ok(&a, m, o->loc))
@@ -3854,6 +3976,160 @@ static void legal_bin(const irop *o, int idx)
 	e->s[0] = a;
 	e->s[1] = b;
 	e->neg = o->neg;
+	e->abs[0] = o->abs[0];
+}
+
+/* ---- mad ------------------------------------------------------------------- */
+/* Two forms. mad.f32 reads s[0] and s[2] from internal registers, any lanes,
+ * and s[1] from anywhere. mad2.f32 reads all three from anywhere, s[0] but
+ * for uniforms and constants, with few swizzles; of a register that is not
+ * internal only two channels. Sony uses mad2 for nearly all single values. */
+static const char *const kMad2[3][8] = { { "xxxx", "yyyy", "zzzz", "wwww", "xyzw", "yzxw", "xyww", "zwxy" },
+	                                     { "xxxx", "yyyy", "zzzz", "wwww", "xyzw", "xyyz", "yyww", "wyzw" },
+	                                     { "xxxx", "yyyy", "zzzz", "wwww", "xyzw", "xzww", "xxyz", "xyzz" } };
+
+/* the first channel of the pair v's lanes are in, -1 if they are not in one */
+static int pair_start(const val *v, unsigned m)
+{
+	int e = 4;
+	for (int l = 0; l < 4; l++)
+		if ((m >> l & 1) && v->c[l].ch < e)
+			e = v->c[l].ch;
+	e &= ~1;
+	for (int l = 0; l < 4; l++)
+		if ((m >> l & 1) && v->c[l].ch > e + 1)
+			return -1;
+	return e;
+}
+
+static int mad2_swz(const val *v, unsigned m, int slot, int e)
+{
+	for (int k = 0; k < 8; k++) {
+		int ok = 1;
+		for (int l = 0; l < 4 && ok; l++)
+			if (m >> l & 1)
+				ok = kMad2[slot][k][l] == "xyzw"[v->c[l].ch - e];
+		if (ok)
+			return k;
+	}
+	return -1;
+}
+
+/* v can be source slot of mad2 as it is, or as a literal */
+static int mad2_ok(const val *v, unsigned m, int slot)
+{
+	int b = one_base(v, m), e;
+	if (b < 0) {
+		/* the same constant in every lane, or two */
+		int same = 1, all = 1, first = -1;
+		for (int l = 0; l < 4; l++)
+			if (m >> l & 1) {
+				first = first < 0 ? l : first;
+				all &= v->c[l].base < 0;
+				same &= v->c[l].base < 0 && v->c[l].k == v->c[first].k;
+			}
+		return slot && all && (same || m == 3);
+	}
+	if (G.b[b].kind == B_TEMP)
+		return mad2_swz(v, m, slot, 0) >= 0;
+	if (!slot && (G.b[b].kind == B_UNIFORM || G.b[b].kind == B_LITERAL))
+		return 0;
+	e = pair_start(v, m);
+	return e >= 0 && mad2_swz(v, m, slot, e) >= 0;
+}
+
+/* moves it takes to bring v's lanes into an internal register */
+static int moves(const val *v, unsigned m)
+{
+	int n = 0;
+	for (int l = 0; l < 4; l++) {
+		int first = m >> l & 1;
+		for (int j = 0; j < l; j++)
+			first &= !((m >> j & 1) && (v->c[j].base < 0 ? -1 : v->c[j].base) == (v->c[l].base < 0 ? -1 : v->c[l].base));
+		n += first;
+	}
+	return n;
+}
+
+static int in_i(const val *v, unsigned m) { return is_temp_val(v, m) && table_swz(v, m, 32) >= 0; }
+static int mad_src1_ok(const val *v, unsigned m)
+{
+	int k = 1;
+	for (int l = 0; l < 4; l++)
+		if (m >> l & 1)
+			k &= v->c[l].base < 0;
+	return k || (one_base(v, m) >= 0 && table_swz(v, m, 32) >= 0);
+}
+
+static void legal_mad(const irop *o)
+{
+	unsigned m = o->mask;
+	int best = 99, form = 0, swap = 0;
+	for (int f = 1; f >= 0; f--)
+		for (int w = 0; w < 2; w++) {
+			const val *a = &o->s[w], *b = &o->s[1 - w], *c = &o->s[2];
+			int n;
+			if (f)
+				n = (mad2_ok(a, m, 0) ? 0 : moves(a, m)) + (mad2_ok(b, m, 1) ? 0 : moves(b, m)) +
+				    (mad2_ok(c, m, 2) ? 0 : moves(c, m));
+			else if (o->abs[0] || o->abs[1] || o->abs[2])
+				continue;
+			else
+				n = (in_i(a, m) ? 0 : moves(a, m)) + (mad_src1_ok(b, m) ? 0 : moves(b, m)) + (in_i(c, m) ? 0 : moves(c, m));
+			/* as many: the form more hardware runs have seen, for vectors */
+			if (n < best || (n == best && !f && form && m & (m - 1)))
+				best = n, form = f, swap = w;
+		}
+	val s[3] = { o->s[swap], o->s[1 - swap], o->s[2] };
+	for (int k = 0; k < 3; k++) {
+		if (form ? !mad2_ok(&s[k], m, k) : k == 1 ? !mad_src1_ok(&s[k], m) : !in_i(&s[k], m))
+			s[k] = materialize(s[k], m, o->loc);
+		else if (one_base(&s[k], m) < 0 && !(form && const_src2(&s[k], m) >= 0))
+			literalize(&s[k], m, o->loc);
+	}
+	irop *e = emit_op(O_MAD, o->dst, m, o->loc);
+	for (int k = 0; k < 3; k++)
+		e->s[k] = s[k];
+	e->abs[0] = o->abs[swap];
+	e->abs[1] = o->abs[1 - swap];
+	e->abs[2] = o->abs[2];
+	e->neg = o->neg;
+	e->neg2 = o->neg2;
+	e->form = form;
+}
+
+/* a dot product: one side in an internal register, lanes in order, the other
+ * from anywhere (Sony: dp3.f32 i0.x, i0.xyz, sa26.yzw0 rpt_mode=3) */
+static int in_order(const val *v, unsigned m)
+{
+	if (!is_temp_val(v, m))
+		return 0;
+	for (int l = 0; l < 4; l++)
+		if ((m >> l & 1) && v->c[l].ch != l)
+			return 0;
+	return 1;
+}
+
+static void legal_dp(const irop *o)
+{
+	unsigned m = (1u << o->s[0].n) - 1;
+	val a = o->s[0], b = o->s[1];
+	int same = same_val(&a, &b);
+	if (!in_order(&a, m) && (in_order(&b, m) || (is_pa(&b, m) && !is_pa(&a, m)) || !src1_ok(&b, m, o->loc))) {
+		val t = a;
+		a = b;
+		b = t;
+	}
+	if (!in_order(&a, m)) {
+		a = materialize(a, m, o->loc);
+		if (same)
+			b = a;
+	}
+	if (!src1_ok(&b, m, o->loc))
+		b = materialize(b, m, o->loc);
+	irop *e = emit_op(O_DP, o->dst, 1, o->loc);
+	e->s[0] = a;
+	e->s[1] = b;
 }
 
 /* ---- rcp, frc, moves and matrix products --------------------------------- */
@@ -3877,7 +4153,9 @@ static void legal_rcp(const irop *o)
 static void legal_frc(const irop *o)
 {
 	val v = o->s[0];
-	if (!is_temp_val(&v, o->mask) || table_swz(&v, o->mask, 16) < 0)
+	char t[200];
+	if ((!is_temp_val(&v, o->mask) || table_swz(&v, o->mask, 16) < 0) &&
+	    (G.is_vertex || !pair_text(t, sizeof(t), &v, o->mask)))
 		v = materialize(v, o->mask, o->loc);
 	irop *e = emit_op(O_FRC, o->dst, o->mask, o->loc);
 	e->s[0] = v;
@@ -4032,8 +4310,9 @@ static void emit_tst(int leaf, int p, int guard, vcg_loc loc)
 	v.c[0] = d;
 	/* the value tested is read as src1 of tst: an internal register (any
 	 * lane, chan_cc) or a PA or r register pair (Sony: pa, r and i); uniforms
-	 * and literals are moved into an internal register first */
-	if (G.b[d.base].kind == B_UNIFORM || G.b[d.base].kind == B_LITERAL)
+	 * and literals too in pixel shaders (Sony: tst.sub.f32 p0, sa4, ...),
+	 * vertex shaders move them into an internal register first */
+	if (G.is_vertex && (G.b[d.base].kind == B_UNIFORM || G.b[d.base].kind == B_LITERAL))
 		v = materialize(v, 1, loc);
 	irop *e = emit_op(O_TST, -3, 1, loc);
 	e->s[0] = v;
@@ -4071,6 +4350,7 @@ static int emit_cond_p(int h, int want, vcg_loc loc)
 
 static int emit_cond(int h, vcg_loc loc) { return emit_cond_p(h, -1, loc); }
 
+static int movsrc_text(char *o, size_t ol, const val *v, unsigned m);
 /* d = c ? a : b: b into d, then a predicated move of a for each condition */
 static void legal_sel(const irop *o)
 {
@@ -4093,7 +4373,8 @@ static void legal_sel(const irop *o)
 		done |= mh;
 		val tv = o->s[0];
 		int p = G.tight ? emit_cond(o->lc[l], o->loc) : 0;
-		if (!is_temp_val(&tv, mh) || table_swz(&tv, mh, 16) < 0)
+		char t[200];
+		if ((!is_temp_val(&tv, mh) || table_swz(&tv, mh, 16) < 0) && (G.is_vertex || !movsrc_text(t, sizeof(t), &tv, mh)))
 			tv = materialize(tv, mh, o->loc);
 		if (!G.tight)
 			p = emit_cond(o->lc[l], o->loc);
@@ -4231,7 +4512,14 @@ static void val_uniforms(const val *v, int cond, vcg_loc loc)
 static void legal_op(const irop *o, int idx)
 {
 	switch (o->op) {
+	case O_DP:
+		legal_dp(o);
+		return;
 	case O_MAD: {
+		if (!G.is_vertex) {
+			legal_mad(o);
+			return;
+		}
 		/* the first and third sources must be internal registers; a temporary
 		 * moved to r registers since fusion is moved back */
 		val s0 = o->s[0], s2 = o->s[2];
@@ -4284,7 +4572,11 @@ static void legal_op(const irop *o, int idx)
  * register, then stored */
 static void legal_top(const irop *o, int idx)
 {
-	if (o->dst >= 0 && G.b[o->dst].kind == B_SPILL) {
+	/* one or two values go there straight from the instruction */
+	int straight = !G.is_vertex && !(o->mask & ~3u) &&
+	               (o->op == O_MUL || o->op == O_ADD || o->op == O_MIN || o->op == O_MAX || o->op == O_MAD || o->op == O_DP ||
+	                o->op == O_FRC || o->op == O_RCP || o->op == O_RSQ || o->op == O_EXP || o->op == O_LOG || o->op == O_LOGA);
+	if (o->dst >= 0 && G.b[o->dst].kind == B_SPILL && !straight) {
 		irop c = *o;
 		c.dst = new_base(B_TEMP, G.b[o->dst].n, NULL, o->loc);
 		legal_op(&c, idx);
@@ -4387,7 +4679,6 @@ static void pack_src(char *o, size_t ol, const val *v, unsigned m)
 }
 
 static void vinst_text(char *o, size_t ol, const irop *e);
-static int pair_text(char *o, size_t ol, const val *v, unsigned m);
 
 /* a register of base b, k words further on (NAME+k) */
 static void reg_off(char *o, size_t ol, int b, int k)
@@ -4406,7 +4697,7 @@ static void reg_off(char *o, size_t ol, int b, int k)
 
 static void inst_text(char *o, size_t ol, const irop *e)
 {
-	char d[16], m[8], s1[160], s2[64], w1[8];
+	char d[16], m[8], s1[160], s2[100], w1[8];
 	if (e->dst == DST_VOUT) {
 		vinst_text(o, ol, e);
 		return;
@@ -4414,6 +4705,8 @@ static void inst_text(char *o, size_t ol, const irop *e)
 	mask_str(m, e->mask);
 	if (e->dst < 0)
 		snprintf(d, sizeof(d), "out");
+	else if (in_r(e->dst))
+		snprintf(d, sizeof(d), "r%d", G.b[e->dst].reg);
 	else
 		snprintf(d, sizeof(d), "i%d", G.b[e->dst].reg);
 	if (e->op == O_MOV) {
@@ -4486,8 +4779,9 @@ static void inst_text(char *o, size_t ol, const irop *e)
 		return;
 	}
 	if (e->op == O_PMOV) {
-		int b = one_base(&e->s[0], e->mask);
-		snprintf(o, ol, "mov.f32 %s.%s, i%d.%s", d, m, G.b[b].reg, kSwz4[table_swz(&e->s[0], e->mask, 16)]);
+		if (!movsrc_text(s1, sizeof(s1), &e->s[0], e->mask))
+			vcg_error(e->loc, "internal error: no swizzle for a move");
+		snprintf(o, ol, "mov.f32 %s.%s, %s", d, m, s1);
 		return;
 	}
 	if (e->op == O_STORE) {
@@ -4574,9 +4868,56 @@ static void inst_text(char *o, size_t ol, const irop *e)
 	}
 	if (e->op == O_FRC) {
 		int b = one_base(&e->s[0], e->mask);
+		if (G.b[b].kind != B_TEMP) {
+			if (!pair_text(s1, sizeof(s1), &e->s[0], e->mask))
+				vcg_error(e->loc, "internal error: no swizzle for frac");
+			snprintf(o, ol, "frc.f32 %s.%s, %s, %s", d, m, s1, s1);
+			return;
+		}
 		free_swz(w1, &e->s[0], e->mask);
 		snprintf(o, ol, "frc.f32 %s.%s, i%d.%s, i%d.%s", d, m, G.b[b].reg, w1, G.b[b].reg,
 		         kSwz4[table_swz(&e->s[1], e->mask, 16)]);
+		return;
+	}
+	if (e->op == O_DP) {
+		int nl = e->s[0].n, b = -1;
+		for (int l = 0; l < nl; l++)
+			b = e->s[1].c[l].base >= 0 ? e->s[1].c[l].base : b;
+		free_swz(w1, &e->s[1], (1u << nl) - 1);
+		if (nl == 2)
+			w1[2] = w1[3] = '0';
+		if (b >= 0)
+			regname(s1, sizeof(s1), b);
+		else
+			snprintf(s1, sizeof(s1), "c0");
+		snprintf(o, ol, "dp%d.f32 %s.%s, i%d.%s, %s.%s rpt_mode=3", nl == 4 ? 4 : 3, d, m,
+		         G.b[one_base(&e->s[0], (1u << nl) - 1)].reg, nl == 2 ? "xy1" : nl == 3 ? "xyz" : "xyzw", s1, w1);
+		return;
+	}
+	if (e->op == O_MAD && e->form) {
+		char t[3][100];
+		for (int k = 0; k < 3; k++) {
+			int c = const_src2(&e->s[k], e->mask), b = one_base(&e->s[k], e->mask), at = 0;
+			char r[90];
+			if (b < 0) {
+				snprintf(t[k], sizeof(t[k]), "%s", const_name(c));
+				continue;
+			}
+			if (G.b[b].kind == B_TEMP)
+				snprintf(r, sizeof(r), "i%d", G.b[b].reg);
+			else {
+				at = pair_start(&e->s[k], e->mask);
+				reg_off(r, sizeof(r), b, at);
+			}
+			snprintf(t[k], sizeof(t[k]), "%s.%s", r, kMad2[k][mad2_swz(&e->s[k], e->mask, k, at)]);
+		}
+		snprintf(o, ol, "mad2.f32 %s.%s, %s, %s, %s", d, m, t[0], t[1], t[2]);
+		if (e->abs[0])
+			snprintf(o + strlen(o), ol - strlen(o), " s0abs");
+		if (e->neg || e->abs[1])
+			snprintf(o + strlen(o), ol - strlen(o), " s1mod=%d", !!e->neg + 2 * !!e->abs[1]);
+		if (e->neg2 || e->abs[2])
+			snprintf(o + strlen(o), ol - strlen(o), " s2mod=%d", !!e->neg2 + 2 * !!e->abs[2]);
 		return;
 	}
 	if (e->op == O_MAD) {
@@ -4587,16 +4928,21 @@ static void inst_text(char *o, size_t ol, const irop *e)
 		regname(g1, sizeof(g1), one_base(&e->s[2], k));
 		snprintf(o, ol, "mad.f32 %s.%s, %s.%s, %s.%s, %s.%s rpt_mode=3", d, m, g0, kSwz4[table_swz(&e->s[0], k, 32)],
 		         sr, kSwz4[table_swz(&e->s[1], k, 32)], g1, kSwz4[table_swz(&e->s[2], k, 32)]);
+		snprintf(o + strlen(o), ol - strlen(o), "%s%s", e->neg ? " s1neg" : "", e->neg2 ? " g1neg" : "");
 		return;
 	}
-	/* src2: iN with a table swizzle, or the constant 0 */
+	/* src2: iN with a table swizzle, two channels of another register, or a
+	 * built-in constant */
 	int b2 = one_base(&e->s[1], e->mask);
-	if (b2 >= 0) {
+	if (b2 >= 0 && G.b[b2].kind != B_TEMP) {
+		if (!pair_text(s2, sizeof(s2), &e->s[1], e->mask))
+			vcg_error(e->loc, "internal error: no swizzle for a second source");
+	} else if (b2 >= 0) {
 		char r[16];
 		regname(r, sizeof(r), b2);
 		snprintf(s2, sizeof(s2), "%s.%s", r, kSwz4[table_swz(&e->s[1], e->mask, 16)]);
 	} else
-		snprintf(s2, sizeof(s2), "c%d.xxxx", const_src2(&e->s[1], e->mask));
+		snprintf(s2, sizeof(s2), "%s", const_name(const_src2(&e->s[1], e->mask)));
 	int b1 = one_base(&e->s[0], e->mask), anyb = -1;
 	for (int i = 0; i < 4; i++)
 		if ((e->mask >> i & 1) && e->s[0].c[i].base >= 0)
@@ -4610,9 +4956,9 @@ static void inst_text(char *o, size_t ol, const irop *e)
 		regname(s1, sizeof(s1), b2); /* any register: the swizzle gives constants */
 	else
 		snprintf(s1, sizeof(s1), "c0");
-	snprintf(o, ol, "%s.%s %s.%s, %.63s.%s, %s", op_names[e->op], e->dst < 0 ? "f16" : "f32", d, m, s1, w1, s2);
-	if (e->neg)
-		snprintf(o + strlen(o), ol - strlen(o), " s1mod=1");
+	snprintf(o, ol, "%s.%s %s.%s, %.63s.%s, %.95s", op_names[e->op], e->dst < 0 ? "f16" : "f32", d, m, s1, w1, s2);
+	if (e->neg || e->abs[0])
+		snprintf(o + strlen(o), ol - strlen(o), " s1mod=%d", !!e->neg + 2 * !!e->abs[0]);
 }
 
 /* ---- vertex outputs -------------------------------------------------------- */
@@ -4744,7 +5090,7 @@ static int src2_text(char *o, size_t ol, const val *v, unsigned m)
 {
 	int b = one_base(v, m), c = const_src2(v, m);
 	if (c >= 0) {
-		snprintf(o, ol, "c%d.xxxx", c);
+		snprintf(o, ol, "%s", const_name(c));
 		return 1;
 	}
 	if (b >= 0 && G.b[b].kind == B_TEMP) {
@@ -5131,7 +5477,7 @@ static int alloc_try(const val *out, int pack, int *lane)
 			G.b[i].reg = -1;
 	}
 	for (int i = 0; i < nF; i++) {
-		unsigned rm = F[i].op == O_DP4 ? 0xfu : F[i].mask; /* dp4 reads all four lanes */
+		unsigned rm = F[i].op == O_DP4 || F[i].op == O_DP ? 0xfu : F[i].mask; /* they read all their lanes */
 		for (int k = 0; k < 3; k++)
 			for (int j = 0; j < 4; j++)
 				if ((rm >> j & 1) && F[i].s[k].c[j].base >= 0 && (F[i].op == O_MAD || k < 2) &&
@@ -5203,7 +5549,7 @@ static void lane_rewrite(const int *lane)
 		if (e->dst >= 0 && G.b[e->dst].kind == B_TEMP && lane[e->dst]) {
 			int o = lane[e->dst];
 			e->mask <<= o;
-			for (int k = 0; k < 3; k++) {
+			for (int k = 0; k < 3 && e->op != O_DP; k++) {
 				e->s[k].c[o] = e->s[k].c[0];
 				if (e->s[k].n <= o)
 					e->s[k].n = o + 1;
@@ -5231,8 +5577,8 @@ static void may_share(int *moved)
 	for (int i = 0; i < nF; i++) {
 		const irop *e = &F[i];
 		if (e->dst >= 0 && moved[e->dst])
-			moved[e->dst] = e->op == O_STORE && e->mask == 1 ? moved[e->dst] + 1 : 0;
-		if (e->op == O_STORE || e->op == O_MUL || e->op == O_ADD || e->op == O_MIN || e->op == O_MAX || e->op == O_MAD ||
+			moved[e->dst] = e->mask == 1 ? moved[e->dst] + 1 : 0;
+		if (e->op == O_DP || e->op == O_STORE || e->op == O_MUL || e->op == O_ADD || e->op == O_MIN || e->op == O_MAX || e->op == O_MAD ||
 		    e->op == O_MOV || e->op == O_TST)
 			continue;
 		for (int k = 0; k < 3; k++)
@@ -5252,11 +5598,13 @@ static void to_second(const int *second, val *out)
 {
 	for (int i = 0; i < nF; i++) {
 		irop *e = &F[i];
-		if (e->op == O_STORE && second[e->dst]) {
+		if (e->dst >= 0 && second[e->dst]) {
 			e->mask = 2;
-			e->s[0].c[1] = e->s[0].c[0];
-			if (e->s[0].n < 2)
-				e->s[0].n = 2;
+			for (int k = 0; k < 3 && e->op != O_DP; k++) {
+				e->s[k].c[1] = e->s[k].c[0];
+				if (e->s[k].n < 2)
+					e->s[k].n = 2;
+			}
 		}
 		for (int k = 0; k < 3; k++)
 			for (int j = 0; j < 4 && j < e->s[k].n; j++)
@@ -6312,7 +6660,7 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 	G.roots[0] = out;
 	G.nroots = 1;
 	dead_code();
-	fuse_mad();
+	fold_ops();
 	dead_code();
 
 	/* return tex2D(...) of the first fetch, nothing else: fetch as f16
