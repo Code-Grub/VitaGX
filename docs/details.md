@@ -425,6 +425,39 @@ against stand-in GXM functions and a small software rasterizer, and the
 vcg M4 test pack with its real shaders on gxptool's host evaluator.
 Turn the demo off with `-DVGX_BUILD_EXAMPLES=OFF`.
 
+## Troubleshooting
+
+### vita-elf-create stops with no message
+
+It exits with code 127, or 0xC0000374 on Windows. This is a VitaSDK bug, not
+your code: when a program's code ends less than about 2 KiB before a 64 KiB
+boundary, there is no room for the module information vita-elf-create adds,
+and it crashes. Any change in code size moves the boundary. Linking with
+`-Wl,--gc-sections` is the quickest.
+
+## Splash screen
+
+To show the Vita GX logo when your game starts, call the splash after
+`vgxInit`. It takes about 3 seconds, and X, O or START skip it. A game that
+doesn't call it has none of it in its file.
+
+```c
+#include <vgx_splash.h>
+
+vgxInit(NULL);
+vgxSplashRun(NULL);
+
+vgxSplashParams sp;             /* or with your own settings */
+vgxSplashParamsDefault(&sp);
+sp.style = VGX_SPLASH_SETTLE;
+vgxSplashRun(&sp);
+```
+
+`vgxSplashParams` sets the length, the style (`VGX_SPLASH_SPIN`, the default,
+keeps turning; `VGX_SPLASH_SETTLE` spins in and stops facing you), the skip
+buttons, the background color and a per-frame callback for loading work. The
+mesh is made offline from the logo by `tools/splash/logo2mesh.py`.
+
 ## Minimal use
 
 A textured, alpha-blended quad (shaders: vita2d's `texture_v` and

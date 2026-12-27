@@ -1,0 +1,7 @@
+// vgx showcase (zlib). Brightest where the shape faces the eye.
+float4 main(float3 vNormal : TEXCOORD0, float3 vView : TEXCOORD1, float3 vColor : TEXCOORD2) : COLOR
+{
+	float f = max(dot(normalize(vNormal), vView), 0.0);
+	float core = f * f;
+	return float4(vColor * (0.10 + 0.95 * core + 0.35 * core * core * core) + core * core * core * core * 0.10, 1.0);
+}

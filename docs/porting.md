@@ -235,8 +235,8 @@ framebuffer, so drop any v-flip the GL code did when sampling it.
 
 ## Not in vgx yet
 
-PVRTC textures and float render targets. See "Limits and
-known gaps" in the README for the full list, including what `vcg` does
+PVRTC textures and float render targets. See "Known
+limits" in the README for the full list, including what `vcg` does
 not compile yet. If your port needs one of these, please open an issue.
 
 ## Making it fast

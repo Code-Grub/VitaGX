@@ -1,171 +1,69 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png">
-    <img src="docs/logo-light.png" alt="Vita GX" width="600">
+    <img src="docs/logo-light.png" alt="Vita GX" width="520">
   </picture>
 </p>
 
-<p align="center"><b>Open graphics layer for GXM</b></p>
+<p align="center"><b>A native graphics library and open shader compiler for the PS Vita</b></p>
 
-A thin, native C graphics library for the PS Vita that talks to GXM
-directly, in the spirit of Citro3D on the 3DS. It replaces vitaGL for
-homebrew that wants speed and control without an OpenGL layer in the way,
-and it comes with the open shader tools the Vita never had: an offline
-GXP assembler (`gxptool`) and a compiler for a subset of Cg (`vcg`), so
-building shaders needs no Sony files at all.
+<p align="center">
+  <a href="https://github.com/Code-Grub/VitaGX/releases/latest"><img src="https://img.shields.io/github/v/release/Code-Grub/VitaGX?label=release&color=1e88e5" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-zlib-1e88e5" alt="License: zlib"></a>
+  <a href="docs/hardware-results.md"><img src="https://img.shields.io/badge/tested%20on-PS%20Vita%20hardware-2e7d32" alt="Tested on PS Vita hardware"></a>
+</p>
 
-The name reads as "Vita GX", after GXM, the Vita's own graphics API that
-vgx sits on. License: zlib.
+<p align="center">
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#compiling-shaders">Compiling shaders</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#performance">Performance</a> ·
+  <a href="#documentation">Documentation</a> ·
+  <a href="https://github.com/Code-Grub/VitaGX/releases/latest">Download</a>
+</p>
 
-## Only need the shader compiler?
+Vita GX has two parts. Use either one alone, or both together:
 
-The shader tools work without vgx, and need nothing of Sony's:
+- **vgx** is a small C library that talks to GXM, the Vita's own graphics
+  API, directly. It works in the spirit of Citro3D on the 3DS, with no
+  OpenGL layer in between.
+- **vcg** compiles Cg shaders to `.gxp`, on your PC or on the Vita while your
+  program runs. It needs no Sony files and no `libshacccg.suprx`.
 
-- **On your PC:** `vcg shader.cg -o shader.gxp` makes a shader any GXM
-  program can load. Ready built for Windows in each release's
-  `vgx-shader-tools` zip; [building them](#build) takes two commands.
-- **On the Vita:** `libvcg.a` compiles Cg source while your program runs.
-- **For vitaGL ports:** link `vcgshark vcg` where you have `vitashark
-  SceShaccCgExt SceShaccCg_stub`. Your players no longer need
-  `libshacccg.suprx`. [How, and what is missing](docs/porting.md#keeping-vitagl).
+| You want to | Start here |
+|---|---|
+| Write a new game or port on GXM | [Getting started](#getting-started) |
+| Compile shaders on your PC | [Compiling shaders](#compiling-shaders) |
+| Drop `libshacccg.suprx` from a vitaGL port | [Keeping vitaGL](docs/porting.md#keeping-vitagl) |
+| Move a game from vitaGL to vgx | [Porting guide](docs/porting.md) |
 
-vcg knows a part of Cg, not all of it: see [Limits](#limits-and-known-gaps).
+## Screenshots
 
-## Features
+All captured on a PS Vita, from [`examples/showcase`](examples/showcase). Every
+shader in it is compiled with vcg.
 
-- **Core:** GPU memory, GXM set-up and shut-down, a double-buffered
-  display queue with vsync control, an S8D24 depth buffer, fast clears and
-  a frame API with a GL-style viewport.
-- **Drawing (Citro3D style):** GPU buffers and per-frame scratch memory,
-  vertex layouts matched to shaders by name, programs with uniforms and
-  samplers found by name, linear and swizzled textures, blend modes,
-  depth, culling, viewport and scissor kept as state until changed, and
-  `vgxDrawArrays` / `vgxDrawElements`. Raw `sceGxm*` calls still work
-  in between.
-- **Compressed textures:** DXT1, DXT3 and DXT5 at any size, uploaded as a
-  DDS file stores them. Passed on a Vita (run 38).
-- **Palette textures:** 16 or 256 colors, at an eighth or a quarter of the
-  memory of RGBA8, and one texture can be drawn in many palettes. Passed
-  on a Vita (run 47).
-- **GPU memory:** small allocations share memory blocks, so a game can
-  have thousands of small textures and buffers. Passed on a Vita (run 40).
-- **Mipmaps:** full or partial chains for every texture format, DXT
-  included, uploaded level by level or averaged from level 0; trilinear
-  filtering and a level bias. Passed on a Vita (run 39).
-- **Stencil:** test, masks and operations for both faces or each its own,
-  on the screen and on texture targets with depth. 2D draws go through it
-  too. Passed on a Vita (run 36).
-- **MSAA:** smooth edges at 2 or 4 samples per pixel, on the screen and on
-  texture targets, with depth and stencil per sample. Passed on a Vita
-  (run 44).
-- **Render to texture:** draw into a texture and use it in the same frame,
-  as many times as you like: ping-pong effects, or away from the screen
-  and back. Passed on a Vita (run 50).
-- **Speed switches (hardware runs 25 and 26):** `vgxSetUniformSkip` (on
-  by default) stops re-uploading shader values that didn't change, and
-  `vgxSetBatching` (opt-in) joins small draws that change nothing in
-  between into one GPU draw, backing off when nothing joins. Both give the
-  same picture as plain draws. A
-  profiler (CMake option `VGX_PROFILE`) shows frame time, GPU wait, draw
-  counts and skipped uploads on screen; without the option it isn't in
-  the library at all.
-- **vgx2d:** batched sprites, sprite sheets, rectangles, lines, colored
-  quads and bitmap text with a built-in 8x16 font. Up to 10,000 quads go
-  to the GPU in one draw, and 2D and 3D draws mix in order.
-- **Optional splash:** call `vgxSplashRun(NULL)` after `vgxInit` to show
-  the Vita GX logo in 3D, lit and spinning, for about 3 seconds (X, O or
-  START skip it). Never shown otherwise, and a game that doesn't call it
-  has none of it in its file. Passed on a Vita.
-- **vgx_math:** vectors, 4x4 matrices and quaternions, with NEON versions
-  of everything that works on whole matrices or arrays and a plain C
-  fallback.
-- **gxptool:** assembles and disassembles `.gxp` shader binaries, and
-  writes new shaders from a short text form with every table laid out for
-  you. Rebuilds existing shaders byte for byte. Includes a host evaluator
-  that runs shaders on your PC.
-- **Shaders while the game runs:** `libvcg.a` is vcg for the Vita itself:
-  Cg source in, a shader out, in about 9 ms, without `libshacccg.suprx`.
-  Any GXM program can use it, with or without vgx. Passed on a Vita (run
-  60).
-- **For vitaGL ports:** `libvcgshark.a` takes vitaShaRK's place, so a
-  vitaGL app runs without `libshacccg.suprx` and compiles most shaders 10
-  times faster or more. Passed on a Vita (run 78); see
-  [docs/porting.md](docs/porting.md#keeping-vitagl) for how and what is
-  missing.
-- **vcg:** compiles Cg-style vertex and fragment shaders to `.gxp` on your
-  PC. On the Sony-compiled shaders it was checked against, its output is
-  the same code or gives the same results.
+| | |
+|:---:|:---:|
+| ![The Vita GX logo and shapes on a mirrored floor](docs/screenshots/shapes.png) | ![A field of 960 cubes](docs/screenshots/field.png) |
+| Shadow map, mirrored floor and 4x MSAA | 960 lit cubes with shadows, one draw each |
+| ![A lake at night](docs/screenshots/landscape.png) | ![A glowing knot](docs/screenshots/glow.png) |
+| 2D with vgx2d | Render to texture, blurred for the glow |
 
-## Tested on real hardware
+## Getting started
 
-Every feature above passed on a PS Vita (firmware 3.65) before it was
-called done: 84 hardware runs, and every one of the test apps passes in
-full. Highlights:
-
-| | vgx | vitaGL |
-|---|---|---|
-| CPU cost of one textured cube draw | 2.39 µs | about 4.7 µs |
-| One sprite with its 4 vertices | 3.58 µs | 7.23 µs |
-| Frame with 2,000 sprites drawn one at a time | 9.27 ms | 14.83 ms |
-| CPU time in scenes that draw | 25% to 64% less | |
-| Frame time where the GPU is the limit | up to 3% slower | |
-
-Both builds of the bench draw byte-for-byte identical pictures. The CPU
-time vgx saves is time a game gets back; where a scene is limited by the
-GPU rather than the CPU, vgx is not faster than vitaGL, and in the bench
-it is 1 to 3% slower (run 28; moving its buffers, textures, rings or
-depth into VRAM as vitaGL does made no difference). A NEON
-4x4 matrix multiply takes 260 ns against 1,322 ns in C. Full results,
-and the hardware quirks the runs uncovered: `docs/hardware-results.md`.
-
-## Build
-
-You need [VitaSDK](https://vitasdk.org) with `VITASDK` set and
+You need [VitaSDK](https://vitasdk.org), with `VITASDK` set and
 `$VITASDK/bin` on your `PATH`.
 
-```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j4
+Put the source in your project, for example in `external/vgx`, and add it to
+your `CMakeLists.txt`:
+
+```cmake
+set(VGX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+add_subdirectory(external/vgx)
+target_link_libraries(my_game vgx)
 ```
 
-This builds `build/libvgx.a` and every example as a `.vpk`.
-
-If vita-elf-create fails with no message (exit code 127, or 0xC0000374
-on Windows), it is a VitaSDK bug, not your code: when a program's code
-ends less than about 2 KiB before a 64 KiB boundary, there is no room
-for the module information vita-elf-create adds, and it crashes. Any
-change in code size moves the boundary; linking with
-`-Wl,--gc-sections` is the quickest. Add
-`-DVGX_BUILD_EXAMPLES=OFF` to build the library alone. Headers are in
-`include/`: `vgx.h`, `vgx2d.h`, `vgx_math.h`.
-
-The shader tools build with plain CMake and any C99 compiler (GCC, Clang
-or Visual Studio), no VitaSDK needed. Each release also has them ready
-built for Windows, in a zip of their own. To build them:
-
-```sh
-cmake -S tools/gxptool -B build-gxptool && cmake --build build-gxptool
-cmake -S tools/vcg -B build-vcg && cmake --build build-vcg
-```
-
-### Tests on your PC
-
-No Vita needed. Each runs with `ctest`:
-
-| Suite | Tests | What it checks |
-|---|---|---|
-| `tools/gxptool` | 70 | assembling, disassembling and evaluating shaders |
-| `tools/vcg` | 455 | compiling, comparing with Sony output, running shaders |
-| `tests/host` | 18 | the draw path, batching, vgx2d and test packs against a stand-in GXM |
-
-```sh
-cmake -S tests/host -B build-host -DVITASDK=$VITASDK
-cmake --build build-host && ctest --test-dir build-host
-```
-
-## Quick start
-
-A frame with 2D on it:
+A complete program:
 
 ```c
 #include <vgx.h>
@@ -187,63 +85,22 @@ int main(void)
 }
 ```
 
-A textured quad with your own shaders:
+Next, see [a textured quad with your own shaders](docs/details.md#minimal-use)
+or the programs in [`examples/`](examples). To build the library with every
+example as a `.vpk`:
 
-```c
-typedef struct { float x, y, z, u, v; } Vertex;
-
-vgxVertexLayout layout;
-vgxVertexLayoutInit(&layout);
-vgxVertexLayoutAdd(&layout, 0, "aPosition", SCE_GXM_ATTRIBUTE_FORMAT_F32, 3, offsetof(Vertex, x));
-vgxVertexLayoutAdd(&layout, 0, "aTexcoord", SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, offsetof(Vertex, u));
-vgxVertexLayoutSetStride(&layout, 0, sizeof(Vertex));
-
-vgxProgram prog;
-vgxProgramInit(&prog, texture_v_gxp, texture_f_gxp, &layout);
-vgxProgramSetUniformByName(&prog, VGX_STAGE_VERTEX, "wvp", 16, matrix);
-
-vgxTexture tex;
-vgxTextureInit(&tex, 64, 64, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, VGX_TEX_SWIZZLED, VGX_MEM_VRAM);
-vgxTextureUpload(&tex, rgbaPixels, 0);
-
-/* each frame, between vgxFrameDrawOn and vgxFrameEnd: */
-Vertex *v = vgxFrameAlloc(4 * sizeof(Vertex), 16);
-/* ... fill a triangle strip ... */
-vgxBindProgram(&prog);
-vgxBindTexture(vgxProgramGetSampler(&prog, "tex"), &tex);
-vgxBindVertexBuffer(0, v);
-vgxSetBlendMode(VGX_BLEND_ALPHA);
-vgxDrawArrays(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, 0, 4);
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j4
 ```
 
-If you'd like to show the Vita GX logo when your game starts, call the
-splash after `vgxInit` (it needs `SceCtrl_stub` for the skip buttons):
+Each [release](https://github.com/Code-Grub/VitaGX/releases/latest) also has
+the libraries and examples ready built. If `vita-elf-create` stops with no
+message, see [Troubleshooting](docs/details.md#troubleshooting).
 
-```c
-#include <vgx_splash.h>
+## Compiling shaders
 
-vgxInit(NULL);
-vgxSplashRun(NULL);             /* about 3 seconds */
-
-vgxSplashParams sp;             /* or with your own settings */
-vgxSplashParamsDefault(&sp);
-sp.style = VGX_SPLASH_SETTLE;
-vgxSplashRun(&sp);
-```
-
-`vgxSplashParams` sets the length, the style (`VGX_SPLASH_SPIN`, the default,
-keeps turning; `VGX_SPLASH_SETTLE` spins in and stops facing you), the skip buttons,
-the background colour and a per-frame callback for loading work. The
-mesh is made offline from the logo by `tools/splash/logo2mesh.py`.
-
-More: render to texture, maths and each API in detail are in
-`docs/details.md`. Working programs are in `examples/`. Moving a game
-from vitaGL: `docs/porting.md`.
-
-## Shaders with vcg
-
-Write the shader in Cg, compile it on your PC, and load the `.gxp` with
-`vgxProgramInit`. Nothing extra runs on the Vita.
+Write the shader in Cg:
 
 ```c
 float4 main(float2 vTexcoord : TEXCOORD0,
@@ -255,11 +112,21 @@ float4 main(float2 vTexcoord : TEXCOORD0,
 }
 ```
 
+**On your PC.** The result loads in any GXM program:
+
 ```sh
-build-vcg/vcg sprite_f.cg -o sprite_f.gxp
+vcg sprite_f.cg -o sprite_f.gxp
 ```
 
-Or on the Vita, while the program runs (link `-lvcg`):
+`vcg` comes ready built for Windows in the `vgx-shader-tools` zip of each
+release. On other systems it builds with CMake and a C99 compiler, without
+VitaSDK:
+
+```sh
+cmake -S tools/vcg -B build-vcg && cmake --build build-vcg
+```
+
+**On the Vita, while your program runs.** Link `vcg`:
 
 ```c
 #include <libvcg.h>
@@ -270,80 +137,92 @@ if (vcgCompile(source, NULL, &gxp, NULL, log, sizeof(log)) < 0)
 	show(log);              /* "shader:12: error: ..." */
 ```
 
-Or in an app that uses vitaGL or vitaShaRK, by linking `-lvcgshark -lvcg`
-instead of `-lvitashark -lSceShaccCgExt -lSceShaccCg_stub`.
+**In a vitaGL or vitaShaRK program.** Link `vcgshark vcg` in place of
+`vitashark SceShaccCgExt SceShaccCg_stub`. Your source stays the same.
 
-What vcg understands:
+vcg covers most of the Cg that ports use. Of 281 shaders taken from public
+Vita ports and vitaGL's samples, 279 compile and give the same results as
+their source. Anything it doesn't know gives a clear error with a line
+number. See [the language it accepts](tools/vcg/README.md#the-language).
 
-- **Shaders:** fragment shaders (inputs `TEXCOORD0`-`9`, `COLOR`, `WPOS`)
-  and vertex shaders (attributes, `POSITION`, `COLOR`, `TEXCOORD`, `PSIZE`,
-  `CLP0`-`7` outputs), with inputs and outputs one by one, in structs or as
-  globals.
-- **Types:** `float` to `float4`, matrices, structs, arrays, `sampler2D`,
-  and `bool` / `int` values. `half` and `fixed` are accepted and computed
-  as float.
-- **Code:** the usual operators, swizzles and constructors, `if`/`else`,
-  `?:`, comparisons, `&&`/`||`/`!`, `for`/`while`/`do` loops with a count
-  known at compile time, `break`, `continue`, `return` inside `if`,
-  `discard`, helper functions (inlined, several may share a name) with `out` and `inout` parameters,
-  `static` globals the shader can write, and the
-  preprocessor (`#define`, `#if`, `#include` and friends).
-- **Built-ins:** `tex2D` (also at computed coordinates), `tex2Dproj`, `tex2Dlod`, `tex2Dbias`,
-  `texCUBE` and its two kin, `mul`, `dot`,
-  `cross`, `min`, `max`, `clamp`, `saturate`, `lerp`, `step`,
-  `smoothstep`, `abs`, `sign`, `frac`, `floor`, `ceil`, `rcp`, `rsqrt`,
-  `sqrt`, `exp`, `exp2`, `log`, `log2`, `pow`, `sin`, `cos`, `tan`,
-  `asin`, `acos`, `atan`, `atan2`, `fmod`, `trunc`, `transpose`, `normalize`, `length`, `distance`, `reflect`, `any`, `all`, `ddx`,
-  `ddy`, `fwidth`.
+## Features
 
-That covers a good part of what ports are written with: of 281 shaders
-from four public Vita ports and vitaGL's samples, 279 compile and give the
-same results as their source on the PC. The 200 of them that could be
-checked on a Vita were all right there too (run 56).
+**Drawing**
+- Vertex layouts, uniforms and samplers found by name
+- Blending, depth, stencil, culling, viewport and scissor
+- Render to texture, and 2x or 4x MSAA
+- Raw `sceGxm*` calls work alongside it at any point
 
-Anything outside that gives a clear error, not wrong code. The full
-language, and how it compiles: `tools/vcg/README.md`. Writing shaders by
-hand in gxptool's short form: `tools/gxptool/README.md`.
+**Textures and memory**
+- Linear, swizzled, DXT1/3/5 and 16 or 256 color palette textures
+- Mipmaps, trilinear filtering and level bias
+- Small allocations share memory blocks, so thousands of small textures fit
 
-## Limits and known gaps
+**2D and maths**
+- Sprites, sprite sheets, shapes and bitmap text, up to 10,000 quads a draw
+- Vectors, matrices and quaternions, with NEON for the heavy ones
 
-- **vcg:** no half-precision maths (computed as float), no loops whose
-  count is only known at run time, no
-  textures in vertex shaders, and one color output. Shaders that need the
-  hardware's `dual` instruction forms (the LCD3x shader, for one) don't
-  compile yet.
-- **Library:** no PVRTC textures, and no float or tiled render targets.
-  Scissor snaps to a 32 px grid, as GXM's region clip
-  does.
-- **Porting:** no existing vitaGL homebrew has been ported yet. The bench
-  in `examples/bench` is written the way a typical vitaGL app is, and
-  `docs/porting.md` maps vitaGL calls to vgx calls.
+**Tools**
+- `vcg`: the shader compiler, as a program and as a library
+- `gxptool`: assembles and disassembles `.gxp` files, and runs shaders on
+  your PC
+- An optional on-screen profiler, left out of the library unless you ask
 
-## Project layout
+## Performance
 
-| Path | What it is |
+Measured on a PS Vita, with both libraries drawing identical pictures:
+
+| | vgx | vitaGL |
+|---|---:|---:|
+| CPU time for one textured cube | **2.39 µs** | about 4.7 µs |
+| CPU time for one sprite with its 4 vertices | **3.58 µs** | 7.23 µs |
+| Frame of 2,000 sprites, one draw each | **9.27 ms** | 14.83 ms |
+
+vgx saves CPU time: 25% to 64% in the scenes measured. Where the GPU is the
+limit it is not faster, and was 1% to 3% slower. All the numbers are in
+[hardware results](docs/hardware-results.md).
+
+## Testing
+
+A feature counts as done when it passes on a real Vita. There have been 85
+hardware runs so far, on firmware 3.65. These suites run on your PC, with no
+Vita needed:
+
+| Suite | Tests | Checks |
+|---|---:|---|
+| `tools/vcg` | 455 | compiling, running shaders, comparing with Sony's output |
+| `tools/gxptool` | 70 | assembling, disassembling and evaluating |
+| `tests/host` | 18 | drawing, batching and vgx2d on a stand-in GXM |
+
+How to run them: [testing guide](docs/testing.md) and
+[CONTRIBUTING](CONTRIBUTING.md).
+
+## Known limits
+
+- **vcg:** `half` is computed as `float`. No loops with a count known only at
+  run time, no textures in vertex shaders, and one color output. Shaders that
+  need the GPU's `dual` instructions don't compile yet.
+- **vgx:** no PVRTC textures, and no float or tiled render targets. Scissor
+  snaps to a 32 pixel grid, as GXM's own does.
+- No vitaGL game has been moved to vgx itself yet.
+
+## Documentation
+
+| Document | What's in it |
 |---|---|
-| `include/`, `src/` | the library |
-| `shaders/` | built-in shaders (clear pass, vgx2d) |
-| `examples/` | the cube demo, the bench and the test packs |
-| `tools/gxptool/` | shader assembler, disassembler and evaluator |
-| `tools/vcg/` | Cg-subset shader compiler |
-| `tools/fontgen/` | turns a BDF font into the built-in font table |
-| `tests/host/` | tests that run on your PC |
-| `docs/` | details, porting guide, testing guide, hardware results, design notes |
-| `research/` | notes on the GXP format and the shader language plan |
+| [Details](docs/details.md) | each part of the library, with examples |
+| [Porting guide](docs/porting.md) | vitaGL calls and their vgx counterparts |
+| [vcg](tools/vcg/README.md) | the shader language and how it compiles |
+| [gxptool](tools/gxptool/README.md) | the assembler and its text format |
+| [Hardware results](docs/hardware-results.md) | every run, and what each one found |
+| [Changelog](CHANGELOG.md) | what changed in each version |
 
-## Credits and licenses
+## License and credits
 
-vgx is zlib licensed (`LICENSE`), its built-in shaders included, so a
-game that uses only the core owes no notice. The one exception is
-vgx2d's default font, Spleen 8x16 (BSD 2-Clause): a game that uses vgx2d
-carries it, so include its notice (in `CREDITS.md`). Some examples and
-tests use shaders from vita2d (MIT), ClassiCube (BSD 3-Clause) and other
-projects; they are not part of the library.
-The henkaku wiki's SGX543 page (CC BY) is the basis of gxptool's
-instruction tables. No Sony files, no vitaGL code and no GPL code are in
-this project. Everything else, with full license texts:
-`CREDITS.md`.
+Vita GX is under the [zlib license](LICENSE), its built-in shaders included.
+vgx2d's default font, Spleen, is BSD 2-Clause: include its notice if your game
+uses vgx2d.
 
-Contributions are welcome: see `CONTRIBUTING.md`.
+gxptool's instruction tables build on the henkaku wiki's SGX543 page (CC BY).
+The project contains no Sony files, no vitaGL code and no GPL code.
+[CREDITS](CREDITS.md) lists everything, with full license texts.

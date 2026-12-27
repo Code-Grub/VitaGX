@@ -1,0 +1,13 @@
+// vgx showcase (zlib). A shape that gives off light: the direction to the eye and the fog.
+void main(float3 aPosition, float3 aNormal, float4 aColor,
+          uniform float4x4 uViewProj, uniform float4x4 uModel, uniform float4 uTint, uniform float4 uEye, uniform float4 uFogRange,
+          out float4 vPosition : POSITION, out float3 vNormal : TEXCOORD0, out float3 vView : TEXCOORD1, out float3 vColor : TEXCOORD2)
+{
+	float4 world = mul(float4(aPosition, 1.0), uModel);
+	float3 toEye = uEye.xyz - world.xyz;
+	float dist = length(toEye);
+	vPosition = mul(world, uViewProj);
+	vNormal = mul(float4(aNormal, 0.0), uModel).xyz;
+	vView = toEye / dist;
+	vColor = aColor.rgb * uTint.rgb * (1.0 - saturate((dist - uFogRange.x) * uFogRange.y));
+}

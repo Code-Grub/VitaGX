@@ -1,0 +1,27 @@
+// vgx showcase (zlib). What changes slowly over a surface is worked out here, once per
+// corner: the light of the sky, the rim, the glint's direction and the fog.
+void main(float3 aPosition, float3 aNormal, float4 aColor,
+          uniform float4x4 uViewProj, uniform float4x4 uModel, uniform float4x4 uLight,
+          uniform float4 uTint, uniform float4 uEye, uniform float4 uSun, uniform float4 uFog, uniform float4 uFogRange,
+          out float4 vPosition : POSITION, out float3 vNormal : TEXCOORD0, out float3 vHalf : TEXCOORD1,
+          out float3 vShadow : TEXCOORD2, out float3 vAmbient : TEXCOORD3, out float3 vDirect : TEXCOORD4)
+{
+	float4 world = mul(float4(aPosition, 1.0), uModel);
+	float3 N = normalize(mul(float4(aNormal, 0.0), uModel).xyz);
+	float3 toEye = uEye.xyz - world.xyz;
+	float dist = length(toEye);
+	float3 V = toEye / dist;
+	float3 color = aColor.rgb * uTint.rgb;
+	float fog = saturate((dist - uFogRange.x) * uFogRange.y);
+	float rim = 1.0 - saturate(dot(N, V));
+	rim = rim * rim * rim;
+	float3 sky = lerp(float3(0.10, 0.10, 0.16), float3(0.28, 0.36, 0.52), N.y * 0.5 + 0.5);
+
+	vPosition = mul(world, uViewProj);
+	vNormal = N;
+	vHalf = normalize(uSun.xyz + V);
+	// A little off the surface, so it doesn't shadow itself.
+	vShadow = mul(world + float4(N * 0.06, 0.0), uLight).xyz;
+	vAmbient = lerp(color * sky + rim * float3(0.14, 0.26, 0.46), uFog.rgb, fog);
+	vDirect = color * float3(1.04, 0.95, 0.82) * (1.0 - fog);
+}

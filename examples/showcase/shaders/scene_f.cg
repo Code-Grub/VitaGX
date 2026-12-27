@@ -1,0 +1,21 @@
+// vgx showcase (zlib). The sun, its glint and the shadow, per pixel. The shadow map holds
+// the distance to the light in two color channels.
+float4 main(float3 vNormal : TEXCOORD0, float3 vHalf : TEXCOORD1, float3 vShadow : TEXCOORD2,
+            float3 vAmbient : TEXCOORD3, float3 vDirect : TEXCOORD4,
+            uniform float4 uSun, uniform sampler2D uShadow) : COLOR
+{
+	float3 N = normalize(vNormal);
+	float2 near = tex2D(uShadow, vShadow.xy).xy;
+	float2 next = tex2D(uShadow, vShadow.xy + float2(0.0011, 0.0007)).xy;
+	float2 d = float2(near.x + near.y / 255.0, next.x + next.y / 255.0);
+	float2 s = step(vShadow.zz, d);
+	float light = (s.x + s.y) * 0.5 * max(dot(N, uSun.xyz), 0.0);
+	float g = max(dot(N, vHalf), 0.0);
+	g = g * g;
+	g = g * g;
+	g = g * g;
+	g = g * g;
+	g = g * g;
+	g = g * g;
+	return float4(vAmbient + (vDirect + g) * light, 1.0);
+}

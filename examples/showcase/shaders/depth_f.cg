@@ -1,0 +1,6 @@
+// vgx showcase (zlib). The distance to the light, spread over two color channels.
+float4 main(float4 vDepth : TEXCOORD0) : COLOR
+{
+	float2 e = frac(vDepth.x * float2(1.0, 255.0));
+	return float4(e.x - e.y / 255.0, e.y, 0.0, 1.0);
+}

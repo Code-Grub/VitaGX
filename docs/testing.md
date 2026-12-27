@@ -12,7 +12,8 @@ unsafe homebrew turned on, and nothing else.
 
 | File | Title ID | What it checks |
 |---|---|---|
-| `vgx_cube.vpk` | VGXC00001 | The vgx library: spinning cube (see the main README) |
+| `vgx_showcase.vpk` | VGXG00001 | Four scenes to look at: left and right change the scene, SELECT hides the caption, START quits |
+| `vgx_cube.vpk` | VGXC00001 | The vgx library: spinning cube (see `docs/details.md`) |
 | `vgx_cube_swap.vpk` | VGXC00002 | One hand-edited shader: red and blue swapped on the cube |
 | `vgx_shadertest.vpk` | VGXT00001 | The shader assembler: 18 self-checking tests in one app |
 | `vgx_stage2.vpk` | VGXS00001 | The stage 2 drawing API: 15 self-checking tests in one app |

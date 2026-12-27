@@ -16,6 +16,9 @@
   does.)
 - vcg: vertex shaders work out a repeated `int(i)` or `?:` once.
 - gxptool: `.structs` in the short form.
+- `examples/showcase`: four scenes with shadows, a mirrored floor, 2D and glow.
+- A shorter README with screenshots; the splash and vita-elf-create notes are
+  in `docs/details.md`.
 
 ## 0.3.1
 
