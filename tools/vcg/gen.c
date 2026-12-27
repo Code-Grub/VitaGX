@@ -141,12 +141,13 @@ typedef struct {
  * register, and an O_LDR from there.
  * Only in the legal list F: O_TST sets a predicate, O_PMOV is a predicated
  * move, O_STORE writes an internal register to r registers, O_SPEC waits for
- * texture reads, O_KILL discards (the end of phase 1). */
+ * texture reads, O_KILL discards (the end of phase 1), O_BR jumps to the next
+ * O_LAB. */
 enum { O_MOV, O_MUL, O_ADD, O_MIN, O_MAX, O_MAD, O_RCP, O_FRC, O_MDP, O_DP4, O_SEL, O_RSQ, O_EXP, O_LOG, O_SMP,
-       O_TST, O_PMOV, O_STORE, O_SPEC, O_KILL, O_KSOP, O_KOR, O_KTST, O_DSX, O_DSY, O_LDR, O_CLIP, O_IDX, O_U16, O_ADDR, O_LOGA, O_DP };
+       O_TST, O_PMOV, O_STORE, O_SPEC, O_KILL, O_KSOP, O_KOR, O_KTST, O_DSX, O_DSY, O_LDR, O_CLIP, O_IDX, O_U16, O_ADDR, O_LOGA, O_DP, O_BR, O_LAB };
 static const char *const op_names[] = { "mov", "mul", "add", "min", "max", "mad", "rcp", "frc", "mdp", "dp4", "sel",
 	                                    "rsq", "exp", "log", "smp", "tst", "pmov", "store", "spec", "kill",
-	                                    "ksop", "kor", "ktst", "dsx", "dsy", "ldr", "clip", "idx", "u16", "addr", "log", "dp" };
+	                                    "ksop", "kor", "ktst", "dsx", "dsy", "ldr", "clip", "idx", "u16", "addr", "log", "dp", "br", "lab" };
 
 #define DST_VOUT (-2) /* dst of an instruction writing a vertex output */
 
@@ -157,7 +158,9 @@ typedef struct {
 	int neg; /* s[0] negated (src1 modifier); O_MAD: the product */
 	int neg2;   /* O_MAD: s[2] negated */
 	int abs[3]; /* the source without its sign, before neg */
-	int form;   /* O_MAD in the legal list: 1 for mad2, whose sources can be any registers */
+	int form;   /* O_MAD in the legal list: 1 for mad2, whose sources can be any registers;
+	             * O_SEL: 1 when s[0] may have been jumped over, 2 when s[1] may, 3 both */
+	int jump;   /* in this block of G.jumps + 1: worked out only when its condition holds */
 	int live;
 	int mat;       /* O_MDP, O_DP4: the matrix base */
 	int vout, off; /* DST_VOUT: output and word offset in it; for ops in
@@ -254,6 +257,10 @@ typedef struct {
 	int others;     /* words the constant block needs besides them */
 	int full;       /* and no guessing how long the code gets */
 	int tight;      /* registers ran out (2: and answer_lanes went wrong): order_by_need, may_share, conditions first */
+	struct {
+		int c, side; /* the condition, and its value when the block is needed */
+	} jumps[32];
+	int njumps;
 	struct place *outs; /* arguments of out parameters: 24 for each depth */
 } state;
 static state *g_state;
@@ -3681,6 +3688,184 @@ static void gather(void)
 /* A mul (used once) feeding an add, every source fitting mad without extra
  * moves: dest = iA * src1 + iC. Sony writes every mad with rpt_mode=3, for
  * any write mask, so vcg does too. */
+/* ---- jumps ------------------------------------------------------------------
+ * Both sides of an if are worked out, and O_SEL takes one. When the condition
+ * is the same for the whole draw, the instructions only one side needs go in a
+ * block of their own right before the first O_SEL that uses them, with a jump
+ * over it (Sony's compiler: Jazz2's lighting without water). Whatever is left
+ * in the registers of a block that was jumped over is never read. */
+#define JUMP_MIN 6 /* a jump and what it needs take about four */
+
+/* every value the condition tests is a uniform or worked out from them */
+static int same_for_draw(int h)
+{
+	const cond *c = &G.cn[h];
+	if (c->kind == C_CONST)
+		return 0;
+	if (c->kind == C_LEAF)
+		return c->d.base >= 0 && (G.b[c->d.base].kind == B_UNIFORM || G.b[c->d.base].kind == B_LITERAL);
+	return same_for_draw(c->a) && same_for_draw(c->b);
+}
+
+static void cond_reads(int h, char *read)
+{
+	const cond *c = &G.cn[h];
+	if (c->kind == C_LEAF && c->d.base >= 0)
+		read[c->d.base] = 1;
+	else if (c->kind == C_AND || c->kind == C_OR) {
+		cond_reads(c->a, read);
+		cond_reads(c->b, read);
+	}
+}
+
+static void val_reads(const val *v, char *read)
+{
+	for (int j = 0; j < v->n && j < 4; j++)
+		if (v->ty == TY_BOOL)
+			cond_reads(v->c[j].cn, read);
+		else if (v->c[j].base >= 0)
+			read[v->c[j].base] = 1;
+}
+
+/* the condition all lanes of an O_SEL share, or -1 */
+static int one_cond(const irop *o)
+{
+	int h = -1;
+	for (int l = 0; l < 4; l++)
+		if (o->mask >> l & 1) {
+			if (h >= 0 && o->lc[l] != h)
+				return -1;
+			h = o->lc[l];
+		}
+	return h;
+}
+
+/* Put what only side (0: s[0], 1: s[1]) of the O_SELs with condition h needs
+ * in a block in front of the first of them, op at. Returns its size. */
+static int jump_block(int h, int side, int at, char *in, char *read, int *first, int *last, irop *tmp)
+{
+	int n = 0;
+	for (int b = 0; b < G.nb; b++)
+		first[b] = -1;
+	for (int i = 0; i < G.nops; i++) {
+		const irop *o = &G.ops[i];
+		in[i] = o->live && !o->jump && o->dst >= 0 && o->op != O_SMP && o->op != O_LDR && o->op != O_IDX &&
+		        o->op != O_DSX && o->op != O_DSY && !(o->op == O_SEL && one_cond(o) == h);
+		if (o->live && o->dst >= 0) {
+			if (first[o->dst] < 0)
+				first[o->dst] = i;
+			last[o->dst] = i;
+		}
+	}
+	for (int changed = 1; changed;) {
+		changed = n = 0;
+		/* read[b]: something outside the block needs it (1), or the block
+		 * writes only some of its lanes (2) */
+		memset(read, 0, (size_t)G.nb);
+		val_reads(&G.roots[0], read);
+		for (int i = 0; i < G.nops; i++) {
+			const irop *o = &G.ops[i];
+			if (!o->live || in[i])
+				continue;
+			int sel = o->op == O_SEL, mine = sel && !o->jump && one_cond(o) == h;
+			for (int k = 0; k < 3; k++)
+				if (!(mine && k == side))
+					val_reads(&o->s[k], read);
+			for (int l = 0; sel && l < 4; l++)
+				if (o->mask >> l & 1)
+					cond_reads(o->lc[l], read);
+			if (o->dst >= 0)
+				read[o->dst] = 1; /* written outside too: not the block's */
+		}
+		for (int i = G.nops - 1; i >= 0; i--) {
+			const irop *o = &G.ops[i];
+			if (!in[i])
+				continue;
+			int ok = !read[o->dst];
+			/* what it reads must be there, and still be the same */
+			for (int k = 0; k < 3 && ok; k++)
+				for (int j = 0; j < o->s[k].n && j < 4 && ok; j++) {
+					int b = o->s[k].ty == TY_BOOL ? -1 : o->s[k].c[j].base;
+					if (b < 0 || first[b] < 0 || in[last[b]])
+						continue;
+					ok = last[b] < at && last[b] < i;
+				}
+			if (o->op == O_SEL && ok) {
+				char *r = read + G.nb; /* a second set */
+				memset(r, 0, (size_t)G.nb);
+				for (int l = 0; l < 4; l++)
+					if (o->mask >> l & 1)
+						cond_reads(o->lc[l], r);
+				for (int b = 0; b < G.nb && ok; b++)
+					if (r[b] && first[b] >= 0 && !in[last[b]])
+						ok = last[b] < at && last[b] < i;
+			}
+			if (!ok) {
+				in[i] = 0;
+				changed = 1;
+				val_reads(&o->s[0], read);
+				val_reads(&o->s[1], read);
+				val_reads(&o->s[2], read);
+			}
+			n += ok;
+		}
+	}
+	if (n < JUMP_MIN)
+		return 0;
+	int w = 0;
+	for (int i = 0; i < at; i++)
+		if (!in[i])
+			tmp[w++] = G.ops[i];
+	for (int i = 0; i < G.nops; i++)
+		if (in[i]) {
+			tmp[w] = G.ops[i];
+			tmp[w++].jump = G.njumps + 1;
+		}
+	for (int i = at; i < G.nops; i++)
+		if (!in[i]) {
+			irop *o = &tmp[w++];
+			*o = G.ops[i];
+			if (o->live && o->op == O_SEL && !o->jump && one_cond(o) == h)
+				o->form |= side + 1;
+		}
+	memcpy(G.ops, tmp, sizeof(irop) * (size_t)G.nops);
+	G.jumps[G.njumps].c = h;
+	G.jumps[G.njumps++].side = !side;
+	return n;
+}
+
+static void find_jumps(void)
+{
+	int tried[64], nt = 0, sels = 0;
+	for (int i = 0; i < G.nops; i++) {
+		sels += G.ops[i].live && G.ops[i].op == O_SEL;
+		if (G.ops[i].live && (G.ops[i].op == O_IDX || G.ops[i].op == O_LDR))
+			return;
+	}
+	if (!sels)
+		return;
+	char *in = vcg_alloc((size_t)G.nops), *read = vcg_alloc(2 * (size_t)G.nb);
+	int *first = vcg_alloc(sizeof(int) * (size_t)G.nb), *last = vcg_alloc(sizeof(int) * (size_t)G.nb);
+	irop *tmp = vcg_alloc(sizeof(irop) * (size_t)G.nops);
+	for (int i = 0; i < G.nops; i++) {
+		const irop *o = &G.ops[i];
+		int h = o->live && o->op == O_SEL && !o->jump ? one_cond(o) : -1, seen = 0;
+		if (h < 0 || !same_for_draw(h))
+			continue;
+		for (int k = 0; k < nt; k++)
+			seen |= tried[k] == h;
+		if (seen || nt == 64)
+			continue;
+		tried[nt++] = h;
+		for (int side = 0; side < 2 && G.njumps < 32; side++) {
+			int at = 0;
+			while (!(G.ops[at].live && G.ops[at].op == O_SEL && !G.ops[at].jump && one_cond(&G.ops[at]) == h))
+				at++;
+			(void)jump_block(h, side, at, in, read, first, last, tmp);
+		}
+	}
+}
+
 static void fuse_mad(void)
 {
 	for (int i = 0; i < G.nops; i++) {
@@ -4510,6 +4695,23 @@ static int emit_cond_p(int h, int want, vcg_loc loc)
 
 static int emit_cond(int h, vcg_loc loc) { return emit_cond_p(h, -1, loc); }
 
+/* the jump over block j, or its end */
+static void emit_jump(int j, int *before, vcg_loc loc)
+{
+	if (j) {
+		int p = emit_cond(G.jumps[j - 1].c, loc);
+		irop *e = emit_op(O_BR, -3, 0, loc);
+		e->pred = G.jumps[j - 1].side ? -(p + 1) : p + 1;
+		before[0] = pcache[0];
+		before[1] = pcache[1];
+		return;
+	}
+	emit_op(O_LAB, -3, 0, loc);
+	for (int p = 0; p < 2; p++)
+		if (pcache[p] != before[p])
+			pcache[p] = -1; /* set in the block, which may not have run */
+}
+
 static int movsrc_text(char *o, size_t ol, const val *v, unsigned m);
 /* d = c ? a : b: b into d, then a predicated move of a for each condition */
 static void legal_sel(const irop *o)
@@ -4522,6 +4724,30 @@ static void legal_sel(const irop *o)
 			(void)emit_cond(o->lc[l], o->loc);
 			break;
 		}
+	if (o->form) {
+		/* one condition for all lanes, and a side that may not be there: it
+		 * is only read when the condition says so */
+		int first = o->form == 2 ? 0 : 1;
+		if (o->form != 3)
+			(void)materialize_into(o->s[first], m, o->dst, o->loc);
+		for (int k = 0; k < 2; k++) {
+			val v = o->s[k];
+			char t[200];
+			int l = 0;
+			if (o->form != 3 && k == first)
+				continue;
+			while (!(m >> l & 1))
+				l++;
+			int p = emit_cond(o->lc[l], o->loc), from = nF;
+			if ((!is_temp_val(&v, m) || table_swz(&v, m, 16) < 0) && !movsrc_text(t, sizeof(t), &v, m))
+				v = materialize(v, m, o->loc);
+			irop *e = emit_op(O_PMOV, o->dst, m, o->loc);
+			e->s[0] = v;
+			for (int i = from; i < nF; i++)
+				F[i].pred = k ? -(p + 1) : p + 1;
+		}
+		return;
+	}
 	(void)materialize_into(o->s[1], m, o->dst, o->loc);
 	for (int l = 0; l < 4; l++) {
 		if (!(m >> l & 1) || (done >> l & 1))
@@ -4908,6 +5134,16 @@ static void inst_text(char *o, size_t ol, const irop *e)
 		reg_off(d, sizeof(d), e->dst, 2 * (e->op != O_SMP && e->op != O_LDR ? e->off : 0));
 	else
 		snprintf(d, sizeof(d), "i%d", G.b[e->dst].reg);
+	if (e->pred) {
+		/* predicate guard */
+		int p = e->pred > 0 ? e->pred - 1 : -e->pred - 1;
+		snprintf(o, ol, "%sp%d ", e->pred < 0 ? "!" : "", p);
+		size_t k = strlen(o);
+		irop c = *e;
+		c.pred = 0;
+		inst_text(o + k, ol - k, &c);
+		return;
+	}
 	if (e->op == O_MOV) {
 		if (one_base(&e->s[0], e->mask) >= 0) {
 			pack_src(s1, sizeof(s1), &e->s[0], e->mask);
@@ -4917,16 +5153,6 @@ static void inst_text(char *o, size_t ol, const irop *e)
 			free_swz(w1, &e->s[0], e->mask);
 			snprintf(o, ol, "add.f32 %s.%s, %s.%s, c0.xxxx", d, m, d, w1);
 		}
-		return;
-	}
-	if (e->pred) {
-		/* predicate guard */
-		int p = e->pred > 0 ? e->pred - 1 : -e->pred - 1;
-		snprintf(o, ol, "%sp%d ", e->pred < 0 ? "!" : "", p);
-		size_t k = strlen(o);
-		irop c = *e;
-		c.pred = 0;
-		inst_text(o + k, ol - k, &c);
 		return;
 	}
 	if (e->op == O_TST) {
@@ -5697,7 +5923,7 @@ static int alloc_try(const val *out, int pack, int *lane)
 					owner[r][l] = -1;
 		/* a texture read deschedules the thread: nothing may be held in
 		 * i0-i2 across it (Sony keeps such values in r registers) */
-		if (F[i].op == O_SMP || F[i].op == O_LDR)
+		if (F[i].op == O_SMP || F[i].op == O_LDR || F[i].op == O_BR || F[i].op == O_LAB)
 			for (int r = 0; r < 4; r++)
 				for (int l = 0; l < 4; l++)
 					if (owner[r][l] >= 0 && last[owner[r][l]] > i)
@@ -5954,7 +6180,7 @@ static void spill(int v, int *spilled, int nb0, const val *out, int attempt)
 		if (out->c[j].base >= 0)
 			last[out->c[j].base] = use[out->c[j].base] = nF;
 	for (int i = 0, n = 1; i < nF; i++) {
-		int t = F[i].dst, read = F[i].op == O_SMP || F[i].op == O_LDR;
+		int t = F[i].dst, read = F[i].op == O_SMP || F[i].op == O_LDR || F[i].op == O_BR || F[i].op == O_LAB;
 		for (int r = 0; r < NIREG; r++)
 			if (own[r] >= 0 && last[own[r]] <= i && own[r] != t)
 				own[r] = -1;
@@ -6718,8 +6944,32 @@ static void print_code(sbuf *s, const val *out, int direct, int out_written)
 		if (F[i].op == O_SMP || F[i].op == O_DSX || F[i].op == O_DSY)
 			compared = i;
 	sb(s, "\n.primary\n");
+	sbuf *whole = s, block = { 0 };
+	int guard = 0;
 	for (int i = 0; i < nF; i++) {
 		const irop *e = &F[i];
+		if (e->op == O_BR || e->op == O_LAB) {
+			flush_segment(s, leader, L, n);
+			n = 0;
+			leader = NULL;
+			if (e->op == O_BR) {
+				guard = e->pred;
+				s = &block;
+				s->len = 0;
+				continue;
+			}
+			/* the block's length is known now */
+			int count = 1;
+			for (size_t k = 0; k < block.len; k++)
+				count += block.s[k] == '\n';
+			s = whole;
+			sb(s, "\t%sp%d br +%d\n", guard < 0 ? "!" : "", (guard < 0 ? -guard : guard) - 1, count);
+			for (const char *q = block.s, *end; count > 1; q = end + 1, count--) {
+				end = strchr(q, '\n');
+				sb(s, "%.*s\n", (int)(end - q), q);
+			}
+			continue;
+		}
 		if (e->op == O_SPEC) {
 			flush_segment(s, leader, L, n);
 			n = 0;
@@ -6752,6 +7002,7 @@ static void print_code(sbuf *s, const val *out, int direct, int out_written)
 		flush_segment(s, "phas imm wait_cond=7", L, 1);
 		return;
 	}
+	free(block.s);
 	if (!direct && !out_written) {
 		pline *l = &L[n++];
 		char src[160];
@@ -6997,6 +7248,8 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 	if (!G.tight && !G.has_kill) {
 		gather();
 		out = G.roots[0];
+		if (!G.far_mode)
+			find_jumps();
 	}
 
 	/* the op that may write the f16 output directly */
@@ -7046,8 +7299,14 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 		pred_forget();
 		pnext = 0;
 		out = out0;
-		for (int i = 0; i < G.nops; i++)
+		for (int i = 0, in = 0, before[2]; i < G.nops; i++)
 			if (G.ops[i].live) {
+				if (G.ops[i].jump != in) {
+					if (in)
+						emit_jump(0, before, G.ops[i].loc);
+					if ((in = G.ops[i].jump) != 0)
+						emit_jump(in, before, G.ops[i].loc);
+				}
 				op_uniforms(i);
 				legal_top(&G.ops[i], i);
 			}

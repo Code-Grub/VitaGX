@@ -278,8 +278,13 @@ drops the fraction; `floor` first, and `(int)floor(f)` still does it.
 
 ### Control and maths (milestone 4)
 
-vcg has no jumps: every branch is decided at compile time or turned into
-straight-line code, as Sony's compiler does for small shaders.
+Most branches are decided at compile time or turned into straight-line code,
+as Sony's compiler does for small shaders. A pixel shader jumps in one case:
+when the condition of an `if` or `?:` depends on uniforms alone, so is the
+same for the whole draw, and one side has at least 6 operations that nothing
+else needs. Those go in a block with a jump over it (`!p0 br +22`). Texture
+reads stay outside, and shaders that discard, run short of registers or keep
+uniforms in memory have no jumps. Not run on the Vita yet.
 
 - **Conditions.** A comparison of two values whose result is known only
   when the shader runs becomes a condition: a test of `a - b` with a sign
@@ -454,8 +459,8 @@ first (or comes from the built-in constant table).
 
 How fast a pixel shader runs is mostly how many instructions it has. A full
 game (Jazz2, hardware run 86) ran a third slower than on Sony's compiler, and
-close to it since vcg uses these, all of them forms Sony's compiler
-writes:
+11% to 18% slower since vcg uses these (run 89), all of them forms Sony's
+compiler writes:
 
 | Form | Used for |
 |---|---|

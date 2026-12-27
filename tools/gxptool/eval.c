@@ -245,7 +245,7 @@ int ev_close(const float *a, const float *b, int n, float tol)
 
 enum { BK_PA, BK_SA, BK_R, BK_O, BK_I, BK_C, BK_IMM };
 enum { K_PHAS, K_NOP, K_NMAD, K_MAD, K_PACK, K_MOV, K_DP, K_RCP, K_MAD2, K_OR, K_SPEC, K_TST, K_KILL, K_SMP, K_LDR, K_U16, K_IMAD, K_SOP2M,
-       K_TSTU8 };
+       K_TSTU8, K_BR };
 /* K_RCP covers the vcomp group: rcp, rsq, exp (2^x) and log (log2) */
 enum { VC_RCP, VC_RSQ, VC_EXP, VC_LOG };
 enum { OP_MUL, OP_ADD, OP_MIN, OP_MAX, OP_FRC, OP_DSX, OP_DSY };
@@ -537,6 +537,18 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 		ok_fields = " dest_ext dest_bank=1 s2vscomp sign_test=1 sign_test=2 zero_test=1 zero_test=2 crcomb_and "
 		            "chan_cc=1 chan_cc=2 chan_cc=3 s1neg u54=1 ";
 		want = 3;
+	} else if (!strcmp(mn, "br")) {
+		/* a jump of N instructions, forward only (Sony: !p0 br +22) */
+		char *end;
+		I->kind = K_BR;
+		I->op = (int)strtol(p, &end, 10);
+		if (end == p || I->op < 1)
+			return fail(err, errlen, "not modeled: %s (only jumps forward)", I->text);
+		p = end;
+		while (*p == ' ')
+			p++;
+		ok_fields = " ";
+		want = 0;
 	} else if (!strcmp(mn, "kill")) {
 		I->kind = K_KILL;
 		ok_fields = " ";
@@ -1197,6 +1209,8 @@ uniforms:;
 		if (e->in[k].kind == K_LDR && e->is_vertex && !strstr(e->in[k].text, " skipinv"))
 			BAD("%s needs skipinv: in a vertex program a load without it crashed the GPU (hardware run 70)",
 			    e->in[k].text);
+		if (e->in[k].kind == K_BR && k + e->in[k].op > e->ninst)
+			BAD("%s jumps past the end of the program", e->in[k].text);
 		if (e->in[k].kind == K_LDR && !e->hasmem)
 			BAD("%s: the program has no uniform buffer", e->in[k].text);
 		if (e->in[k].kind == K_SPEC && e->is_vertex && k != e->ninst - 1 && !strstr(e->in[k].text, "u58_55=2"))
@@ -1294,7 +1308,8 @@ static int rd_lane(run *R, int r, int c, float *v)
 	for (int g = R->m->iw[r][c]; g < R->j; g++) {
 		/* a texture read and a phase change deschedule the thread whatever
 		 * the flags say (Sony keeps nothing in i0-i3 across either) */
-		int certain = g > R->m->iw[r][c] && (code[g].kind == K_SMP || code[g].kind == K_LDR || code[g].kind == K_PHAS);
+		int certain = g > R->m->iw[r][c] && (code[g].kind == K_SMP || code[g].kind == K_LDR || code[g].kind == K_PHAS ||
+		                                                code[g].kind == K_BR);
 		if (!certain && g >= 1 && code[g - 1].nosched)
 			continue;
 		if (certain) {
@@ -1303,7 +1318,7 @@ static int rd_lane(run *R, int r, int c, float *v)
 			         "i%d is written by instruction %d (%s) and read by instruction %d (%s), across %s at "
 			         "instruction %d: internal registers don't survive it",
 			         r, R->m->iw[r][c], code[R->m->iw[r][c]].text, R->j, I->text,
-			         code[g].kind == K_SMP ? "a texture read" : code[g].kind == K_LDR ? "a load" : "a phase change", g);
+			         code[g].kind == K_SMP ? "a texture read" : code[g].kind == K_LDR ? "a load" : code[g].kind == K_BR ? "a jump" : "a phase change", g);
 			if (!(e->flags & EV_ALLOW_HAZARDS))
 				return fail(R->err, R->errlen, "%s", msg);
 			warn((ev_prog *)e, "%s: %s", e->label, msg);
@@ -1477,6 +1492,11 @@ static int step(run *R)
 	case K_PHAS:
 	case K_NOP:
 	case K_SPEC:
+		return 0;
+	case K_BR:
+		/* the dry run looks at every instruction */
+		if (!R->e->dry)
+			R->j += I->op - 1;
 		return 0;
 	case K_IMAD: {
 		uint32_t w;
