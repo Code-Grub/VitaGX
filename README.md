@@ -17,6 +17,20 @@ building shaders needs no Sony files at all.
 The name reads as "Vita GX", after GXM, the Vita's own graphics API that
 vgx sits on. License: zlib.
 
+## Only need the shader compiler?
+
+The shader tools work without vgx, and need nothing of Sony's:
+
+- **On your PC:** `vcg shader.cg -o shader.gxp` makes a shader any GXM
+  program can load. Ready built for Windows in each release's
+  `vgx-shader-tools` zip; [building them](#build) takes two commands.
+- **On the Vita:** `libvcg.a` compiles Cg source while your program runs.
+- **For vitaGL ports:** link `vcgshark vcg` where you have `vitashark
+  SceShaccCgExt SceShaccCg_stub`. Your players no longer need
+  `libshacccg.suprx`. [How, and what is missing](docs/porting.md#keeping-vitagl).
+
+vcg knows a part of Cg, not all of it: see [Limits](#limits-and-known-gaps).
+
 ## Features
 
 - **Core:** GPU memory, GXM set-up and shut-down, a double-buffered
@@ -85,8 +99,8 @@ vgx sits on. License: zlib.
 ## Tested on real hardware
 
 Every feature above passed on a PS Vita (firmware 3.65) before it was
-called done: 33 hardware runs across 14 test apps, and every app passes
-in full. Highlights:
+called done: 80 hardware runs, and every one of the test apps passes in
+full. Highlights:
 
 | | vgx | vitaGL |
 |---|---|---|
@@ -127,7 +141,7 @@ change in code size moves the boundary; linking with
 
 The shader tools build with plain CMake and any C99 compiler (GCC, Clang
 or Visual Studio), no VitaSDK needed. Each release also has them ready
-built for Windows. To build them:
+built for Windows, in a zip of their own. To build them:
 
 ```sh
 cmake -S tools/gxptool -B build-gxptool && cmake --build build-gxptool
@@ -141,8 +155,8 @@ No Vita needed. Each runs with `ctest`:
 | Suite | Tests | What it checks |
 |---|---|---|
 | `tools/gxptool` | 70 | assembling, disassembling and evaluating shaders |
-| `tools/vcg` | 366 | compiling, comparing with Sony output, running shaders |
-| `tests/host` | 15 | the draw path, batching, vgx2d and test packs against a stand-in GXM |
+| `tools/vcg` | 430 | compiling, comparing with Sony output, running shaders |
+| `tests/host` | 18 | the draw path, batching, vgx2d and test packs against a stand-in GXM |
 
 ```sh
 cmake -S tests/host -B build-host -DVITASDK=$VITASDK

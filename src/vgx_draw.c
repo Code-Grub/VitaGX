@@ -94,8 +94,6 @@ static struct {
 	const void *sentStreams[VGX_MAX_STREAMS];
 	SceGxmTexture sentTex[VGX_MAX_TEXTURE_UNITS];
 	unsigned int sentTexValid;   /* bit per unit */
-	SceGxmPolygonMode sentPolygon;
-	int sentPolygonValid;
 	unsigned int texMask;        /* bit per unit with a texture bound */
 
 	void (*pending)(void);       /* deferred work (vgx2d batch), or NULL */
@@ -118,6 +116,9 @@ static struct {
 	/* Per stage: the program whose uniforms GXM holds since the last
 	 * draw that uploaded them, or NULL. */
 	const vgxProgram *uniformProg[2];
+	/* Lines (1), points (2) or triangles (0): what the polygon mode was set
+	 * for, or -1. At the end, so that what every draw reads stays together. */
+	int sentShape;
 } d;
 
 /* The held draw (see the top of the file). Active while d.pending is
@@ -193,7 +194,7 @@ void vgxi_StateInvalidate(void)
 	d.sentFragment = NULL;
 	memset(d.sentStreams, 0, sizeof(d.sentStreams));
 	d.sentTexValid = 0;
-	d.sentPolygonValid = 0;
+	d.sentShape = -1;
 	d.fpProg = NULL;
 	d.uniformProg[0] = d.uniformProg[1] = NULL;
 }
@@ -769,20 +770,23 @@ void vgxi_UniformChanged(vgxProgram *prog, unsigned int stage)
 		vgxi_FlushPending();
 }
 
+static __attribute__((noinline)) void set_shape(SceGxmContext *ctx, int shape)
+{
+	static const SceGxmPolygonMode modes[3] = { SCE_GXM_POLYGON_MODE_TRIANGLE_FILL, SCE_GXM_POLYGON_MODE_LINE,
+	                                            SCE_GXM_POLYGON_MODE_POINT };
+	sceGxmSetFrontPolygonMode(ctx, modes[shape]);
+	sceGxmSetBackPolygonMode(ctx, modes[shape]);
+	d.sentShape = shape;
+}
+
 /* sceGxmDraw, in the polygon mode GXM has for the primitive: without it
  * points don't show (hardware run 51). */
-static int draw_now(SceGxmContext *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat format,
-                    const void *indices, unsigned int count)
+static inline int draw_now(SceGxmContext *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat format,
+                           const void *indices, unsigned int count)
 {
-	SceGxmPolygonMode mode = prim == SCE_GXM_PRIMITIVE_POINTS ? SCE_GXM_POLYGON_MODE_POINT
-	                       : prim == SCE_GXM_PRIMITIVE_LINES ? SCE_GXM_POLYGON_MODE_LINE
-	                       : SCE_GXM_POLYGON_MODE_TRIANGLE_FILL;
-	if (d.sentPolygon != mode || !d.sentPolygonValid) {
-		sceGxmSetFrontPolygonMode(ctx, mode);
-		sceGxmSetBackPolygonMode(ctx, mode);
-		d.sentPolygon = mode;
-		d.sentPolygonValid = 1;
-	}
+	int shape = prim == SCE_GXM_PRIMITIVE_POINTS ? 2 : prim == SCE_GXM_PRIMITIVE_LINES;
+	if (__builtin_expect(d.sentShape != shape, 0))
+		set_shape(ctx, shape);
 	return sceGxmDraw(ctx, prim, format, indices, count);
 }
 
