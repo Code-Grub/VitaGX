@@ -36,10 +36,16 @@
 
 #include "../gxptool/mem.h"
 
-#define MAXB 1200
-#define MAXOPS 1536
+/* Room for a shader: values, operations and conditions. Few need more, and it
+ * takes 3 MB, so only a shader that did not fit is compiled again with
+ * more. */
+#define SOMEB 1200
+#define SOMEOPS 1536
+#define SOMEC 1024
+#define MOREB 6000
+#define MOREOPS 8000
+#define MOREC 6000
 #define MAXVARS 256
-#define MAXC 1024
 
 typedef struct {
 	int base; /* < 0: constant k (a bool: the condition cn) */
@@ -182,15 +188,22 @@ typedef struct {
 	vcg_loc loc;
 } vout;
 
+typedef struct {
+	int kind, k, a, b, cmp, half;
+	comp d;
+} cond;
+
 /* What a compile works with. Taken when it starts and given back when it
  * ends: a program with vcg in it doesn't carry it around. */
 typedef struct {
 	const vcg_unit *u;
-	base b[MAXB];
+	base *b;
+	int maxb, maxops, maxc; /* room in b, ops and cn */
+	int *tables[32];        /* see table() */
 	int nb;
 	sampler smp[16];
 	int nsmp;
-	irop ops[MAXOPS];
+	irop *ops;
 	int nops;
 	var vars[MAXVARS];
 	int nvars, scope;
@@ -209,10 +222,7 @@ typedef struct {
 	char poison[16][160]; /* inputs that can't be read, and why */
 	int npoison;
 	/* conditions */
-	struct {
-		int kind, k, a, b, cmp, half;
-		comp d;
-	} cn[MAXC];
+	cond *cn;
 	int ncn;
 	/* control flow while evaluating (see exec): path is the condition, relative
 	 * to the current function's entry, under which the statement being
@@ -234,11 +244,29 @@ typedef struct {
 	int inloop;     /* loops being run in the current function */
 	int looprt;     /* rtdepth when the innermost loop body started */
 	int far_mode;   /* the uniforms don't fit: some stay in memory */
+	int mem0, mem1; /* their copies in r registers are the bases from mem0 to mem1 - 1 */
 	int others;     /* words the constant block needs besides them */
+	int full;       /* and no guessing how long the code gets */
+	int tight;      /* registers ran out (2: and answer_lanes went wrong): order_by_need, may_share, conditions first */
 	struct place *outs; /* arguments of out parameters: 24 for each depth */
 } state;
 static state *g_state;
 #define G (*g_state)
+
+/* Why a compile stopped, when another way of going about it may help. */
+enum { WHY_ANY, WHY_SIZE, WHY_REGS, WHY_ORDER };
+static int g_why;
+#define TOO_LARGE(loc, ...) (g_why = WHY_SIZE, vcg_error(loc, __VA_ARGS__))
+#define NO_REGS(loc, ...) (g_why = WHY_REGS, vcg_error(loc, __VA_ARGS__))
+
+/* A number for each value: table n, which nobody else uses. */
+static int *table(int n)
+{
+	if (!G.tables[n])
+		G.tables[n] = vcg_alloc(sizeof(int) * (size_t)G.maxb);
+	return G.tables[n];
+}
+#define CLEAR(t) memset(t, 0, sizeof(int) * (size_t)G.maxb)
 
 /* 32-entry vec4 swizzle table of the USSE (std then extended); facts from
  * the henkaku wiki, same table as tools/gxptool/usse.c. */
@@ -253,8 +281,8 @@ static const char *const kSwz4[32] = {
 
 static int new_base(int kind, int n, const char *name, vcg_loc loc)
 {
-	if (G.nb == MAXB)
-		vcg_error(loc, "shader too large (more than %d values)", MAXB);
+	if (G.nb == G.maxb)
+		TOO_LARGE(loc, "shader too large (more than %d values)", G.maxb);
 	base *b = &G.b[G.nb];
 	memset(b, 0, sizeof(*b));
 	b->kind = kind;
@@ -417,8 +445,8 @@ static int literal(const float *k, int n, vcg_loc loc)
 
 static int c_new(int kind, int a, int b, vcg_loc loc)
 {
-	if (G.ncn == MAXC)
-		vcg_error(loc, "shader too large (more than %d conditions)", MAXC);
+	if (G.ncn == G.maxc)
+		TOO_LARGE(loc, "shader too large (more than %d conditions)", G.maxc);
 	int h = G.ncn++;
 	memset(&G.cn[h], 0, sizeof(G.cn[h]));
 	G.cn[h].kind = kind;
@@ -527,8 +555,8 @@ static val vbool(int h, int n)
  * and the shaders run on hardware have. */
 static irop *add_op(int op, int dst, unsigned mask, vcg_loc loc)
 {
-	if (G.nops == MAXOPS)
-		vcg_error(loc, "shader too large (more than %d operations)", MAXOPS);
+	if (G.nops == G.maxops)
+		TOO_LARGE(loc, "shader too large (more than %d operations)", G.maxops);
 	irop *o = &G.ops[G.nops++];
 	memset(o, 0, sizeof(*o));
 	o->op = op;
@@ -3173,7 +3201,8 @@ static void mark_op(const irop *o, int *temp_live)
 
 static void dead_code(void)
 {
-	int temp_live[MAXB] = { 0 };
+	int *temp_live = table(0);
+	CLEAR(temp_live);
 	for (int i = 0; i < G.nb; i++)
 		G.b[i].used = 0;
 	for (int r = 0; r < G.nroots; r++)
@@ -3190,7 +3219,7 @@ static void dead_code(void)
 	for (int i = 0; i < G.nb; i++)
 		if (G.b[i].kind == B_INPUT)
 			G.b[i].used = 0;
-	int dummy[MAXB];
+	int *dummy = table(1);
 	for (int r = 0; r < G.nroots; r++)
 		mark_val(&G.roots[r], dummy);
 	mark_cond(G.killc, dummy);
@@ -3266,10 +3295,10 @@ static void index_in_memory(void)
  * registers, which want_uniforms loads. */
 static void far_uniforms(vcg_loc loc)
 {
-	static int whole[MAXB], elems[MAXB], to[MAXB];
-	memset(whole, 0, sizeof(whole));
-	memset(elems, 0, sizeof(elems));
-	memset(to, 0, sizeof(to));
+	int *whole = table(2), *elems = table(3), *to = table(4);
+	CLEAR(whole);
+	CLEAR(elems);
+	CLEAR(to);
 	for (int i = 0; i < G.nops; i++)
 		if (G.ops[i].live && (G.ops[i].op == O_MDP || G.ops[i].op == O_DP4))
 			whole[G.ops[i].mat] = 1; /* read as a matrix by one instruction */
@@ -3300,6 +3329,7 @@ static void far_uniforms(vcg_loc loc)
 		need += elems[big];
 	}
 	int nb = G.nb;
+	G.mem0 = nb;
 	for (int i = 0; i < nb; i++) {
 		int top = G.b[i].parent ? G.b[i].parent - 1 : i;
 		if (G.b[i].kind != B_UNIFORM || !G.b[i].used || !G.b[top].far || (top == i && G.b[i].rows))
@@ -3308,6 +3338,7 @@ static void far_uniforms(vcg_loc loc)
 		G.b[to[i]].mem = i + 1;
 		G.b[to[i]].used = 1;
 	}
+	G.mem1 = G.nb;
 	for (int i = 0; i < G.nops; i++)
 		for (int k = 0; k < 3; k++)
 			for (int j = 0; j < 4; j++)
@@ -3439,6 +3470,160 @@ static void fuse_mad(void)
 	}
 }
 
+static void count_cond(int h, int *uses)
+{
+	if ((G.cn[h].kind == C_AND || G.cn[h].kind == C_OR) && !uses[h]++) {
+		count_cond(G.cn[h].a, uses);
+		count_cond(G.cn[h].b, uses);
+	}
+}
+
+/* The conditions h[0..n) as a value of 1 or 0 each, and those tested instead,
+ * for them and for their opposites. */
+static void answer(const int *h, int n, const int *opposite, vcg_loc loc)
+{
+	int t = new_base(B_TEMP, n, NULL, loc);
+	irop *o = add_op(O_SEL, t, (1u << n) - 1, loc);
+	o->live = 1;
+	o->s[0] = vconst(1, n);
+	o->s[1] = vconst(0, n);
+	for (int j = 0; j < 4; j++)
+		o->lc[j] = j < n ? c_new(G.cn[h[j]].kind, G.cn[h[j]].a, G.cn[h[j]].b, loc) : C_FALSE;
+	for (int j = 0; j < 2 * n; j++) {
+		cond *c = &G.cn[j < n ? h[j] : opposite[h[j - n]]];
+		c->kind = C_LEAF;
+		c->d = (comp){ t, j % n, 0, 0 };
+		c->cmp = j < n ? CMP_GT : CMP_LE;
+		c->half = 1;
+	}
+}
+
+/* The lanes of one vector's conditions, side by side: where all of them are
+ * needed more than once, they are answered together, or what they compare
+ * would wait in registers until the last lane's turn. */
+static void answer_lanes(const int *h, int n, int *uses, const int *opposite, vcg_loc loc)
+{
+	int a[4], b[4], all = 1;
+	for (int j = 0; j < n; j++) {
+		const cond *c = &G.cn[h[j]];
+		if ((c->kind != C_AND && c->kind != C_OR) || !uses[h[j]])
+			return;
+		for (int k = 0; k < j; k++)
+			if (h[k] == h[j] || h[k] == opposite[h[j]])
+				return;
+		a[j] = c->a;
+		b[j] = c->b;
+		all &= uses[h[j]] > 1;
+	}
+	answer_lanes(a, n, uses, opposite, loc);
+	answer_lanes(b, n, uses, opposite, loc);
+	if (all)
+		answer(h, n, opposite, loc);
+	for (int j = 0; j < n; j++)
+		if (all || uses[h[j]] == 1) /* seen */
+			uses[h[j]] = uses[opposite[h[j]]] = 0;
+}
+
+/* A condition made of others that is needed more than once: worked out once. */
+static void answer_once(vcg_loc loc)
+{
+	int *uses = vcg_alloc(sizeof(int) * (size_t)G.maxc), n = G.ncn, nops = G.nops;
+	int *opposite = vcg_alloc(sizeof(int) * (size_t)G.maxc);
+	for (int i = 0; i < nops; i++)
+		for (int j = 0; G.ops[i].live && G.ops[i].op == O_SEL && j < 4; j++)
+			if (G.ops[i].mask >> j & 1)
+				count_cond(G.ops[i].lc[j], uses);
+	count_cond(G.killc, uses);
+	for (int h = 0; h < n; h++)
+		if (uses[h])
+			opposite[h] = c_not(h, loc);
+	for (int h = 0; h < n; h++)
+		if (uses[h] && opposite[h] > h && opposite[h] < n && uses[opposite[h]])
+			uses[h] = uses[opposite[h]] = uses[h] + uses[opposite[h]];
+	for (int i = 0; i < nops && G.tight == 1; i++)
+		if (G.ops[i].live && G.ops[i].op == O_SEL && G.ops[i].mask == 0xf) {
+			int h[4];
+			memcpy(h, G.ops[i].lc, sizeof(h));
+			answer_lanes(h, 4, uses, opposite, loc);
+		}
+	for (int h = 0; h < n; h++)
+		if (uses[h] > 1) {
+			answer(&h, 1, opposite, loc);
+			uses[opposite[h]] = 0;
+		}
+}
+
+/* The operations in the order the end of the program asks for them: each right
+ * before the first one that needs it, and what that one needs before it. A
+ * shader that reads twenty texels first, or compares everything with
+ * everything, would keep it all in registers. */
+static void ask(const comp *c, int *todo, int *n)
+{
+	int *by = table(22), *done = table(25);
+	if (c->base < 0 || !by[c->base] || done[c->base] > 1)
+		return;
+	/* half done: it needs itself, by way of lanes answered together */
+	if (done[c->base] || *n == 8 * G.maxops)
+		g_why = WHY_ORDER, vcg_error((vcg_loc){ "?", 0 }, "internal error: no order");
+	todo[(*n)++] = by[c->base] - 1;
+}
+
+static void ask_cond(int h, int *todo, int *n)
+{
+	if (G.cn[h].kind == C_LEAF)
+		ask(&G.cn[h].d, todo, n);
+	else if (G.cn[h].kind != C_CONST) {
+		ask_cond(G.cn[h].b, todo, n);
+		ask_cond(G.cn[h].a, todo, n);
+	}
+}
+
+static void ask_val(const val *v, int *todo, int *n)
+{
+	for (int j = 3; j >= 0; j--)
+		if (j < v->n && v->ty == TY_BOOL)
+			ask_cond(v->c[j].cn, todo, n);
+		else if (j < v->n)
+			ask(&v->c[j], todo, n);
+}
+
+static void order_by_need(void)
+{
+	irop *was = vcg_alloc(sizeof(irop) * (size_t)(G.nops + 1));
+	int *by = table(22), *done = table(25), *todo = vcg_alloc(sizeof(int) * (size_t)(8 * G.maxops + 64));
+	int n = 0, nt = 0;
+	memcpy(was, G.ops, sizeof(irop) * (size_t)G.nops);
+	CLEAR(by);
+	CLEAR(done);
+	for (int i = 0; i < G.nops; i++)
+		if (was[i].live)
+			by[was[i].dst] = i + 1;
+	for (int r = G.nroots - 1; r >= 0; r--)
+		ask_val(&G.roots[r], todo, &nt);
+	ask_cond(G.killc, todo, &nt);
+	while (nt) {
+		const irop *o = &was[todo[nt - 1]];
+		int had = nt;
+		if (done[o->dst] == 1) {
+			done[o->dst] = 2;
+			G.ops[n++] = *o;
+		} else if (!done[o->dst]) {
+			for (int j = 3; o->op == O_SEL && j >= 0; j--)
+				if (o->mask >> j & 1)
+					ask_cond(o->lc[j], todo, &nt);
+			for (int k = 2; k >= 0; k--)
+				ask_val(&o->s[k], todo, &nt);
+			done[o->dst] = 1;
+			if (nt > had)
+				continue;
+			done[o->dst] = 2;
+			G.ops[n++] = *o;
+		}
+		nt = had - 1;
+	}
+	G.nops = n;
+}
+
 /* ---- legalising ------------------------------------------------------------ */
 
 static irop *F; /* room for g_maxF */
@@ -3448,16 +3633,16 @@ static int nF, g_maxF;
  * moves, a test for each lane and itself. */
 static void room_for_code(void)
 {
-	g_maxF = G.nops * 24 + 256;
-	if (g_maxF > MAXOPS * 4)
-		g_maxF = MAXOPS * 4;
+	g_maxF = G.nops * (G.maxb == MOREB && !G.full ? 3 : 24) + 256;
+	if (g_maxF > G.maxops * 4)
+		g_maxF = G.maxops * 4;
 	F = vcg_alloc(sizeof(irop) * (size_t)g_maxF);
 }
 
 static irop *emit_op(int op, int dst, unsigned mask, vcg_loc loc)
 {
 	if (nF == g_maxF)
-		vcg_error(loc, "shader too large");
+		TOO_LARGE(loc, "shader too large");
 	irop *o = &F[nF++];
 	memset(o, 0, sizeof(*o));
 	o->op = op;
@@ -3798,13 +3983,20 @@ static int emit_cond(int h, vcg_loc loc);
  * that stands for it in a chain of tests */
 static int float_leaf(int h, vcg_loc loc)
 {
-	int t = new_base(B_TEMP, 1, NULL, loc);
+	/* when registers are short, the condition before the two temporaries */
+	int p = G.tight ? emit_cond(h, loc) : 0, t = new_base(B_TEMP, 1, NULL, loc);
 	(void)materialize_into(vconst(0, 1), 1, t, loc);
 	val one = materialize(vconst(1, 1), 1, loc);
-	int p = emit_cond(h, loc);
+	if (!G.tight)
+		p = emit_cond(h, loc);
 	irop *e = emit_op(O_PMOV, t, 1, loc);
 	e->s[0] = one;
 	e->pred = p + 1;
+	if (G.tight) { /* and the result waits in an r register */
+		int r = new_base(B_SPILL, 1, NULL, loc);
+		emit_store(t, r, 1, loc);
+		t = r;
+	}
 	comp d = { t, 0, 0, 0 };
 	return c_leaf(d, CMP_GT, 1, loc);
 }
@@ -3883,6 +4075,13 @@ static int emit_cond(int h, vcg_loc loc) { return emit_cond_p(h, -1, loc); }
 static void legal_sel(const irop *o)
 {
 	unsigned m = o->mask, done = 0;
+	/* a condition takes two temporaries of its own: when registers are short,
+	 * the first is worked out before the values are there */
+	for (int l = 0; G.tight && l < 4; l++)
+		if (m >> l & 1) {
+			(void)emit_cond(o->lc[l], o->loc);
+			break;
+		}
 	(void)materialize_into(o->s[1], m, o->dst, o->loc);
 	for (int l = 0; l < 4; l++) {
 		if (!(m >> l & 1) || (done >> l & 1))
@@ -3893,9 +4092,11 @@ static void legal_sel(const irop *o)
 				mh |= 1u << j;
 		done |= mh;
 		val tv = o->s[0];
+		int p = G.tight ? emit_cond(o->lc[l], o->loc) : 0;
 		if (!is_temp_val(&tv, mh) || table_swz(&tv, mh, 16) < 0)
 			tv = materialize(tv, mh, o->loc);
-		int p = emit_cond(o->lc[l], o->loc);
+		if (!G.tight)
+			p = emit_cond(o->lc[l], o->loc);
 		irop *e = emit_op(O_PMOV, o->dst, mh, o->loc);
 		e->s[0] = tv;
 		e->pred = p + 1;
@@ -3941,13 +4142,13 @@ static void want_uniforms(int *wanted, int next, vcg_loc loc)
 	int words = 0, any = 0;
 	if (!G.far_mode)
 		return;
-	for (int i = 0; i < G.nb; i++)
-		any |= G.b[i].mem && !G.b[i].loaded && wanted[i];
+	for (int i = G.mem0; i < G.mem1; i++)
+		any |= !G.b[i].loaded && wanted[i];
 	if (!any)
 		return;
 	for (int j = next;; j++) {
-		for (int i = 0; i < G.nb; i++)
-			if (G.b[i].mem && !G.b[i].loaded && wanted[i]) {
+		for (int i = G.mem0; i < G.mem1; i++)
+			if (!G.b[i].loaded && wanted[i]) {
 				emit_op(O_LDR, i, (1u << G.b[i].n) - 1, loc);
 				G.b[i].loaded = 1;
 				words += 4;
@@ -4008,20 +4209,20 @@ static void legal_index(int i)
 
 static void op_uniforms(int i)
 {
-	static int wanted[MAXB];
+	int *wanted = table(5);
 	if (!G.far_mode)
 		return;
-	memset(wanted, 0, sizeof(wanted));
+	memset(wanted + G.mem0, 0, sizeof(int) * (size_t)(G.mem1 - G.mem0));
 	mark_op(&G.ops[i], wanted);
 	want_uniforms(wanted, i + 1, G.ops[i].loc);
 }
 
 static void val_uniforms(const val *v, int cond, vcg_loc loc)
 {
-	static int wanted[MAXB];
+	int *wanted = table(6);
 	if (!G.far_mode)
 		return;
-	memset(wanted, 0, sizeof(wanted));
+	memset(wanted + G.mem0, 0, sizeof(int) * (size_t)(G.mem1 - G.mem0));
 	mark_val(v, wanted);
 	mark_cond(cond, wanted);
 	want_uniforms(wanted, G.nops, loc);
@@ -4922,7 +5123,7 @@ static void vinst_text(char *o, size_t ol, const irop *e)
 
 static int alloc_try(const val *out, int pack, int *lane)
 {
-	int last[MAXB];
+	int *last = table(7);
 	for (int i = 0; i < G.nb; i++) {
 		last[i] = -1;
 		lane[i] = 0;
@@ -5019,14 +5220,62 @@ static void lane_rewrite(const int *lane)
 
 /* ---- fragment programs: legalise, allocate, spill to r registers ---------- */
 
+/* Two single values can share a pair of r registers. For those stored once
+ * and read by ordinary instructions: moved[b] is 1 for one that may be in the
+ * second register. */
+static void may_share(int *moved)
+{
+	CLEAR(moved);
+	for (int b = 0; b < G.nb && G.tight; b++)
+		moved[b] = G.b[b].kind == B_SPILL && G.b[b].n == 1;
+	for (int i = 0; i < nF; i++) {
+		const irop *e = &F[i];
+		if (e->dst >= 0 && moved[e->dst])
+			moved[e->dst] = e->op == O_STORE && e->mask == 1 ? moved[e->dst] + 1 : 0;
+		if (e->op == O_STORE || e->op == O_MUL || e->op == O_ADD || e->op == O_MIN || e->op == O_MAX || e->op == O_MAD ||
+		    e->op == O_MOV || e->op == O_TST)
+			continue;
+		for (int k = 0; k < 3; k++)
+			for (int j = 0; j < 4; j++)
+				if (e->s[k].c[j].base >= 0)
+					moved[e->s[k].c[j].base] = 0;
+		if (e->at)
+			moved[e->at - 1] = 0;
+	}
+	for (int b = 0; b < G.nb; b++)
+		moved[b] = moved[b] == 2;
+}
+
+/* b is in the second register of the pair at G.b[b].reg: say so where it is
+ * written and read. */
+static void to_second(const int *second, val *out)
+{
+	for (int i = 0; i < nF; i++) {
+		irop *e = &F[i];
+		if (e->op == O_STORE && second[e->dst]) {
+			e->mask = 2;
+			e->s[0].c[1] = e->s[0].c[0];
+			if (e->s[0].n < 2)
+				e->s[0].n = 2;
+		}
+		for (int k = 0; k < 3; k++)
+			for (int j = 0; j < 4 && j < e->s[k].n; j++)
+				if (e->s[k].c[j].base >= 0 && second[e->s[k].c[j].base])
+					e->s[k].c[j].ch = 1;
+	}
+	for (int j = 0; out && j < out->n; j++)
+		if (out->c[j].base >= 0 && second[out->c[j].base])
+			out->c[j].ch = 1;
+}
+
 /* Give every base kept in r registers (spills, coordinates, dependent
  * texels) its words: 2 for up to two components, 4 otherwise, each starting
  * on an even word (vector operands name even registers). */
-static void assign_r(const val *out)
+static void assign_r(val *out)
 {
 	int next = 0;
-	static int seen[MAXB];
-	memset(seen, 0, sizeof(seen));
+	int *seen = table(8);
+	CLEAR(seen);
 	for (int i = 0; i < nF; i++) {
 		if (F[i].dst >= 0)
 			seen[F[i].dst] = 1;
@@ -5044,8 +5293,11 @@ static void assign_r(const val *out)
 		return;
 	/* many: a register is free again after its value's last use. (Not for
 	 * the few: those programs stay as the hardware runs checked them.) */
-	static int from[MAXB], to[MAXB];
+	int *from = table(9), *to = table(10);
 	int freeat[128] = { 0 };
+	int *share = table(23), *second = table(24), any = 0;
+	may_share(share);
+	CLEAR(second);
 	for (int b = 0; b < G.nb; b++)
 		from[b] = -1;
 	for (int i = 0; i < nF; i++) {
@@ -5066,20 +5318,23 @@ static void assign_r(const val *out)
 		int b = F[i].dst;
 		if (b < 0 || !in_r(b) || from[b] != i)
 			continue;
-		int n = G.b[b].n <= 2 ? 2 : 4, r = 0;
-		for (;; r += 2) {
+		int n = share[b] ? 1 : G.b[b].n <= 2 ? 2 : 4, r = 0;
+		for (;; r += n == 1 ? 1 : 2) {
 			int ok = 1;
 			for (int k = 0; k < n; k++)
 				ok &= r + k < 120 && freeat[r + k] <= i;
 			if (ok)
 				break;
 			if (r >= 120)
-				vcg_error(F[i].loc, "more values live at once than the r registers hold");
+				NO_REGS(F[i].loc, "more values live at once than the r registers hold");
 		}
-		G.b[b].reg = r;
+		G.b[b].reg = r & ~1;
+		any |= second[b] = r & 1;
 		for (int k = 0; k < n; k++)
 			freeat[r + k] = to[b] + 1;
 	}
+	if (any)
+		to_second(second, out);
 }
 
 /* The temporary to move to r registers when instruction bad finds i0-i2
@@ -5087,7 +5342,7 @@ static void assign_r(const val *out)
  * the one live across it longest. -1 if there is none. */
 static int pick_victim(int nb0, int bad, const val *out)
 {
-	static int def[MAXB], use[MAXB];
+	int *def = table(11), *use = table(12);
 	int victim = -1, best = -1;
 	for (int t = 0; t < nb0; t++)
 		def[t] = use[t] = -1;
@@ -5116,14 +5371,14 @@ static int pick_victim(int nb0, int bad, const val *out)
 /* Move v to r registers from the next attempt on. A long shader (it shows by
  * the attempts it took so far) moves more at once: whatever is still in the
  * way with those gone. One at a time took 4.5 s on the Vita for eight lights
- * (hardware run 67). */
+ * (hardware run 67). One that needed more room moves everything. */
 static void spill(int v, int *spilled, int nb0, const val *out, int attempt)
 {
-	static int lane[MAXB];
+	int *lane = table(13);
 	for (int n = 0; v >= 0; n++) {
 		spilled[v] = 1;
 		G.b[v].kind = B_SPILL; /* the next attempt sets it again */
-		if (attempt < 8 || n >= 2 * attempt)
+		if (G.maxb == SOMEB && (attempt < 8 || n >= 2 * attempt))
 			return;
 		int bad = alloc_try(out, 0, lane);
 		v = bad < 0 ? -1 : pick_victim(nb0, bad, out);
@@ -5136,10 +5391,10 @@ static void vertex_regs(vcg_loc loc)
 {
 	int nb0 = G.nb, ncn0 = G.ncn;
 	base *save = vcg_alloc(sizeof(base) * (size_t)nb0);
-	static int spilled[MAXB], lane[MAXB];
+	int *spilled = table(14), *lane = table(15);
 	room_for_code();
 	memcpy(save, G.b, sizeof(base) * (size_t)nb0);
-	memset(spilled, 0, sizeof(spilled));
+	CLEAR(spilled);
 	for (int attempt = 0;; attempt++) {
 		G.nb = nb0;
 		G.ncn = ncn0;
@@ -5161,7 +5416,7 @@ static void vertex_regs(vcg_loc loc)
 		}
 		int bad = alloc_try(NULL, 0, lane), v = pick_victim(nb0, bad, NULL);
 		if (v < 0 || attempt > 200)
-			vcg_error(bad < nF ? F[bad].loc : loc, "more values live at once than the internal registers i0-i2 hold, "
+			NO_REGS(bad < nF ? F[bad].loc : loc, "more values live at once than the internal registers i0-i2 hold, "
 			                                       "and none can be moved to r registers here");
 		spill(v, spilled, nb0, NULL, attempt);
 	}
@@ -5539,7 +5794,8 @@ static void whole_names(sbuf *s)
  * params. Whole lines only. */
 static void list_params(const vcg_genopts *opt)
 {
-	int order[MAXB], no = 0;
+	int *order = table(16);
+	int no = 0;
 	size_t at = 0;
 	if (!opt || !opt->params || !opt->params_size)
 		return;
@@ -5718,7 +5974,8 @@ static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const
 		sb(&s, "%s\n", extra[i]);
 	if (nextra)
 		sb(&s, "\n");
-	int order[MAXB], no = 0;
+	int *order = table(17);
+	int no = 0;
 	for (int i = 0; i < G.nb; i++)
 		if (G.b[i].kind == B_INPUT && G.b[i].used)
 			order[no++] = i;
@@ -5783,7 +6040,7 @@ static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const
 		sb(&s, "%s", decls.s);
 
 	sb(&s, "\n.primary\n\tphas imm wait_cond=7\n");
-	int nosched[MAXOPS * 4], nop;
+	int *nosched = vcg_alloc(sizeof(int) * (size_t)(nF + 1)), nop;
 	vertex_sched(nosched, &nop);
 	if (nop)
 		sb(&s, "\tnop nosched\n");
@@ -5900,9 +6157,17 @@ static void print_code(sbuf *s, const val *out, int direct, int out_written)
 	flush_segment(s, leader, L, n);
 }
 
-static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *opt, int others)
+static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *opt, int others, int more, int tight)
 {
 	g_state = vcg_alloc(sizeof(state));
+	G.maxb = more ? MOREB : SOMEB;
+	G.maxops = more ? MOREOPS : SOMEOPS;
+	G.maxc = more ? MOREC : SOMEC;
+	G.b = vcg_alloc(sizeof(base) * (size_t)G.maxb);
+	G.ops = vcg_alloc(sizeof(irop) * (size_t)G.maxops);
+	G.cn = vcg_alloc(sizeof(cond) * (size_t)G.maxc);
+	G.tight = tight;
+	G.full = more > 1;
 	F = NULL;
 	nF = 0;
 	pred_forget();
@@ -6082,6 +6347,11 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 		out = G.roots[0];
 	}
 
+	if (G.tight) {
+		answer_once(floc);
+		order_by_need();
+	}
+
 	/* the op that may write the f16 output directly */
 	if (!direct && !G.has_kill) {
 		int b = one_base(&out, 0xf), last = -1;
@@ -6102,12 +6372,12 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 	/* Legalise and allocate; when more values are live than i0-i2 hold, or
 	 * a value lives across a texture read, move the longest-lived temporary
 	 * that is in the way to r registers and start again. */
-	static int spilled[MAXB];
+	int *spilled = table(18);
 	int nb0 = G.nb, ncn0 = G.ncn, out_written = 0;
 	base *bsave = vcg_alloc(sizeof(base) * (size_t)nb0);
 	room_for_code();
 	memcpy(bsave, G.b, sizeof(base) * (size_t)nb0);
-	memset(spilled, 0, sizeof(spilled));
+	CLEAR(spilled);
 	val out0 = out, outsrc = out;
 	for (int attempt = 0;; attempt++) {
 		G.nb = nb0;
@@ -6170,7 +6440,7 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 			}
 		}
 		assign_r(&out);
-		static int lane[MAXB];
+		int *lane = table(19);
 		int bad = alloc_try(&out, 0, lane);
 		if (bad < 0)
 			break;
@@ -6189,7 +6459,7 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 				for (int j = 0; j < nF; j++)
 					fprintf(stderr, "F%d %s dst %d mask %x s0b %d s1b %d s2b %d\n", j, op_names[F[j].op], F[j].dst,
 					        F[j].mask, F[j].s[0].c[0].base, F[j].s[1].c[0].base, F[j].s[2].c[0].base);
-			vcg_error(F[bad].loc, "more values live at once than the internal registers i0-i2 hold, and none "
+			NO_REGS(F[bad].loc, "more values live at once than the internal registers i0-i2 hold, and none "
 			                      "can be moved to r registers here");
 		}
 		spill(victim, spilled, nb0, &out, attempt);
@@ -6236,7 +6506,8 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 	if (nextra)
 		sb(&s, "\n");
 
-	int order[MAXB], no = 0;
+	int *order = table(20);
+	int no = 0;
 	for (int i = 0; i < G.nb; i++)
 		if (G.b[i].kind == B_UNIFORM && !G.b[i].parent && G.b[i].used)
 			order[no++] = i;
@@ -6316,7 +6587,8 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 		if (G.b[i].kind == B_INPUT && G.b[i].used)
 			order[no++] = i;
 	qsort(order, (size_t)no, sizeof(int), cmp_order);
-	int texels[MAXB], nt = 0, ti = 0;
+	int *texels = table(21);
+	int nt = 0, ti = 0;
 	for (int i = 0; i < G.nb; i++)
 		if (G.b[i].kind == B_TEXEL && G.b[i].used)
 			texels[nt++] = i;
@@ -6341,16 +6613,48 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 	return s.s;
 }
 
+typedef struct {
+	const vcg_unit *u;
+	const vcg_tokens *t;
+	const vcg_genopts *opt;
+	int more, tight;
+	char *s;
+} attempt;
+
+static void try_generate(void *ctx)
+{
+	attempt *a = ctx;
+	void *mark = vcg_mark();
+	char *s = generate(a->u, a->t, a->opt, -1, a->more, a->tight);
+	if (near_words() + other_words() > SA_WORDS) {
+		/* too much for the registers: again, with some of it left in memory */
+		int others = other_words();
+		free(s);
+		vcg_release(mark);
+		vcg_warn_mute(1);
+		s = generate(a->u, a->t, a->opt, others, a->more, a->tight);
+	}
+	a->s = s;
+}
+
 char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *opt)
 {
-	char *s = generate(u, t, opt, -1);
-	if (near_words() + other_words() <= SA_WORDS)
-		return s;
-	/* too much for the registers: again, with some of it left in memory */
-	int others = other_words();
-	free(s);
-	vcg_warn_mute(1);
-	s = generate(u, t, opt, others);
+	attempt a = { u, t, opt, 0, 0, NULL };
+	for (;;) {
+		g_why = WHY_ANY;
+		if (!vcg_try(try_generate, &a))
+			break;
+		/* the warnings were given by the first attempt */
+		vcg_warn_mute(1);
+		if (g_why == WHY_SIZE && a.more < 2)
+			a.more++;
+		else if (g_why == WHY_REGS && !a.tight)
+			a.tight = 1;
+		else if (g_why == WHY_ORDER && a.tight == 1)
+			a.tight = 2;
+		else
+			vcg_error_again();
+	}
 	vcg_warn_mute(0);
-	return s;
+	return a.s;
 }

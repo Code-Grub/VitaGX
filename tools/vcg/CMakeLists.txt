@@ -163,6 +163,14 @@ foreach(src ${ERRORS})
   set_tests_properties(error_${stem} PROPERTIES PASS_REGULAR_EXPRESSION "${want}")
 endforeach()
 
+# Shaders that take more room or more registers than the first attempt has:
+# only what they do is checked.
+file(GLOB LARGE ${CMAKE_CURRENT_SOURCE_DIR}/tests/large/*.cg)
+foreach(src ${LARGE})
+  get_filename_component(stem ${src} NAME_WE)
+  add_test(NAME large_${stem} COMMAND vcg ${src} --eval)
+endforeach()
+
 # The Vita test pack's shaders (examples/vcgtest/shaders) are committed as
 # .gxp files; vcg must still build each one byte for byte.
 file(GLOB PACK ${ROOT}/examples/vcgtest/shaders/v_*.cg)
@@ -229,4 +237,4 @@ endforeach()
 # The library: every shader above in one process, broken ones in between,
 # and out of memory at every allocation (tests/lib_test.c).
 add_test(NAME shark COMMAND shark_test)
-add_test(NAME library COMMAND lib_test ${FEATURES} ${PACK} ${VPACK_SRC} ${FPACK_SRC} ${PPACK_SRC} ${BPACK_SRC} ${LIB2D_SRC})
+add_test(NAME library COMMAND lib_test ${FEATURES} ${PACK} ${VPACK_SRC} ${FPACK_SRC} ${PPACK_SRC} ${BPACK_SRC} ${LIB2D_SRC} ${LARGE})

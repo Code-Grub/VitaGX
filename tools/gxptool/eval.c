@@ -250,7 +250,7 @@ enum { VC_RCP, VC_RSQ, VC_EXP, VC_LOG };
 enum { OP_MUL, OP_ADD, OP_MIN, OP_MAX, OP_FRC, OP_DSX, OP_DSY };
 
 #define NW 256
-#define MAXI 2048
+#define MAXI 8192
 #define MAXFI 16
 #define MAXL  256
 

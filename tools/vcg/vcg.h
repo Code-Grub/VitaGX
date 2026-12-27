@@ -49,6 +49,10 @@ void vcg_warn_mute(int on);
 void vcg_warnings_to(char *buf, size_t len);
 void vcg_reset(void);
 int vcg_guard(void (*fn)(void *), void *ctx, char *err, size_t errlen);
+int vcg_try(void (*fn)(void *), void *ctx);
+void *vcg_mark(void);
+void vcg_release(void *mark);
+void vcg_error_again(void);
 void *vcg_alloc(size_t n); /* zeroed; freed by vcg_free_all */
 char *vcg_strdup(const char *s);
 void vcg_free_all(void);

@@ -1,0 +1,13 @@
+// More values than a shader gets room for at first.
+uniform float4 k[8];
+float4 main(float4 v : TEXCOORD0) : COLOR
+{
+	float4 s = v;
+	for (int i = 0; i < 90; i++) {
+		float4 a = s * k[i % 8] + v.yzwx;
+		s = frac(a.wxyz * 0.75 + max(a, s.zyxw) * k[(i + 3) % 8].x);
+		s.x = s.y < s.z ? s.x : a.x * 0.5;
+		s.w = min(s.w, s.x + 0.25);
+	}
+	return s;
+}
