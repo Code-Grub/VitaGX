@@ -284,14 +284,18 @@ static void fixed_functions(void)
 		glClipPlanef(GL_CLIP_PLANE0, left);
 		quad();
 		check("one clip plane", (const int[4][3]){ { 255, 255, 0 }, { 51, 51, 51 }, { 255, 255, 0 }, { 51, 51, 51 } }, 2);
-		begin("two clip planes");
-		glColor4f(1, 1, 0, 1);
-		glEnable(GL_CLIP_PLANE1);
-		glClipPlanef(GL_CLIP_PLANE1, bottom);
-		texture(0, 0, GL_MODULATE);
-		quad();
-		no_textures();
-		check("two clip planes, texture", (const int[4][3]){ { 51, 51, 51 }, { 51, 51, 51 }, { 255, 0, 0 }, { 51, 51, 51 } }, 3);
+		/* several times: a wrong way to write the distances was right now and
+		 * then (hardware runs 67 to 72) */
+		for (int i = 0; i < 8; i++) {
+			begin("two clip planes");
+			glColor4f(1, 1, 0, 1);
+			glEnable(GL_CLIP_PLANE1);
+			glClipPlanef(GL_CLIP_PLANE1, bottom);
+			texture(0, 0, GL_MODULATE);
+			quad();
+			no_textures();
+			check("two clip planes, texture", (const int[4][3]){ { 51, 51, 51 }, { 51, 51, 51 }, { 255, 0, 0 }, { 51, 51, 51 } }, 3);
+		}
 		glDisable(GL_CLIP_PLANE0);
 		glDisable(GL_CLIP_PLANE1);
 	}
@@ -322,6 +326,44 @@ static void fixed_functions(void)
 			glDisable(GL_LIGHT0 + i);
 		glDisable(GL_LIGHTING);
 		check(names[n - 1], (const int[4][3])ALL(153, n > 1 ? 57 : 26, 26), 3);
+	}
+
+	/* more uniforms than registers: eight lights, each a color of its own,
+	 * alone and with two textures; then for each pixel */
+	for (int t = 0; t < 3; t++) {
+		static const char *const names[] = { "eight lights", "eight lights, two textures", "eight lights per pixel" };
+		static const GLfloat none[4] = { 0, 0, 0, 1 }, white[4] = { 1, 1, 1, 1 }, front[4] = { 0, 0, 1, 0 };
+		begin(names[t]);
+		glEnable(GL_LIGHTING);
+		glShadeModel(t == 2 ? GL_PHONG_WIN : GL_SMOOTH);
+		glLightModelfv(GL_LIGHT_MODEL_AMBIENT, none);
+		glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE, white);
+		for (int i = 0; i < 8; i++) {
+			GLfloat d[4] = { i < 4 ? 0.2f : 0, i % 2 ? 0.1f * i / 2 : 0, i > 5 ? 0.3f : 0, 1 };
+			glEnable(GL_LIGHT0 + i);
+			glLightfv(GL_LIGHT0 + i, GL_AMBIENT, none);
+			glLightfv(GL_LIGHT0 + i, GL_SPECULAR, none);
+			glLightfv(GL_LIGHT0 + i, GL_DIFFUSE, d);
+			glLightfv(GL_LIGHT0 + i, GL_POSITION, front);
+		}
+		if (t == 1) {
+			texture(0, 0, GL_REPLACE);
+			texture(1, 1, GL_MODULATE);
+			glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_ADD);
+		}
+		glEnableClientState(GL_NORMAL_ARRAY);
+		glNormalPointer(GL_FLOAT, 0, kNormal);
+		quad();
+		no_textures();
+		glDisableClientState(GL_NORMAL_ARRAY);
+		for (int i = 0; i < 8; i++)
+			glDisable(GL_LIGHT0 + i);
+		glDisable(GL_LIGHTING);
+		glShadeModel(GL_SMOOTH);
+		if (t == 1)
+			check(names[t], (const int[4][3]){ { 64, 64, 255 }, { 255, 255, 255 }, { 255, 128, 128 }, { 255, 255, 255 } }, 3);
+		else
+			check(names[t], (const int[4][3])ALL(204, 204, 153), 3);
 	}
 }
 
@@ -395,6 +437,13 @@ static void own_shaders(void)
 	begin("GLSL");
 	draw_with(p, -1);
 	check("GLSL, nothing discarded", (const int[4][3]){ { 51, 51, 51 }, { 128, 255, 128 }, { 51, 51, 51 }, { 32, 191, 32 } }, 3);
+
+	static const char slopeF[] =
+		"precision mediump float;\nuniform vec4 uTint;\nvarying vec2 vUv;\nvarying float vHeight;\n"
+		"void main() {\n\tgl_FragColor = vec4(dFdx(vUv.x) * 240.0, abs(dFdy(vHeight)) * 136.0, uTint.a * 0.25, 1.0);\n}\n";
+	begin("GLSL, dFdx");
+	draw_with(program(0, glslV, slopeF), 0); /* 1 / 960 a pixel across, 1 / 544 down */
+	check("GLSL, dFdx and dFdy", (const int[4][3]){ { 51, 51, 51 }, { 64, 64, 64 }, { 51, 51, 51 }, { 64, 64, 64 } }, 3);
 
 	static const char cgV[] =
 		"void main(float3 aPos, float2 aUv, uniform float4x4 uMvp, float4 out o : POSITION, float2 out t : TEXCOORD0) {\n"

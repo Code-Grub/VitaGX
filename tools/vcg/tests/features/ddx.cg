@@ -1,0 +1,14 @@
+// how much a value changes from one pixel to the next, across and down
+uniform sampler2D uTex;
+uniform float uScale;
+float edge(float d) { return saturate(0.5 - d / fwidth(d)); }
+float4 main(float4 v : TEXCOORD0, float4 at : WPOS) : COLOR
+{
+	float2 p = at.xy * v.xy;
+	float3 a = float3(p, p.x * 0.5) + v.xyz;
+	float3 n = cross(ddx(a), ddy(a));
+	float4 c = tex2D(uTex, v.xy);
+	c.xy += float2(ddx(p.x), ddy(p.y));
+	c.z += ddx(p.y + p.x * uScale) - ddy(p.x);
+	return c + n.zxyz * 0.25 + edge(at.x * 0.125 - floor(at.x * 0.125) + 2.0);
+}

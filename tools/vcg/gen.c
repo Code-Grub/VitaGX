@@ -103,6 +103,9 @@ typedef struct {
 	int parent; /* matrix row: the matrix's base + 1 */
 	int asem;   /* vertex attribute: semantic code (0 none) */
 	int asemi;  /* and its index */
+	int far;    /* uniform that stays in memory */
+	int mem;    /* B_DTEX: the base + 1 of the uniform (or element) it is loaded from */
+	int loaded; /* it has been, in the code so far */
 } base;
 
 typedef struct {
@@ -118,14 +121,15 @@ typedef struct {
 /* O_SEL: lanes of s[0] where the lane's condition holds, else s[1];
  * O_RSQ, O_EXP, O_LOG: like O_RCP (one lane each, base 2 for exp and log);
  * O_SMP: a texture read at a computed coordinate (dst a B_DTEX base).
+ * O_LDR: words of a uniform that stays in memory (dst a B_DTEX base).
  * Only in the legal list F: O_TST sets a predicate, O_PMOV is a predicated
  * move, O_STORE writes an internal register to r registers, O_SPEC waits for
  * texture reads, O_KILL discards (the end of phase 1). */
 enum { O_MOV, O_MUL, O_ADD, O_MIN, O_MAX, O_MAD, O_RCP, O_FRC, O_MDP, O_DP4, O_SEL, O_RSQ, O_EXP, O_LOG, O_SMP,
-       O_TST, O_PMOV, O_STORE, O_SPEC, O_KILL, O_KSOP, O_KOR, O_KTST };
+       O_TST, O_PMOV, O_STORE, O_SPEC, O_KILL, O_KSOP, O_KOR, O_KTST, O_DSX, O_DSY, O_LDR, O_CLIP };
 static const char *const op_names[] = { "mov", "mul", "add", "min", "max", "mad", "rcp", "frc", "mdp", "dp4", "sel",
 	                                    "rsq", "exp", "log", "smp", "tst", "pmov", "store", "spec", "kill",
-	                                    "ksop", "kor", "ktst" };
+	                                    "ksop", "kor", "ktst", "dsx", "dsy", "ldr", "clip" };
 
 #define DST_VOUT (-2) /* dst of an instruction writing a vertex output */
 
@@ -220,6 +224,8 @@ typedef struct {
 	int kmask;      /* the kill goes through Sony's u8 test (_kmask literal) */
 	int inloop;     /* loops being run in the current function */
 	int looprt;     /* rtdepth when the innermost loop body started */
+	int far_mode;   /* the uniforms don't fit: some stay in memory */
+	int others;     /* words the constant block needs besides them */
 	struct place *outs; /* arguments of out parameters: 24 for each depth */
 } state;
 static state *g_state;
@@ -707,6 +713,25 @@ static val vdiv(val a, val b, vcg_loc loc)
 }
 
 /* frac(v) = v - floor(v), the frc instruction */
+/* ddx (O_DSX) and ddy (O_DSY): the value one pixel to the right, or down,
+ * minus this one's */
+static val vderiv(int op, val v, vcg_loc loc)
+{
+	if (G.is_vertex)
+		vcg_error(loc, "%s is only for fragment shaders", op == O_DSX ? "ddx" : "ddy");
+	v.isint = 0;
+	v = bcast(v, v.n, loc);
+	if (all_const(&v))
+		return vconst(0, v.n);
+	int t = reuse_op(op, (1u << v.n) - 1, &v, NULL, 0);
+	if (t >= 0)
+		return vbase(t);
+	t = new_base(B_TEMP, v.n, NULL, loc);
+	irop *o = add_op(op, t, (1u << v.n) - 1, loc);
+	o->s[0] = v;
+	return vbase(t);
+}
+
 static val vfrc(val v, vcg_loc loc)
 {
 	v.isint = 0;
@@ -2352,6 +2377,21 @@ static val call(const vcg_node *n)
 		nargs(n, 1);
 		return vfrc(arg(n, 0), n->loc);
 	}
+	if (!strcmp(f, "ddx") || !strcmp(f, "ddy")) {
+		nargs(n, 1);
+		return vderiv(f[2] == 'x' ? O_DSX : O_DSY, arg(n, 0), n->loc);
+	}
+	if (!strcmp(f, "fwidth")) {
+		nargs(n, 1);
+		val v = arg(n, 0);
+		val sum = vconst(0, v.n);
+		for (int op = O_DSX; op <= O_DSY; op++) {
+			val d = vderiv(op, v, n->loc);
+			val a = binop(O_MAX, d, d, 1, n->loc); /* abs */
+			sum = op == O_DSX ? a : binop(O_ADD, sum, a, 0, n->loc);
+		}
+		return sum;
+	}
 	if (!strcmp(f, "floor")) {
 		/* floor(x) = x - frac(x) */
 		nargs(n, 1);
@@ -2566,7 +2606,7 @@ static val call(const vcg_node *n)
 		return v;
 	}
 	static const char *const later[] = {
-		"ddx", "ddy", "tex2Dlod", "tex2Dbias", "texCUBE", "texCUBEbias", "texCUBElod", "bit_cast", "faceforward", "refract", "lit", "determinant",
+		"tex2Dlod", "tex2Dbias", "texCUBE", "texCUBEbias", "texCUBElod", "bit_cast", "faceforward", "refract", "lit", "determinant",
 	};
 	for (unsigned i = 0; i < sizeof(later) / sizeof(later[0]); i++)
 		if (!strcmp(f, later[i]))
@@ -2861,6 +2901,105 @@ static void dead_code(void)
 			G.smp[G.b[i].sampler].used = 1;
 }
 
+/* ---- uniforms that stay in memory -------------------------------------------
+ * Instructions reach 128 words of uniforms and constants. When a shader has
+ * more, arrays stay in memory, the largest first, and each element it uses
+ * is loaded into r registers shortly before it is needed (Sony's compiler
+ * loads in the same way, hardware run 66). */
+#define SA_WORDS 128
+
+static int uniform_words(const base *b)
+{
+	int stride = b->n >= 3 ? 4 : b->n;
+	return b->rows ? b->rows * stride : b->n;
+}
+
+/* words of the uniforms kept in registers, laid out as gxptool does */
+static int near_words(void)
+{
+	int w = 0;
+	for (int i = 0; i < G.nb; i++) {
+		const base *b = &G.b[i];
+		if (b->kind != B_UNIFORM || b->parent || !b->used || b->far)
+			continue;
+		int a = b->n >= 3 ? 4 : 2;
+		w = (w + a - 1) / a * a + uniform_words(b);
+	}
+	return (w + 3) / 4 * 4;
+}
+
+/* and of everything else in the constant block */
+static int other_words(void)
+{
+	int w = G.kmask ? 4 : 0;
+	for (int i = 0; i < G.nsmp; i++)
+		w += G.smp[i].used && G.smp[i].dep ? 4 : 0;
+	for (int i = 0; i < G.nb; i++)
+		if (G.b[i].kind == B_LITERAL && G.b[i].used)
+			w += (G.b[i].n + 1) & ~1;
+	return w;
+}
+
+static void redirect(comp *c, const int *to)
+{
+	if (c->base >= 0 && to[c->base])
+		c->base = to[c->base];
+}
+
+/* Choose what stays in memory and point the program at its copies in r
+ * registers, which want_uniforms loads. */
+static void far_uniforms(vcg_loc loc)
+{
+	static int whole[MAXB], elems[MAXB], to[MAXB];
+	memset(whole, 0, sizeof(whole));
+	memset(elems, 0, sizeof(elems));
+	memset(to, 0, sizeof(to));
+	for (int i = 0; i < G.nops; i++)
+		if (G.ops[i].live && (G.ops[i].op == O_MDP || G.ops[i].op == O_DP4))
+			whole[G.ops[i].mat] = 1; /* read as a matrix by one instruction */
+	for (int i = 0; i < G.nb; i++)
+		if (G.b[i].kind == B_UNIFORM && G.b[i].used)
+			elems[G.b[i].parent ? G.b[i].parent - 1 : i] += G.b[i].parent || !G.b[i].rows;
+	/* the address takes 2 words, and each load may need one for its offset */
+	int need = G.others + 2;
+	while (near_words() + need > SA_WORDS) {
+		int big = -1;
+		for (int i = 0; i < G.nb; i++)
+			if (G.b[i].kind == B_UNIFORM && !G.b[i].parent && G.b[i].used && !G.b[i].far && !whole[i] &&
+			    uniform_words(&G.b[i]) > elems[i] &&
+			    (big < 0 || uniform_words(&G.b[i]) - elems[i] > uniform_words(&G.b[big]) - elems[big]))
+				big = i;
+		if (big < 0)
+			vcg_error(loc, "the shader's uniforms don't fit: whole matrices and constants need more than %d words",
+			          SA_WORDS);
+		G.b[big].far = 1;
+		need += elems[big];
+	}
+	int nb = G.nb;
+	for (int i = 0; i < nb; i++) {
+		int top = G.b[i].parent ? G.b[i].parent - 1 : i;
+		if (G.b[i].kind != B_UNIFORM || !G.b[i].used || !G.b[top].far || (top == i && G.b[i].rows))
+			continue;
+		to[i] = new_base(B_DTEX, G.b[i].n, "_mem", loc);
+		G.b[to[i]].mem = i + 1;
+		G.b[to[i]].used = 1;
+	}
+	for (int i = 0; i < G.nops; i++)
+		for (int k = 0; k < 3; k++)
+			for (int j = 0; j < 4; j++)
+				if (j < G.ops[i].s[k].n && G.ops[i].s[k].ty != TY_BOOL)
+					redirect(&G.ops[i].s[k].c[j], to);
+	for (int i = 0; i < G.ncn; i++)
+		if (G.cn[i].kind == C_LEAF)
+			redirect(&G.cn[i].d, to);
+	for (int r = 0; r < G.nroots; r++)
+		for (int j = 0; j < G.roots[r].n; j++)
+			redirect(&G.roots[r].c[j], to);
+	for (int k = 0; k < G.nvo; k++)
+		for (int j = 0; j < G.vo[k].v.n; j++)
+			redirect(&G.vo[k].v.c[j], to);
+}
+
 static int cond_uses(int h, int t)
 {
 	if (G.cn[h].kind == C_LEAF)
@@ -3127,6 +3266,8 @@ static int src2_ok(const val *v, unsigned m)
 	return is_temp_val(v, m) && table_swz(v, m, 16) >= 0;
 }
 
+static int is_identity(const val *v, int n);
+static void emit_store(int t, int r, unsigned m, vcg_loc loc);
 static int is_rbase(int b)
 {
 	return b >= 0 && (G.b[b].kind == B_SPILL || G.b[b].kind == B_DTEX || G.b[b].kind == B_PAKEEP);
@@ -3232,6 +3373,30 @@ static void legal_frc(const irop *o)
 	irop *e = emit_op(O_FRC, o->dst, o->mask, o->loc);
 	e->s[0] = v;
 	e->s[1] = v;
+}
+
+/* dsx and dsy too, two lanes at a time, from a register the neighboring
+ * pixels can be asked about: an input or an r register (Sony: dsx.f32
+ * i0.xy, pa0.xyzw, pa0.xyzw; dsy.f32 i0.zw, pa0.xyxy, pa0.xyxy). From
+ * internal registers they gave 0 (hardware run 67). */
+static void legal_deriv(const irop *o)
+{
+	val v = o->s[0];
+	int b = one_base(&v, o->mask), direct = b >= 0 && (G.b[b].kind == B_INPUT || in_r(b));
+	for (int l = 0; l < v.n && direct; l++)
+		direct = !(o->mask >> l & 1) || v.c[l].ch == l;
+	if (!direct) {
+		int t = b >= 0 && G.b[b].kind == B_TEMP && is_identity(&v, v.n) ? b : materialize(v, o->mask, o->loc).c[0].base;
+		b = new_base(B_SPILL, v.n, NULL, o->loc);
+		emit_store(t, b, o->mask, o->loc);
+		v = vbase(b);
+	}
+	for (int p = 0; p < 2; p++)
+		if (o->mask >> (2 * p) & 3) {
+			irop *e = emit_op(o->op, o->dst, o->mask & (3u << (2 * p)), o->loc);
+			e->s[0] = v;
+			e->s[1] = v;
+		}
 }
 
 /* mul(M, v) not going straight to an output: the sum of the columns of M
@@ -3437,6 +3602,56 @@ static void legal_smp(const irop *o)
 	pred_forget();
 }
 
+/* Load what wanted[] marks and is not loaded yet, before op next is legalised,
+ * and with it what the ops after that will need, up to 32 words: every group
+ * costs a wait. */
+static void want_uniforms(int *wanted, int next, vcg_loc loc)
+{
+	int words = 0, any = 0;
+	if (!G.far_mode)
+		return;
+	for (int i = 0; i < G.nb; i++)
+		any |= G.b[i].mem && !G.b[i].loaded && wanted[i];
+	if (!any)
+		return;
+	for (int j = next;; j++) {
+		for (int i = 0; i < G.nb; i++)
+			if (G.b[i].mem && !G.b[i].loaded && wanted[i]) {
+				emit_op(O_LDR, i, (1u << G.b[i].n) - 1, loc);
+				G.b[i].loaded = 1;
+				words += 4;
+			}
+		while (j < G.nops && !G.ops[j].live)
+			j++;
+		if (j >= G.nops || words >= 32)
+			break;
+		mark_op(&G.ops[j], wanted);
+	}
+	emit_op(O_SPEC, -3, 0, loc);
+	pred_forget();
+}
+
+static void op_uniforms(int i)
+{
+	static int wanted[MAXB];
+	if (!G.far_mode)
+		return;
+	memset(wanted, 0, sizeof(wanted));
+	mark_op(&G.ops[i], wanted);
+	want_uniforms(wanted, i + 1, G.ops[i].loc);
+}
+
+static void val_uniforms(const val *v, int cond, vcg_loc loc)
+{
+	static int wanted[MAXB];
+	if (!G.far_mode)
+		return;
+	memset(wanted, 0, sizeof(wanted));
+	mark_val(v, wanted);
+	mark_cond(cond, wanted);
+	want_uniforms(wanted, G.nops, loc);
+}
+
 static void legal_op(const irop *o, int idx)
 {
 	switch (o->op) {
@@ -3471,6 +3686,10 @@ static void legal_op(const irop *o, int idx)
 		return;
 	case O_FRC:
 		legal_frc(o);
+		return;
+	case O_DSX:
+	case O_DSY:
+		legal_deriv(o);
 		return;
 	case O_MDP:
 		legal_mdp(o);
@@ -3587,6 +3806,7 @@ static void pack_src(char *o, size_t ol, const val *v, unsigned m)
 }
 
 static void vinst_text(char *o, size_t ol, const irop *e);
+static int pair_text(char *o, size_t ol, const val *v, unsigned m);
 
 /* a register of base b, k words further on (NAME+k) */
 static void reg_off(char *o, size_t ol, int b, int k)
@@ -3722,6 +3942,11 @@ static void inst_text(char *o, size_t ol, const irop *e)
 		snprintf(o, ol, "smp2d.f32 %s, %s, %s, #0", rd, rc, G.smp[e->smp].name);
 		return;
 	}
+	if (e->op == O_LDR) {
+		const base *u = &G.b[G.b[e->dst].mem - 1];
+		snprintf(o, ol, "load r%d, %s %d", G.b[e->dst].reg, u->name, u->n);
+		return;
+	}
 	if (e->op == O_KILL) {
 		snprintf(o, ol, "kill");
 		return;
@@ -3740,6 +3965,12 @@ static void inst_text(char *o, size_t ol, const irop *e)
 			snprintf(s1, sizeof(s1), "%s.%c", r, "xy"[ch & 1]);
 		}
 		snprintf(o, ol, "%s.f32.f32 %s.%s, %s", op_names[e->op], d, m, s1);
+		return;
+	}
+	if (e->op == O_DSX || e->op == O_DSY) {
+		if (!pair_text(s1, sizeof(s1), &e->s[0], e->mask))
+			vcg_error(e->loc, "internal error: no swizzle for a derivative");
+		snprintf(o, ol, "%s.f32 %s.%s, %s, %s", e->op == O_DSX ? "dsx" : "dsy", d, m, s1, s1);
 		return;
 	}
 	if (e->op == O_FRC) {
@@ -4092,6 +4323,25 @@ static void emit_out_moves(int k)
 {
 	vout *O = &G.vo[k];
 	char t[128];
+	val_uniforms(&O->v, C_FALSE, O->loc);
+	if (O->kind == 4) {
+		/* A clip distance: the dot product of (d, d, d, d) and (1, 0, 0, 0),
+		 * with clip_en and the plane's number. Only this form tells the GPU
+		 * to clip, as Sony's shaders do; with a plain move or add it went by
+		 * what an earlier vertex left (hardware run 72). */
+		static const float one[4] = { 1, 0, 0, 0 };
+		val v = O->v;
+		if (v.c[0].base < 0 || G.b[v.c[0].base].kind != B_TEMP)
+			v = materialize(v, 1, O->loc);
+		v = bcast(v, 4, O->loc);
+		int lb = literal(one, 4, O->loc);
+		G.b[lb].used = 1;
+		irop *e = emit_op(O_CLIP, DST_VOUT, 1u << (O->reg & 1), O->loc);
+		e->s[0] = v;
+		e->mat = lb;
+		e->vout = k;
+		return;
+	}
 	for (int off = 0; off < O->n; off += 2) {
 		int cnt = O->n - off >= 2 ? 2 : 1;
 		unsigned m = lanes(cnt);
@@ -4138,7 +4388,7 @@ static void vertex_legalize(void)
 				for (int i = 0; i < G.nops; i++)
 					if (G.ops[i].live && G.ops[i].dst == v->c[l].base && i > ready[k])
 						ready[k] = i;
-		if (b < 0 || G.b[b].kind != B_TEMP || !is_identity(v, G.vo[k].n) || uses_of(b) != G.vo[k].n)
+		if (b < 0 || G.b[b].kind != B_TEMP || G.vo[k].kind == 4 || !is_identity(v, G.vo[k].n) || uses_of(b) != G.vo[k].n)
 			continue;
 		for (int i = 0; i < G.nops; i++)
 			if (G.ops[i].live && G.ops[i].dst == b)
@@ -4158,6 +4408,7 @@ static void vertex_legalize(void)
 		irop *o = &G.ops[i];
 		if (!o->live)
 			continue;
+		op_uniforms(i);
 		if (o->vout >= 0 && try_direct(o, o->vout))
 			done[o->vout] = 1;
 		else
@@ -4234,6 +4485,16 @@ static void vinst_text(char *o, size_t ol, const irop *e)
 		snprintf(o, ol, "dp4.f32 %s.x, i%d.%s, %s.xyzw", d, G.b[tb].reg, pat, r);
 		break;
 	}
+	case O_CLIP: {
+		const vout *O = &G.vo[e->vout];
+		char ch = "xyzw"[e->s[0].c[0].ch], plane[16] = "";
+		if (O->index)
+			snprintf(plane, sizeof(plane), " clip_n=%d", O->index);
+		regname(a, sizeof(a), e->mat);
+		snprintf(o, ol, "dp4.f32 o%d.%s, i%d.%c%c%c%c, %.60s.xyzw rpt_mode=3 clip_en%s", O->reg & ~1, m,
+		         G.b[e->s[0].c[0].base].reg, ch, ch, ch, ch, a, plane);
+		break;
+	}
 	case O_MAD:
 		g_text(a, sizeof(a), &e->s[0], e->mask);
 		madsrc_text(b, sizeof(b), &e->s[1], e->mask);
@@ -4292,7 +4553,7 @@ static int alloc_try(const val *out, int pack, int *lane)
 					owner[r][l] = -1;
 		/* a texture read deschedules the thread: nothing may be held in
 		 * i0-i2 across it (Sony keeps such values in r registers) */
-		if (F[i].op == O_SMP)
+		if (F[i].op == O_SMP || F[i].op == O_LDR)
 			for (int r = 0; r < 4; r++)
 				for (int l = 0; l < 4; l++)
 					if (owner[r][l] >= 0 && last[owner[r][l]] > i)
@@ -4454,6 +4715,23 @@ static int pick_victim(int nb0, int bad, const val *out)
 	return victim;
 }
 
+/* Move v to r registers from the next attempt on. A long shader (it shows by
+ * the attempts it took so far) moves more at once: whatever is still in the
+ * way with those gone. One at a time took 4.5 s on the Vita for eight lights
+ * (hardware run 67). */
+static void spill(int v, int *spilled, int nb0, const val *out, int attempt)
+{
+	static int lane[MAXB];
+	for (int n = 0; v >= 0; n++) {
+		spilled[v] = 1;
+		G.b[v].kind = B_SPILL; /* the next attempt sets it again */
+		if (attempt < 8 || n >= 2 * attempt)
+			return;
+		int bad = alloc_try(out, 0, lane);
+		v = bad < 0 ? -1 : pick_victim(nb0, bad, out);
+	}
+}
+
 /* Vertex programs: legalise and allocate, moving temporaries to r registers
  * one by one while i0-i2 don't hold everything. */
 static void vertex_regs(vcg_loc loc)
@@ -4487,7 +4765,7 @@ static void vertex_regs(vcg_loc loc)
 		if (v < 0 || attempt > 200)
 			vcg_error(bad < nF ? F[bad].loc : loc, "more values live at once than the internal registers i0-i2 hold, "
 			                                       "and none can be moved to r registers here");
-		spilled[v] = 1;
+		spill(v, spilled, nb0, NULL, attempt);
 	}
 }
 
@@ -4795,7 +5073,7 @@ static void vertex_sched(int *nosched, int *nop)
 	for (int i = 0; i < nF; i++) {
 		const irop *e = &F[i];
 		unsigned rm = e->op == O_DP4 ? 0xfu : e->mask;
-		int ns = e->op == O_MAD ? 3 : e->op == O_MOV || e->op == O_RCP || e->op == O_DP4 ? 1 : 2;
+		int ns = e->op == O_MAD ? 3 : e->op == O_MOV || e->op == O_CLIP || e->op == O_RCP || e->op == O_DP4 ? 1 : 2;
 		for (int k = 0; k < ns + (e->op == O_PMOV); k++)
 			for (int l = 0; l < 4; l++) {
 				/* a predicated move also keeps what it would overwrite */
@@ -4872,29 +5150,6 @@ static void list_params(const vcg_genopts *opt)
 			return;
 		memcpy(opt->params + at, line, l + 1);
 		at += l;
-	}
-}
-
-/* Point size and clip distances are one word each, but instructions write to
- * even registers: two neighbors become one output of two lanes. */
-static void pair_outputs(void)
-{
-	for (int k = 0; k < G.nvo; k++) {
-		vout *a = &G.vo[k];
-		if (a->kind < 3 || a->reg % 2)
-			continue;
-		for (int j = 0; j < G.nvo; j++) {
-			vout *b = &G.vo[j];
-			if (b->kind < 3 || b->reg != a->reg + 1)
-				continue;
-			a->v.c[1] = b->v.c[0];
-			a->v.n = a->n = a->tn = 2;
-			snprintf(a->sname, sizeof(a->sname), "o%d", a->reg);
-			memmove(b, b + 1, sizeof(*b) * (size_t)(G.nvo - j - 1));
-			G.nvo--;
-			k -= j <= k;
-			break;
-		}
 	}
 }
 
@@ -4990,7 +5245,6 @@ static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const
 						sb(&decls, " %d", G.vo[k].n);
 					sb(&decls, "\n");
 				}
-	pair_outputs();
 	G.nroots = G.nvo;
 	for (int k = 0; k < G.nvo; k++)
 		G.roots[k] = G.vo[k].v;
@@ -4998,6 +5252,8 @@ static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const
 	dead_code();
 	fuse_mad();
 	dead_code();
+	if (G.far_mode)
+		far_uniforms(floc);
 	vertex_regs(floc);
 	{
 		int w = 0;
@@ -5052,13 +5308,23 @@ static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const
 	int scalars = 0;
 	for (int i = 0; i < no; i++)
 		scalars += G.b[order[i]].n == 1 && !G.b[order[i]].rows;
-	for (int i = 0; i < no; i++) {
+	int after3 = 0; /* the last one ended on an odd word */
+	for (int i = 0; i < 2 * no; i++) {
 		char code[64];
+		int pass = i / no; /* those that stay in memory last */
+		if (i == no)
+			memmove(order + no, order, sizeof(int) * (size_t)no);
+		if (G.b[order[i]].far != pass)
+			continue;
 		sb(&s, ".uniform %s %d", param_name(order[i], code, sizeof(code)), G.b[order[i]].n);
 		if (G.b[order[i]].rows)
 			sb(&s, " array=%d", G.b[order[i]].rows);
-		if (G.b[order[i]].n == 1 && (scalars > 1 || G.b[order[i]].rows))
-			sb(&s, " align=2"); /* operands name even registers only */
+		/* operands name even registers only */
+		if (G.b[order[i]].n == 1 && (scalars > 1 || G.b[order[i]].rows || after3))
+			sb(&s, " align=2");
+		after3 = G.b[order[i]].n == 3 && G.b[order[i]].rows <= 1;
+		if (G.b[order[i]].far)
+			sb(&s, " memory");
 		if (strcmp(code, G.b[order[i]].decl))
 			sb(&s, " name=%s", G.b[order[i]].decl);
 		sb(&s, "\n");
@@ -5082,6 +5348,16 @@ static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const
 		sb(&s, "\tnop nosched\n");
 	for (int i = 0; i < nF; i++) {
 		char line[320];
+		if (F[i].op == O_SPEC || F[i].op == O_LDR) {
+			if (F[i].op == O_LDR) {
+				inst_text(line, sizeof(line), &F[i]);
+				/* always, as Sony: a point fills one place of a batch of four,
+				 * and the load of an empty one crashed the GPU (run 70) */
+				sb(&s, "\t%s skipinv\n", line);
+			} else
+				sb(&s, "\tspec u58_55=2 category=2 u51_0=0x80000000000\n%s", nosched[i] ? "\tnop nosched\n" : "");
+			continue;
+		}
 		inst_text(line, sizeof(line), &F[i]);
 		/* tst carries it as bit 54, as in fragment programs */
 		sb(&s, "\t%s skipinv%s\n", line, !nosched[i] ? "" : F[i].op == O_TST ? " u54=1" : " nosched");
@@ -5129,6 +5405,14 @@ static void print_code(sbuf *s, const val *out, int direct, int out_written)
 	pline *L = vcg_alloc(sizeof(pline) * (size_t)(nF + 8));
 	int n = 0;
 	const char *leader = G.has_kill ? "phas imm wait_cond=1" : "phas imm wait_cond=7";
+	/* skipinv leaves out the pixels around a triangle's edge that are only
+	 * there to compare with. Texture reads (for the mip level) and dsx and
+	 * dsy do compare, so what comes before the last of them runs there too,
+	 * as in Sony's shaders. */
+	int compared = -1;
+	for (int i = 0; i < nF; i++)
+		if (F[i].op == O_SMP || F[i].op == O_DSX || F[i].op == O_DSY)
+			compared = i;
 	sb(s, "\n.primary\n");
 	for (int i = 0; i < nF; i++) {
 		const irop *e = &F[i];
@@ -5143,8 +5427,8 @@ static void print_code(sbuf *s, const val *out, int direct, int out_written)
 		pline *l = &L[n++];
 		memset(l, 0, sizeof(*l));
 		inst_text(l->text, sizeof(l->text), e);
-		l->skipinv = e->op != O_SMP && e->op != O_KILL;
-		l->can_nosched = e->op != O_SMP && e->op != O_KILL;
+		l->skipinv = i > compared && e->op != O_SMP && e->op != O_KILL;
+		l->can_nosched = e->op != O_SMP && e->op != O_LDR && e->op != O_KILL;
 		l->tst = e->op == O_TST || e->op == O_KTST;
 		l->writes_i = e->dst >= 0 && G.b[e->dst].kind == B_TEMP;
 	}
@@ -5175,7 +5459,7 @@ static void print_code(sbuf *s, const val *out, int direct, int out_written)
 	flush_segment(s, leader, L, n);
 }
 
-char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *opt)
+static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *opt, int others)
 {
 	g_state = vcg_alloc(sizeof(state));
 	F = NULL;
@@ -5184,6 +5468,8 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 	pnext = 0;
 	out_candidate = -1;
 	G.u = u;
+	G.far_mode = others >= 0;
+	G.others = others;
 	G.ncn = 2; /* C_FALSE and C_TRUE */
 	G.cn[C_FALSE].kind = G.cn[C_TRUE].kind = C_CONST;
 	G.cn[C_TRUE].k = 1;
@@ -5349,6 +5635,11 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 		}
 	}
 
+	if (G.far_mode) {
+		far_uniforms(floc);
+		out = G.roots[0];
+	}
+
 	/* the op that may write the f16 output directly */
 	if (!direct && !G.has_kill) {
 		int b = one_base(&out, 0xf), last = -1;
@@ -5389,8 +5680,11 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 		pnext = 0;
 		out = out0;
 		for (int i = 0; i < G.nops; i++)
-			if (G.ops[i].live)
+			if (G.ops[i].live) {
+				op_uniforms(i);
 				legal_top(&G.ops[i], i);
+			}
+		val_uniforms(&out, G.killc, floc);
 		out_written = nF && F[nF - 1].dst == -1;
 		if (G.has_kill) {
 			/* phase 1 ends with the discard; the color is written in phase
@@ -5456,7 +5750,7 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 			vcg_error(F[bad].loc, "more values live at once than the internal registers i0-i2 hold, and none "
 			                      "can be moved to r registers here");
 		}
-		spilled[victim] = 1;
+		spill(victim, spilled, nb0, &out, attempt);
 	}
 	outsrc = out;
 	(void)outsrc;
@@ -5507,13 +5801,23 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 	int scalars = 0;
 	for (int i = 0; i < no; i++)
 		scalars += G.b[order[i]].n == 1 && !G.b[order[i]].rows;
-	for (int i = 0; i < no; i++) {
+	int after3 = 0; /* the last one ended on an odd word */
+	for (int i = 0; i < 2 * no; i++) {
 		char code[64];
+		int pass = i / no; /* those that stay in memory last */
+		if (i == no)
+			memmove(order + no, order, sizeof(int) * (size_t)no);
+		if (G.b[order[i]].far != pass)
+			continue;
 		sb(&s, ".uniform %s %d", param_name(order[i], code, sizeof(code)), G.b[order[i]].n);
 		if (G.b[order[i]].rows)
 			sb(&s, " array=%d", G.b[order[i]].rows);
-		if (G.b[order[i]].n == 1 && (scalars > 1 || G.b[order[i]].rows))
-			sb(&s, " align=2"); /* operands name even registers only */
+		/* operands name even registers only */
+		if (G.b[order[i]].n == 1 && (scalars > 1 || G.b[order[i]].rows || after3))
+			sb(&s, " align=2");
+		after3 = G.b[order[i]].n == 3 && G.b[order[i]].rows <= 1;
+		if (G.b[order[i]].far)
+			sb(&s, " memory");
 		if (strcmp(code, G.b[order[i]].decl))
 			sb(&s, " name=%s", G.b[order[i]].decl);
 		sb(&s, "\n");
@@ -5588,4 +5892,18 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 
 	print_code(&s, &out, direct, out_written);
 	return s.s;
+}
+
+char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *opt)
+{
+	char *s = generate(u, t, opt, -1);
+	if (near_words() + other_words() <= SA_WORDS)
+		return s;
+	/* too much for the registers: again, with some of it left in memory */
+	int others = other_words();
+	free(s);
+	vcg_warn_mute(1);
+	s = generate(u, t, opt, others);
+	vcg_warn_mute(0);
+	return s;
 }

@@ -1,0 +1,16 @@
+// more uniforms than there are registers: the arrays stay in memory and
+// what is used of them is read from there
+uniform float4x4 uMvp;
+uniform float4 uFar[60];
+uniform float3 uThree[20];
+uniform float uOne[30];
+uniform float4 uNear;
+void main(float4 p, float4 out o : POSITION, float4 out c : COLOR, float4 out t : TEXCOORD0)
+{
+	float4 s = 0;
+	for (int i = 0; i < 6; i++)
+		s += uFar[i * 11] * uThree[i * 3 + 1].zxyx + uOne[i * 5 + 2];
+	o = mul(p, uMvp) + uFar[59] * 0.125;
+	c = s * 0.25 + uNear;
+	t = uFar[7];
+}

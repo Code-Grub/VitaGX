@@ -1,5 +1,5 @@
-// expect: ddx is not supported yet
-float4 main(float4 c : COLOR) : COLOR
+// expect: ddx is only for fragment shaders
+void main(float4 p, float4 out o : POSITION)
 {
-	return c * ddx(c.x);
+	o = p * ddx(p.x);
 }

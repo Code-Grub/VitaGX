@@ -13,21 +13,21 @@
 .primary
 	phas imm wait_cond=7
 	nop nosched
-	pack.f32.f32 i0.xy, (uv, uv).xyyy skipinv nosched
-	mul.f32 i0.xy, _k0.xxxx, i0.xyzw skipinv nosched
-	add.f32 i0.xy, _k1.xxxx, i0.xyzw skipinv nosched
-	mov.f32 r12.xy, i0.xyzw skipinv
+	pack.f32.f32 i0.xy, (uv, uv).xyyy nosched
+	mul.f32 i0.xy, _k0.xxxx, i0.xyzw nosched
+	add.f32 i0.xy, _k1.xxxx, i0.xyzw nosched
+	mov.f32 r12.xy, i0.xyzw
 	smp2d.f32 r0, r12, t2, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched
-	pack.f32.f32 i0.xy, (uv, uv).yxxx skipinv nosched
-	mov.f32 r14.xy, i0.xyzw skipinv
+	pack.f32.f32 i0.xy, (uv, uv).yxxx nosched
+	mov.f32 r14.xy, i0.xyzw
 	smp2d.f32 r4, r14, t0, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched
-	pack.f32.f32 i0.xy, (r0, r2).xyyy skipinv nosched
-	add.f32 i0.xy, _k2.xxxx, i0.xyzw skipinv nosched
-	mov.f32 r16.xy, i0.xyzw skipinv
+	pack.f32.f32 i0.xy, (r0, r2).xyyy nosched
+	add.f32 i0.xy, _k2.xxxx, i0.xyzw nosched
+	mov.f32 r16.xy, i0.xyzw
 	smp2d.f32 r8, r16, t3, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched

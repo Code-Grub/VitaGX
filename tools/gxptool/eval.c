@@ -97,13 +97,25 @@ float ev_in_attribute(uint32_t seed, const char *name, int comp)
 	return unit(key(seed, 4, name, comp)) * 2.0f - 0.5f;
 }
 
+static int g_pixel;
+void ev_at_pixel(int which) { g_pixel = which; }
+
 /* Values from -0.5 to 1.5, so saturate, min and max see both sides. */
 float ev_in_varying(uint32_t seed, const char *what, int comp)
 {
+	int pixel = g_pixel, is_pos = !strcmp(what, "wpos");
+	if (pixel) {
+		g_pixel = 0; /* a stand-in may call back here */
+		float at = ev_in_varying(seed, what, comp);
+		g_pixel = pixel;
+		if (is_pos)
+			return at + (comp == pixel - 1 ? 1.0f : 0.0f);
+		return g_in && g_in->varying ? at : at + unit(key(seed, 4 + pixel, what, comp)) * 0.25f - 0.125f;
+	}
 	if (g_in && g_in->varying)
 		return g_in->varying(g_in->ctx, what, comp);
 	float t = unit(key(seed, 1, what, comp));
-	return strcmp(what, "wpos") == 0 ? floorf(t * 512.0f) + 0.5f : t * 2.0f - 0.5f;
+	return is_pos ? floorf(t * 512.0f) + 0.5f : t * 2.0f - 0.5f;
 }
 
 float ev_in_uniform(uint32_t seed, const char *name, int k)
@@ -187,14 +199,14 @@ int ev_close(const float *a, const float *b, int n, float tol)
 /* ---- decoded program ---------------------------------------------------- */
 
 enum { BK_PA, BK_SA, BK_R, BK_O, BK_I, BK_C, BK_IMM };
-enum { K_PHAS, K_NOP, K_NMAD, K_MAD, K_PACK, K_MOV, K_DP, K_RCP, K_MAD2, K_OR, K_SPEC, K_TST, K_KILL, K_SMP, K_SOP2M,
+enum { K_PHAS, K_NOP, K_NMAD, K_MAD, K_PACK, K_MOV, K_DP, K_RCP, K_MAD2, K_OR, K_SPEC, K_TST, K_KILL, K_SMP, K_LDR, K_SOP2M,
        K_TSTU8 };
 /* K_RCP covers the vcomp group: rcp, rsq, exp (2^x) and log (log2) */
 enum { VC_RCP, VC_RSQ, VC_EXP, VC_LOG };
-enum { OP_MUL, OP_ADD, OP_MIN, OP_MAX, OP_FRC };
+enum { OP_MUL, OP_ADD, OP_MIN, OP_MAX, OP_FRC, OP_DSX, OP_DSY };
 
 #define NW 256
-#define MAXI 1024
+#define MAXI 2048
 #define MAXFI 16
 #define MAXU 64
 #define MAXL  256
@@ -247,8 +259,10 @@ struct ev_prog {
 	int nfi;
 	struct {
 		char name[64];
-		int sa, comps, arr, stride;
+		int sa, comps, arr, stride; /* sa -1: in memory only */
+		int at;                     /* word of the uniform buffer */
 	} u[MAXU];
+	int hasmem, memsa, memat; /* uniforms in memory: the SA register with their address, and the word it is for */
 	int nu;
 	struct {
 		int sa;
@@ -272,6 +286,7 @@ typedef struct {
 	int iw[4][4]; /* instruction that last wrote each internal lane */
 	uint8_t pred[4], pdef[4], pu8[4]; /* pu8: written by tst.fpsub.u8 */
 	int killed;
+	int loading; /* a load ran and no wait since */
 } mstate;
 
 static int fail(char *err, size_t errlen, const char *fmt, ...)
@@ -483,6 +498,10 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 		I->f16 = mn[7] == '1';
 		ok_fields = " drc=1 ";
 		want = 4;
+	} else if (!strcmp(mn, "ldr.u32")) {
+		I->kind = K_LDR;
+		ok_fields = " count=1 count=2 count=3 ";
+		want = 4;
 	} else if (!strcmp(mn, "smlsi")) {
 		return fail(err, errlen, "not modeled: smlsi (how it changes repeat increments is unknown): %s", I->text);
 	} else if (!strcmp(mn, "mad.f32") || !strcmp(mn, "mad3.f32")) {
@@ -497,7 +516,7 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 	} else if (!strcmp(mn, "dp3.f32") || !strcmp(mn, "dp4.f32")) {
 		I->kind = K_DP;
 		I->nch = mn[2] == '3' ? 3 : 4;
-		ok_fields = " rpt_mode=3 rpt=1 rpt=2 rpt=3 ";
+		ok_fields = " rpt_mode=3 rpt=1 rpt=2 rpt=3 clip_en clip_n=1 clip_n=2 clip_n=3 clip_n=4 clip_n=5 clip_n=6 clip_n=7 ";
 		want = 3;
 	} else if (!strcmp(mn, "mov.f32")) {
 		I->kind = K_MOV;
@@ -536,11 +555,11 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 		I->f16 = mn[6] == '1';
 		want = 2;
 	} else {
-		static const char *const ops_n[] = { "mul", "add", "min", "max", "frc" };
+		static const char *const ops_n[] = { "mul", "add", "min", "max", "frc", "dsx", "dsy" };
 		char *d = strchr(mn, '.');
 		I->op = -1;
 		if (d && (!strcmp(d, ".f32") || !strcmp(d, ".f16")))
-			for (int k = 0; k < 5; k++)
+			for (int k = 0; k < 7; k++)
 				if ((size_t)(d - mn) == strlen(ops_n[k]) && !strncmp(mn, ops_n[k], strlen(ops_n[k])))
 					I->op = k;
 		if (I->op < 0)
@@ -673,6 +692,22 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 			            "it did not compare with the value this model reads)",
 			            I->chan_cc, I->text);
 		I->pdst = o[0][1] - '0';
+		return 0;
+	}
+	if (I->kind == K_LDR) {
+		/* ldr.u32 rN, sa, #words or sa, #0 */
+		const char *cnt = strstr(line, "count=");
+		if (parse_opnd(o[0], &I->d) || parse_opnd(o[1], &I->s[0]) || strcmp(o[3], "#0") || I->d.bank != BK_R ||
+		    I->s[0].bank != BK_SA)
+			return fail(err, errlen, "not modeled: %s (ldr.u32 rN, saN, #N or saN, #0 only)", I->text);
+		I->op = -1; /* the offset, or -1: in a register */
+		if (o[2][0] == '#')
+			I->op = atoi(o[2] + 1);
+		else if (parse_opnd(o[2], &I->s[1]) || I->s[1].bank != BK_SA)
+			return fail(err, errlen, "not modeled: the offset of %s", I->text);
+		I->rpt = 0;
+		I->nch = cnt ? atoi(cnt + 6) + 1 : 1;
+		I->mask = 0xf;
 		return 0;
 	}
 	if (I->kind == K_SMP) {
@@ -841,8 +876,15 @@ ev_prog *ev_load(const gxp_program *p, const char *label, int flags, char *err, 
 		BAD("secondary program longer than %d instructions", MAXI);
 	if (p->hdr[H_TB_DEP_SAMPLER_COUNT])
 		BAD("texture-buffer dependent samplers are not modeled");
-	if (p->hdr[H_UNIFORM_BUFFER_COUNT])
-		BAD("uniform buffers are not modeled");
+	for (uint32_t i = 0; i < p->hdr[H_UNIFORM_BUFFER_COUNT]; i++) {
+		/* the address of the default uniforms that stay in memory */
+		const gxp_uniform_buffer *ub = &p->uniform_buffers[i];
+		if (ub->reside_buffer != 14 || i || (ub->ldst_base_value + 4) % 4)
+			BAD("uniform buffers are not modeled");
+		e->memsa = ub->ldst_base_offset;
+		e->memat = (int)((ub->ldst_base_value + 4) / 4);
+		e->hasmem = 1;
+	}
 	if (p->hdr[H_PRIMARY_PHASE_COUNT] != 1 && p->hdr[H_PRIMARY_PHASE_COUNT] != 2)
 		BAD("programs with %u phases are not modeled", (unsigned)p->hdr[H_PRIMARY_PHASE_COUNT]);
 	/* dependent samplers (smp in the code): the state words of texture unit u
@@ -947,17 +989,21 @@ uniforms:;
 			BAD("parameter %s: category %u is not modeled", q->name, q->category);
 		if (q->type != 0)
 			BAD("uniform %s: only f32 uniforms are modeled", q->name);
-		if (q->container_index != 14 || !cu)
+		int inmem = e->hasmem && (!cu || q->resource_index >= cu->size_in_f32);
+		if (q->container_index != 14 || (!cu && !inmem))
 			BAD("uniform %s is not in the default uniform container", q->name);
 		if (e->nu == MAXU)
 			BAD("too many uniforms");
 		int c = q->component_count;
 		snprintf(e->u[e->nu].name, sizeof(e->u[e->nu].name), "%s", q->name);
-		e->u[e->nu].sa = cu->base_sa_offset + (int)q->resource_index;
+		e->u[e->nu].sa = inmem ? -1 : cu->base_sa_offset + (int)q->resource_index;
+		e->u[e->nu].at = (int)q->resource_index;
 		e->u[e->nu].comps = c;
 		e->u[e->nu].arr = q->array_size ? (int)q->array_size : 1;
 		e->u[e->nu].stride = c == 1 ? 1 : c == 2 ? 2 : 4;
-		if (e->u[e->nu].sa + e->u[e->nu].arr * e->u[e->nu].stride > NW)
+		if (!inmem && cu->size_in_f32 < q->resource_index + e->u[e->nu].arr * e->u[e->nu].stride - (4 - c) * (c == 3))
+			BAD("uniform %s is partly in registers", q->name);
+		if (!inmem && e->u[e->nu].sa + e->u[e->nu].arr * e->u[e->nu].stride > NW)
 			BAD("uniform %s is out of range", q->name);
 		e->nu++;
 	}
@@ -971,6 +1017,12 @@ uniforms:;
 		if (e->lit[e->nlit].sa >= NW)
 			BAD("literal out of range");
 		e->nlit++;
+	}
+
+	if (e->hasmem) {
+		if (!cc)
+			BAD("a uniform buffer without a constant block");
+		e->memsa += cc->base_sa_offset;
 	}
 
 	/* code */
@@ -1023,8 +1075,40 @@ uniforms:;
 			BAD("the phase entry table starts phase 2 at instruction %u, but the second phas is at %d (a wrong "
 			    "entry crashed the GPU in hardware run 21)", (unsigned)at, second);
 	}
+	/* A clip distance only counts when a dot product with clip_en and the
+	 * plane's number writes it. Written otherwise, the GPU clipped by what an
+	 * earlier vertex left (hardware run 72). */
+	for (int v = 0; v < e->nvo; v++) {
+		if (strncmp(e->vo[v].what, "clip", 4))
+			continue;
+		int plane = atoi(e->vo[v].what + 4), good = 0;
+		for (int k = 0; k < e->ninst; k++) {
+			const inst *I = &e->in[k];
+			const char *n = strstr(I->text, "clip_n=");
+			if (I->d.bank == BK_O && I->kind == K_DP && strstr(I->text, "clip_en") && (n ? atoi(n + 7) : 0) == plane &&
+			    I->d.n == (e->vo[v].reg & ~1) && I->mask == 1u << (e->vo[v].reg & 1))
+				good = 1;
+		}
+		if (!good)
+			BAD("%s must be written by dp4 with clip_en and clip_n=%d", e->vo[v].what, plane);
+	}
+	/* The pixels around a triangle's edge are needed by whatever compares
+	 * neighbors: nothing before that may leave them out. */
+	int compares = -1;
+	for (int k = 0; k < e->ninst; k++)
+		if (e->in[k].kind == K_SMP || (e->in[k].kind == K_NMAD && e->in[k].op >= OP_DSX))
+			compares = k;
+	if (flags & EV_VCG)
+		for (int k = 0; k < compares; k++)
+			if (strstr(e->in[k].text, " skipinv"))
+				BAD("%s has skipinv, but a later instruction compares neighboring pixels", e->in[k].text);
 	for (int k = 0; k < e->ninst; k++) {
-		if (e->in[k].kind == K_SPEC && e->is_vertex && k != e->ninst - 1)
+		if (e->in[k].kind == K_LDR && e->is_vertex && !strstr(e->in[k].text, " skipinv"))
+			BAD("%s needs skipinv: in a vertex program a load without it crashed the GPU (hardware run 70)",
+			    e->in[k].text);
+		if (e->in[k].kind == K_LDR && !e->hasmem)
+			BAD("%s: the program has no uniform buffer", e->in[k].text);
+		if (e->in[k].kind == K_SPEC && e->is_vertex && k != e->ninst - 1 && !strstr(e->in[k].text, "u58_55=2"))
 			BAD("spec is only modeled as the last instruction of a vertex program");
 		if ((e->in[k].kind == K_SMP || e->in[k].kind == K_KILL) && e->is_vertex)
 			BAD("not modeled in vertex programs: %s", e->in[k].text);
@@ -1082,6 +1166,8 @@ typedef struct {
 	char *err;
 	size_t errlen;
 	uint32_t seed;
+	float (*seen)[MAXI][4]; /* what dsx and dsy read at the two neighbors, or NULL */
+	int pixel;              /* the neighbor being run (1, 2), or 0 */
 } run;
 
 static int rd_word(run *R, int bank, int n, uint32_t *w)
@@ -1110,7 +1196,7 @@ static int rd_lane(run *R, int r, int c, float *v)
 	for (int g = R->m->iw[r][c]; g < R->j; g++) {
 		/* a texture read and a phase change deschedule the thread whatever
 		 * the flags say (Sony keeps nothing in i0-i3 across either) */
-		int certain = g > R->m->iw[r][c] && (code[g].kind == K_SMP || code[g].kind == K_PHAS);
+		int certain = g > R->m->iw[r][c] && (code[g].kind == K_SMP || code[g].kind == K_LDR || code[g].kind == K_PHAS);
 		if (!certain && g >= 1 && code[g - 1].nosched)
 			continue;
 		if (certain) {
@@ -1119,7 +1205,7 @@ static int rd_lane(run *R, int r, int c, float *v)
 			         "i%d is written by instruction %d (%s) and read by instruction %d (%s), across %s at "
 			         "instruction %d: internal registers don't survive it",
 			         r, R->m->iw[r][c], code[R->m->iw[r][c]].text, R->j, I->text,
-			         code[g].kind == K_SMP ? "a texture read" : "a phase change", g);
+			         code[g].kind == K_SMP ? "a texture read" : code[g].kind == K_LDR ? "a load" : "a phase change", g);
 			if (!(e->flags & EV_ALLOW_HAZARDS))
 				return fail(R->err, R->errlen, "%s", msg);
 			warn((ev_prog *)e, "%s: %s", e->label, msg);
@@ -1282,11 +1368,45 @@ static int step(run *R)
 		if (!R->m->pred[k] == (I->pred > 0))
 			return 0; /* the guard fails: the instruction does nothing */
 	}
+	/* what a load brings is there after a wait: spec u58_55=2 */
+	if (I->kind == K_SPEC)
+		R->m->loading = 0;
+	else if (R->m->loading && I->kind != K_LDR)
+		return fail(R->err, R->errlen, "%s follows a load without spec u58_55=2 between them", I->text);
 	switch (I->kind) {
 	case K_PHAS:
 	case K_NOP:
 	case K_SPEC:
 		return 0;
+	case K_LDR: {
+		const ev_prog *e = R->e;
+		int at = I->op;
+		uint32_t w;
+		if (I->s[0].n != e->memsa)
+			return fail(R->err, R->errlen, "%s: the uniform buffer's address is in sa%d", I->text, e->memsa);
+		if (at < 0) {
+			if (rd_word(R, BK_SA, I->s[1].n, &w))
+				return -1;
+			if (w >> 16 != 1 || w % 4)
+				return fail(R->err, R->errlen, "%s: an offset of 0x%08x is not modeled", I->text, w);
+			at = (int)(w & 0xffff) / 4;
+		}
+		at += e->memat;
+		for (int k = 0; k < I->nch; k++) {
+			int u = 0, in = 0;
+			for (; u < e->nu; u++) {
+				in = at + k - e->u[u].at;
+				if (e->u[u].sa < 0 && in >= 0 && in < e->u[u].arr * e->u[u].stride)
+					break;
+			}
+			if (u == e->nu || in % e->u[u].stride >= e->u[u].comps)
+				return fail(R->err, R->errlen, "%s reads word %d of the uniforms, which nothing sets", I->text, at + k);
+			wr_word(R, BK_R, I->d.n + k,
+			        fw(ev_in_uniform(R->seed, e->u[u].name, in / e->u[u].stride * 4 + in % e->u[u].stride)));
+		}
+		R->m->loading = 1;
+		return 0;
+	}
 	case K_KILL:
 		/* Sony's kill always reads a predicate from tst.fpsub.u8; kills on a
 		 * tst.f32 predicate lost kept pixels in hardware runs 18 and 19 */
@@ -1380,7 +1500,7 @@ static int step(run *R)
 			float a, b = 0.0f;
 			if (rd_src(R, &I->s[0], I->s[0].swz[l], I->f16, 1, l, &a))
 				return -1;
-			if (I->op != OP_FRC && rd_src(R, &I->s[1], I->s[1].swz[l], I->f16, 2, l, &b))
+			if (I->op < OP_FRC && rd_src(R, &I->s[1], I->s[1].swz[l], I->f16, 2, l, &b))
 				return -1;
 			if (I->s1neg)
 				a = -a;
@@ -1388,6 +1508,16 @@ static int step(run *R)
 			case OP_MUL: res[l] = a * b; break;
 			case OP_ADD: res[l] = a + b; break;
 			case OP_MIN: res[l] = a < b ? a : b; break;
+			case OP_DSX:
+			case OP_DSY:
+				if (I->s[0].bank == BK_I)
+					return fail(R->err, R->errlen, "%s: from an internal register the GPU gives 0 (hardware run 67)",
+					            I->text);
+				/* the neighbors ran first and left what they read here */
+				if (R->pixel)
+					R->seen[R->pixel - 1][R->j][l] = a;
+				res[l] = R->pixel ? 0.0f : R->seen[I->op - OP_DSX][R->j][l] - a;
+				break;
 			case OP_MAX: res[l] = a > b ? a : b; break;
 			default: res[l] = a - floorf(a); break;
 			}
@@ -1529,12 +1659,13 @@ static int run_code(run *R, const inst *code, int n)
 	return 0;
 }
 
-int ev_run(const ev_prog *e, uint32_t seed, ev_out *out, char *err, size_t errlen)
+static int run_pixel(const ev_prog *e, uint32_t seed, float (*seen)[MAXI][4], int pixel, ev_out *out, char *err,
+                     size_t errlen)
 {
 	mstate *m = calloc(1, sizeof(*m));
 	if (!m)
 		return fail(err, errlen, "out of memory");
-	run R = { e, m, e->in, 0, 0, err, errlen, seed };
+	run R = { e, m, e->in, 0, 0, err, errlen, seed, seen, pixel };
 	char nm[16];
 	memset(out, 0, sizeof(*out));
 
@@ -1569,7 +1700,7 @@ int ev_run(const ev_prog *e, uint32_t seed, ev_out *out, char *err, size_t errle
 			m->def[0][e->at[i].pa + c] = 1;
 		}
 	for (int k = 0; k < e->nu; k++)
-		for (int a = 0; a < e->u[k].arr; a++)
+		for (int a = 0; a < e->u[k].arr && e->u[k].sa >= 0; a++)
 			for (int c = 0; c < e->u[k].comps; c++) {
 				int s = e->u[k].sa + a * e->u[k].stride + c;
 				m->w[1][s] = fw(ev_in_uniform(seed, e->u[k].name, a * 4 + c));
@@ -1621,11 +1752,32 @@ int ev_run(const ev_prog *e, uint32_t seed, ev_out *out, char *err, size_t errle
 	return 0;
 }
 
+int ev_run(const ev_prog *e, uint32_t seed, ev_out *out, char *err, size_t errlen)
+{
+	int slopes = 0, r = 0;
+	for (int i = 0; i < e->ninst; i++)
+		slopes |= e->in[i].kind == K_NMAD && e->in[i].op >= OP_DSX;
+	if (!slopes)
+		return run_pixel(e, seed, NULL, 0, out, err, errlen);
+	float (*seen)[MAXI][4] = calloc(2, sizeof(*seen));
+	if (!seen)
+		return fail(err, errlen, "out of memory");
+	for (int k = 2; k >= 0 && !r; k--) {
+		ev_at_pixel(k);
+		r = run_pixel(e, seed, seen, k, out, err, errlen);
+	}
+	ev_at_pixel(0);
+	free(seen);
+	return r;
+}
+
 int ev_same(const ev_out *a, const ev_out *b, float tol, float *worst, char *why, size_t whylen)
 {
 	int ok = 1;
 	if (why && whylen)
 		why[0] = 0;
+	if (a->unclear || b->unclear)
+		return 1; /* Cg leaves the answer open */
 #define NOTE(...) do { if (ok && why) snprintf(why, whylen, __VA_ARGS__); ok = 0; } while (0)
 	if (!a->nout && !b->nout) {
 		if (a->killed || b->killed) {

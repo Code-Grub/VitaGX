@@ -134,12 +134,12 @@ static int check(const char *src, const uint8_t *out, size_t ol, const char *ref
 	return bad;
 }
 
-static ev_prog *ev_open(const uint8_t *b, size_t l, const char *label, char *err, size_t errlen)
+static ev_prog *ev_open(const uint8_t *b, size_t l, const char *label, int flags, char *err, size_t errlen)
 {
 	gxp_program p;
 	if (gxp_parse(&p, b, l, err, errlen))
 		return NULL;
-	ev_prog *e = ev_load(&p, label, 0, err, errlen);
+	ev_prog *e = ev_load(&p, label, flags, err, errlen);
 	gxp_free(&p);
 	return e;
 }
@@ -157,7 +157,7 @@ static int behave(const char *src, const char *text, const vcg_ppopts *pp, const
 	float worst_cg = 0.0f, worst_ref = 0.0f;
 	if (!cg)
 		return 1;
-	if (!(ours = ev_open(bin, bl, base_name(src), err, sizeof(err)))) {
+	if (!(ours = ev_open(bin, bl, base_name(src), EV_VCG, err, sizeof(err)))) {
 		printf("FAIL  %s: the host evaluator refuses vcg's output: %s\n", base_name(src), err);
 		free(cg);
 		return 1;
@@ -165,7 +165,7 @@ static int behave(const char *src, const char *text, const vcg_ppopts *pp, const
 	if (ref) {
 		size_t rl;
 		uint8_t *rb = (uint8_t *)load(ref, &rl);
-		if (!rb || !(sony = ev_open(rb, rl, base_name(ref), err, sizeof(err)))) {
+		if (!rb || !(sony = ev_open(rb, rl, base_name(ref), 0, err, sizeof(err)))) {
 			if (rb)
 				printf("FAIL  %s: the host evaluator refuses it: %s\n", base_name(ref), err);
 			free(rb);

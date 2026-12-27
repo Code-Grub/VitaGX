@@ -10,20 +10,20 @@
 .primary
 	phas imm wait_cond=7
 	nop nosched
-	pack.f32.f32 i0.xyz, (env[0], env[0]+2).xyzz skipinv nosched
-	add.f32 i0.xyz, c.xyzz, i0.xyzw s1mod=1 skipinv nosched
-	mul.f32 i0.xyz, _texel0.xyzz, i0.xyzw skipinv nosched
-	add.f32 i0.xyz, c.xyzz, i0.xyzw skipinv nosched
-	pack.f32.f32 i1.xyz, (env[1], env[1]+2).xyzz skipinv nosched
-	add.f32 i1.xyz, i0.xyzz, i1.xyzw s1mod=1 skipinv nosched
-	mad.f32 i0.xyz, i1.xyzw, _texel1.xyzw, i0.xyzw rpt_mode=3 skipinv nosched
-	mov.f32 r0.xy, i0.xyzw skipinv nosched
-	mov.f32 r2.x, i0.zzzz skipinv nosched
-	pack.f32.f32 i0.xyz, (far, far+2).xyzz skipinv nosched
-	add.f32 i0.xyz, i0.1111, i0.xyzw skipinv nosched
-	rcp.f32.f32 i1.x, i0.z skipinv nosched
-	mul.f32 i0.xy, i0.xyyy, i1.xxxx skipinv nosched
-	mov.f32 r8.xy, i0.xyzw skipinv
+	pack.f32.f32 i0.xyz, (env[0], env[0]+2).xyzz nosched
+	add.f32 i0.xyz, c.xyzz, i0.xyzw s1mod=1 nosched
+	mul.f32 i0.xyz, _texel0.xyzz, i0.xyzw nosched
+	add.f32 i0.xyz, c.xyzz, i0.xyzw nosched
+	pack.f32.f32 i1.xyz, (env[1], env[1]+2).xyzz nosched
+	add.f32 i1.xyz, i0.xyzz, i1.xyzw s1mod=1 nosched
+	mad.f32 i0.xyz, i1.xyzw, _texel1.xyzw, i0.xyzw rpt_mode=3 nosched
+	mov.f32 r0.xy, i0.xyzw nosched
+	mov.f32 r2.x, i0.zzzz nosched
+	pack.f32.f32 i0.xyz, (far, far+2).xyzz nosched
+	add.f32 i0.xyz, i0.1111, i0.xyzw nosched
+	rcp.f32.f32 i1.x, i0.z nosched
+	mul.f32 i0.xy, i0.xyyy, i1.xxxx nosched
+	mov.f32 r8.xy, i0.xyzw
 	smp2d.f32 r4, r8, tex, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched

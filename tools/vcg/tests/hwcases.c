@@ -131,7 +131,7 @@ static int shader(const char *path, int seeds, int index)
 	}
 	const char *whole = strstr(gxs, "; whole numbers: ");
 	ev_set_whole(whole ? whole + 17 : NULL);
-	ev_prog *e = ev_load(&p, base, 0, err, sizeof(err));
+	ev_prog *e = ev_load(&p, base, EV_VCG, err, sizeof(err));
 	if (!e) {
 		fprintf(stderr, "%s: %s\n", path, err);
 		return 0;
@@ -185,7 +185,7 @@ static int shader(const char *path, int seeds, int index)
 		for (int k = 0; k < got.nout; k++)
 			if (!strcmp(got.o[k].what, "psize") && got.nout > w->nout)
 				got.o[k] = got.o[--got.nout];
-		if (g_edge || !ev_same(&got, w, 4e-3f, NULL, why, sizeof(why)))
+		if (g_edge || w->unclear || !ev_same(&got, w, 4e-3f, NULL, why, sizeof(why)))
 			continue;
 		if (w->nout) {
 			/* the point must land inside the view */

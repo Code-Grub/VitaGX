@@ -1,0 +1,9 @@
+// a difference taken after a choice, and one the choice decides about
+float4 main(float4 v : TEXCOORD0, float4 at : WPOS) : COLOR
+{
+	float a = v.x > 0.5 ? at.x * v.y : at.y * v.z;
+	float4 r = ddx(a) + v;
+	if (v.w > 0.3)
+		r.x -= ddy(a * 2.0);
+	return r;
+}

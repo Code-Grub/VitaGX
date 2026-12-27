@@ -120,7 +120,7 @@ program, build the target `vcglib`.
 SceShaccCg queries vitaGL uses, on top of `vcgCompile`. It is written from
 the interface, with none of vitaShaRK's code. On the Vita it compiles in a
 thread of its own with 512 KB of stack, since callers may have little.
-`examples/vcgshark` draws 23 pictures with vitaGL, once with it and once
+`examples/vcgshark` draws 34 pictures with vitaGL, once with it and once
 with Sony's compiler.
 
 ## The language
@@ -167,7 +167,8 @@ float4 main(float2 vTexcoord : TEXCOORD0,
   `frac`, `floor`, `ceil`, `abs`, `sign`, `step`, `smoothstep`, `rcp`,
   `rsqrt`, `sqrt`, `exp`, `exp2`, `log`, `log2`, `pow`, `sin`, `cos`,
   `tan`, `normalize`, `length`, `distance`, `reflect`, `cross`,
-  `asin`, `acos`, `atan`, `atan2`, `fmod`, `trunc`, `transpose`; `v[i]` with
+  `asin`, `acos`, `atan`, `atan2`, `fmod`, `trunc`, `transpose`, `ddx`,
+  `ddy`, `fwidth`; `v[i]` with
   a constant `i`.
 - **Functions:** helper functions are inlined (no recursion). `out`,
   `inout`, `void` functions and prototypes work. Several may have one name:
@@ -207,7 +208,8 @@ void main(float3 aPosition, float2 aTexcoord, float4 aColor,
 - **Outputs:** `out` parameters (or the return value) with `POSITION`
   (float4), `COLOR` (float4), `TEXCOORD0`-`TEXCOORD9`, `PSIZE` and the clip
   distances `CLP0`-`CLP7`, one by one or in a struct; `float c[3] : CLP0` is
-  the first three. The GPU cuts away what has a negative one. Every component must be written. No sample shows texture
+  the first three. The GPU cuts away what has a negative one, if `dp4` with
+  `clip_en` and the plane's number wrote it, as vcg does (runs 67 to 72). Every component must be written. No sample shows texture
   coordinates of 1 or 3 components, so those are sent as 2 and 4, with 0.
 - **Matrices:** `mul(v, M)` (row vector) and `mul(M, v)` (column vector)
   both work; `M[i]` is row `i`.
@@ -220,8 +222,17 @@ void main(float3 aPosition, float2 aTexcoord, float4 aColor,
 Not in vcg yet, with a clear error: loops whose count depends on a
 value known only when the shader runs, `break`/`continue` inside an `if` on
 such a value, `v[i]` and array elements with a computed `i`, `discard` in a
-vertex shader, half maths (computed as float), cube maps, `ddx`/`ddy`, `bit_cast`, and more
-than 128 words of uniforms and constants.
+vertex shader, half maths (computed as float), cube maps, `bit_cast`, and more
+than 128 words of whole matrices and constants.
+
+### More uniforms than registers
+
+Instructions reach 128 words of uniforms, constants and texture state. When a
+shader has more, vcg leaves arrays in memory, the largest first, and loads
+the elements it uses into `r` registers in groups, each followed by Sony's
+wait (`spec u58_55=2`). In vertex programs each load has `skipinv`: without
+it, a batch that isn't full crashed the GPU (run 70). Matrices read whole by one instruction must stay in
+registers. Nothing changes for the program that sets the uniforms.
 
 ### Values made of values
 

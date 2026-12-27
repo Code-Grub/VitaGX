@@ -1295,6 +1295,60 @@ static int smp_parse(ctx *c, const char *mn, const char *ops, char *err, size_t 
 	return 0;
 }
 
+/* ================= group 29: ldr, load from memory ======================== */
+/* ldr.u32 dest, base, offset, #0 count=N reads N+1 words from memory into
+ * registers in a row. base is the register that holds the buffer's address;
+ * the offset is a number of words as #n, or a register with 0x00010000 |
+ * bytes. Field places from Vita3K's decoder; the operands were checked
+ * against ten loads of Sony's compiler (hardware run 66). */
+static const ufield F_ldr[] = {
+	{"pred", 56, 3, FN}, {"skipinv", 55, 1, FN}, {"nosched", 54, 1, FN}, {"moe", 53, 1, FU},
+	{"syncstart", 52, 1, FN}, {"cache_ext", 51, 1, FU}, {"s0_ext", 50, 1, FN}, {"s1_ext", 49, 1, FN},
+	{"s2_ext", 48, 1, FN}, {"count", 44, 4, FN}, {"addr_mode", 42, 2, FU}, {"mode", 40, 2, FU},
+	{"dest_pa", 39, 1, FN}, {"range", 38, 1, FU}, {"size", 36, 2, FN}, {"decr", 35, 1, FU},
+	{"s0_bank", 34, 1, FN}, {"bypass", 33, 1, FU}, {"drc", 32, 1, FN}, {"s1_bank", 30, 2, FN},
+	{"s2_bank", 28, 2, FN}, {"dest_n", 21, 7, FN}, {"s0_n", 14, 7, FN}, {"s1_n", 7, 7, FN},
+	{"s2_n", 0, 7, FN},
+};
+
+static const char *const ldr_sizes[4] = { "u32", "u16", "u8", "size3" };
+
+static int ldr_claims(const char *mn)
+{
+	return strncmp(mn, "ldr.", 4) == 0 && name_index(ldr_sizes, 4, mn + 4) >= 0;
+}
+
+static int ldr_print(ctx *c, char *mn, size_t mnl, char *ops, size_t opsl)
+{
+	char s0[16], s1[16], s2[16];
+	snprintf(mn, mnl, "ldr.%s", ldr_sizes[use(c, "size")]);
+	unsigned pa = use(c, "dest_pa");
+	opnd_str(c, s0, sizeof(s0), RC_SRC0, "s0_bank", "s0_ext", "s0_n", 7, 0);
+	opnd_str(c, s1, sizeof(s1), RC_SRC12, "s1_bank", "s1_ext", "s1_n", 7, 0);
+	opnd_str(c, s2, sizeof(s2), RC_SRC12, "s2_bank", "s2_ext", "s2_n", 7, 0);
+	snprintf(ops, opsl, "%s%u, %s, %s, %s", pa ? "pa" : "r", use(c, "dest_n"), s0, s1, s2);
+	return 1;
+}
+
+static int ldr_parse(ctx *c, const char *mn, const char *ops, char *err, size_t errlen)
+{
+	char o[5][48];
+	put(c, "size", (uint64_t)name_index(ldr_sizes, 4, mn + 4));
+	if (split_ops(ops, o, 5) != 4)
+		return fail(err, errlen, "%s takes 4 operands: dest, base, offset, #0", mn);
+	int pa = strncmp(o[0], "pa", 2) == 0;
+	const char *dn = o[0] + (pa ? 2 : 1);
+	if ((!pa && o[0][0] != 'r') || !all_digits(dn) || strtoul(dn, NULL, 10) > 127)
+		return fail(err, errlen, "%s: dest must be r0 to r127 or pa0 to pa127", mn);
+	put(c, "dest_pa", (uint64_t)pa);
+	put(c, "dest_n", strtoul(dn, NULL, 10));
+	if (opnd_parse(c, o[1], RC_SRC0, "s0_bank", "s0_ext", "s0_n", 7, 0, err, errlen) ||
+	    opnd_parse(c, o[2], RC_SRC12, "s1_bank", "s1_ext", "s1_n", 7, 0, err, errlen) ||
+	    opnd_parse(c, o[3], RC_SRC12, "s2_bank", "s2_ext", "s2_n", 7, 0, err, errlen))
+		return -1;
+	return 0;
+}
+
 /* ================= groups 4 and 5: dual issue ============================= */
 /* Two ops in one instruction: a primary op and a secondary op, one writing
  * the unified dest (dest_bank/dest_n), the other an internal register
@@ -1521,6 +1575,8 @@ static const form forms[] = {
 	  sop2m_print, sop2m_claims, sop2m_parse, 1, "group 18: fixed-point (fx8) sum of products with a write mask" },
 	{ "smp", 0xf800000000000000ull, 0xe000000000000000ull, 0, 0, F_smp, NF(F_smp), PRED_EXT,
 	  smp_print, smp_claims, smp_parse, 1, "group 28: texture sample" },
+	{ "ldr", 0xf800000000000000ull, 0xe800000000000000ull, 0, 0, F_ldr, NF(F_ldr), PRED_EXT,
+	  ldr_print, ldr_claims, ldr_parse, 1, "group 29: load words from memory" },
 	{ "dual", 0xf000000000000000ull, 0x2000000000000000ull, 0, 0, F_dual, NF(F_dual), PRED_NONE,
 	  dual_print, dual_claims, dual_parse, 1, "groups 4-5: dual issue, a primary and a secondary op in one word" },
 	{ "vtstmsk", 0xf800000000000000ull, 0x7800000000000000ull, 0, 0, F_vtstmsk, NF(F_vtstmsk), PRED_EXT,

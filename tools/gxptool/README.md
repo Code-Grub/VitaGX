@@ -167,6 +167,7 @@ vita2d's `texture_tint_f`, from scratch:
 | `.scratch NAME N` | N SA words after the constant block that the secondary program writes for the primary (ClassiCube's fog factor) |
 | `.pa_scratch NAME N` | Fragment: N PA words (even) after the inputs, for a value phase 1 leaves for phase 2, as Sony's alpha-test shaders keep the color in PA (`r` registers also survive: hardware run 19, probes 19 and 20) |
 | `.kill_control` | Fragment: the program kills, so the constant block (put the word 0x0000e000 first with `.literal`) goes where the kill reads it: `sa0` with no uniforms, `sa4` with up to 4 uniform words (the kill gets `u27_0=0x204`, as Sony's fog alpha shaders), else first at `sa0` with the uniforms after it. A kill with the block anywhere else is refused: hardware runs 21 and 22 lost every kept pixel at `sa2`, `sa6` and `sa8` |
+| `.uniform NAME N [array=K] memory` | A uniform that stays in memory: it gets no registers. The constant block gets the buffer's address (and the offsets of far loads), and `load rN, NAME[k] WORDS [skipinv]` in the code reads 1 to 16 words of it. Follow the loads with `spec u58_55=2 category=2 u51_0=0x80000000000` before using them. In a vertex program every load needs `skipinv` |
 | `.output position` / `color0` / `texcoordN [2|4]` / `psize` / `clipN` `[name=X]` | Vertex outputs. Registers: position o0-o3, color0 next, texcoords by index, psize, then the clip distances by index |
 | `.input iterate=V comps=N name=X` | Fragment input: iterated varying V (`texcoord0`-`9`, `color0`, `wpos`), 2 or 4 components |
 | `.input fetch=texcoordN sampler=S format=f16/f32 texel=Y` | Fragment input: texture S read at texcoordN before the program runs. Combine with `iterate=` on one line for one descriptor that does both |
@@ -204,7 +205,7 @@ All of this was fitted to the 47 sample shaders (vita2d's 7 and the 40 in
 | Fragment PA layout | Descriptors in order; each puts its iterated value first, then its texel (f16x4 = 2 registers, f32x4 = 4) | Matches the code of every sample that reads its inputs |
 | Vertex `attrib_pa_regs` | 4 bits per attribute: (1 << components) - 1 | All 16 vertex samples |
 | Vertex `outputs1`, `outputs2` | top byte = output words; bit 12 position, bit 11 color0, bit 8 psize, bits 0-7 clip distances; 3 bits per texcoord, 1 = 2 comps, 7 = 4 comps | Word counts match all 16 |
-| Vertex output registers | position, color0, texcoords by index, psize, clip distances by index | Inferred: color0 before texcoord seen in ClassiCube's textured_v; psize after the others seen in one file (SDL color_v); clip distances after psize drew right in hardware run 62 |
+| Vertex output registers | position, color0, texcoords by index, psize, clip distances by index | Inferred: color0 before texcoord seen in ClassiCube's textured_v; psize after the others seen in one file (SDL color_v); clip distances after psize in Sony's shaders for vitaGL. Each must be written by `dp4.f32 ... rpt_mode=3 clip_en clip_n=PLANE` (hardware run 72) |
 | Sampler parameter `semantic`, texture query byte 0 | Formats the sampler is read in: 1 f32, 2 f16, 3 both (from fetch inputs and `smp` in the code) | All 17 samplers |
 | `texunit_flags` | 4 bits per unit: 1 fetched by an input, 2 dependent read | All |
 | SA layout | Uniforms (container 14) from SA 0; constant block (container 19) on the next even register, sampler state first, then literals; `data_buffer_count` = its size; `default_uniform_buffer_count` = uniform words | All |
@@ -245,6 +246,7 @@ knows yet. The GUIDs differ because ours are our own hashes.
 
 | Form | Group | Text | Example (vita2d unless named) |
 |---|---|---|---|
+| ldr | 29 | `ldr.u32 rN, saB, #words, #0 count=N-1`, or `saO` with 0x00010000 + bytes for the offset | `ldr.u32 r0, sa16, #120, #0 count=3` |
 | v32nmad | 1 | `mul add frc dsx dsy min max dp` `.f32 dest.mask, src1.swz, src2.swz` | `mul.f32 i0.xyzw, pa0.xy11, c1.yyyy` |
 | vmad | 3, bit 53 set | `mad.f32 dest.mask, iN.swz, src1.swz, iN.swz` (dest = i * src1 + i) | `mad.f32 i1.xyzw, i0.xxxx, sa0.xyzw, i1.xyzw` |
 | vmov | 7 | `mov` / `cmov` / `cmovu8` `.i8 .i16 .i32 .fx10 .f16 .f32 dest.mask, src.swz` | `mov.f16 pa0.xz, sa0.xyzw` |

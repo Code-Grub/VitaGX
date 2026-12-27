@@ -200,3 +200,9 @@ up, each now handled in the code:
 | 60 | the same after making vcg faster, with 90 of those | 4 of 4, the same bytes; the slowest 0.9 s, not 8.2 s |
 | 61 to 63 | vitaGL, 23 pictures: with Sony's compiler, then with vcg | 23 of 23 with Sony's; two gaps in vcg (`discard`) |
 | 64 | vitaGL on vcg; ports shaders pack with the new features | 23 of 23, the same pictures; 57 of 57 |
+| 65 | vitaGL on vcg, ports shaders, vcg on the Vita | 23 of 23, 57 of 57, 4 of 4 |
+| 66 | 16 small shaders through Sony's compiler, to see how it takes derivatives and loads from memory | nothing drawn |
+| 67 to 69 | vitaGL with eight lights and `dFdx`, ports shaders | derivatives 0; two clip planes wrong now and then; memory loads right |
+| 70 | ports shaders | 55 pass, then `v_many` crashed the GPU: vertex loads without `skipinv` |
+| 71, 72 | ports shaders, vcg control flow, vcg on the Vita; vitaGL many times | 62 of 62, 20 of 20, 4 of 4; the clip planes' cause found (`clip_en`) |
+| 73 | vitaGL on vcg twice and on Sony's compiler; ports shaders, vcg control flow and vertex packs, vcg on the Vita | 34 of 34 each time; 62 of 62, 20 of 20, 24 of 24, 4 of 4 |

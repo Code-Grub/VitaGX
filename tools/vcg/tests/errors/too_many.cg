@@ -1,0 +1,7 @@
+// expect: the shader's uniforms don't fit
+uniform float4x4 a; uniform float4x4 b; uniform float4x4 c; uniform float4x4 d; uniform float4x4 e;
+uniform float4x4 f; uniform float4x4 g; uniform float4x4 h; uniform float4x4 i;
+void main(float4 p, float4 out o : POSITION)
+{
+	o = mul(a, mul(b, mul(c, mul(d, mul(e, mul(f, mul(g, mul(h, mul(i, p)))))))));
+}

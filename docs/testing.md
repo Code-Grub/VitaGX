@@ -28,9 +28,9 @@ unsafe homebrew turned on, and nothing else.
 | `vgx_memtest.vpk` | VGXA00001 | GPU memory: 6 self-checking tests in one app |
 | `vgx_msaa.vpk` | VGXE00001 | MSAA: 14 self-checking tests in one app |
 | `vgx_palette.vpk` | VGXO00001 | Palette textures: 9 self-checking tests in one app |
-| `vgx_vcgports.vpk` | VGXQ00001 | vcg shaders in the styles ports use: 57 shaders, each on 24 inputs, against their source |
+| `vgx_vcgports.vpk` | VGXQ00001 | vcg shaders in the styles ports use: 62 shaders, each on 24 inputs, against their source |
 | `vgx_vcglib.vpk` | VGXY00001 | vcg compiling on the Vita: 4 self-checking tests in one app |
-| `vgx_vcgshark.vpk` | VGXK00001 | vitaGL with its shaders compiled by vcg: 23 self-checking tests in one app |
+| `vgx_vcgshark.vpk` | VGXK00001 | vitaGL with its shaders compiled by vcg: 34 self-checking tests in one app |
 | `vgx_vitashark.vpk` | VGXK00002 | The same with vitaShaRK and Sony's compiler, for comparison |
 | `vgx_bench.vpk` | VGXB00001 | Stage 3 bench, vgx build: frame times for 14 scenes |
 | `vgl_bench.vpk` | VGXB00002 | Stage 3 bench, vitaGL build: the same scenes through vitaGL, for comparison |
@@ -69,7 +69,7 @@ worked as on the PC, all with the same bytes. The slowest took 8.2 s; with
 a faster choice of what to keep in registers it was 0.9 s in run 60, again
 with the same bytes.
 
-## vitaGL on vcg (VGXK00001): passed 23 of 23 in hardware run 64
+## vitaGL on vcg (VGXK00001): passed 34 of 34 in hardware run 73
 
 Built only when VitaSDK's vitaGL package is installed. Install
 `vgx_vcgshark.vpk` and launch "vgx vcgshark". It draws one picture per test,
@@ -80,7 +80,9 @@ its shaders.
 
 The tests: a color; five ways to combine a texture with it; two textures; a
 texture matrix; three alpha tests; three kinds of fog; one and two clip
-planes; one to three lights; GLSL with a matrix, a texture and `discard`; Cg;
+planes; one to three lights, and eight, also with two textures and for each pixel;
+GLSL with a matrix, a texture and `discard`; GLSL with `dFdx` and
+`dFdy`; Cg;
 a shader with a mistake in it.
 
 `vgx_vitashark.vpk` is the same program with Sony's compiler, and needs
@@ -90,8 +92,12 @@ a shader with a mistake in it.
   black, and `discard` next to a texture read at computed coordinates didn't
   compile. **Run 63** kept Sony's shaders for those two, to see how it does
   them. **Run 64:** all pass.
+- **Runs 67 to 72**, with eight lights and `dFdx`: derivatives of internal
+  registers were 0; the picture with two clip planes was wrong now and then,
+  since vcg didn't write the distances with `clip_en`. It is drawn eight
+  times now. **Run 73:** all pass.
 
-## Ports shaders pack (VGXQ00001): passed 57 of 57 in hardware run 64
+## Ports shaders pack (VGXQ00001): passed 62 of 62 in hardware run 73
 
 Install `vgx_vcgports.vpk` and launch "vgx ports shaders". The result
 screen lists every shader and stays up until you press START. Results

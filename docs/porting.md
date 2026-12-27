@@ -80,10 +80,8 @@ code changes, `vitashark.h` can stay, and players don't need
 - vcg knows a part of Cg. A shader outside it fails to compile, and the log
   callback (`shark_install_log_cb`) says why and where. Try your shaders on
   a PC first: `vcg shader.cg --eval`.
-- Missing for vitaGL's fixed functions: lighting with four lights or more,
-  or three with two textures (more than 128 words of uniforms; per-pixel
-  lighting goes up to six), and `GL_FIXED` vertex data. Missing for
-  GLSL: cube maps, `dFdx`/`dFdy`, arrays indexed by a value the shader works
+- Missing for vitaGL's fixed functions: `GL_FIXED` vertex data. Missing for
+  GLSL: cube maps, arrays indexed by a value the shader works
   out, uniform blocks, texture reads with a chosen mip level.
 - vitaGL keeps compiled shaders in `ux0:data/shader_cache`, and those of its
   fixed functions are shared by every app with the same vitaGL. An app may

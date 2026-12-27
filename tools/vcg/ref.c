@@ -60,6 +60,17 @@ static struct {
 	int scope, nglob; /* the running function's first variable; static globals */
 } S;
 
+/* What ddx and ddy were asked about at the two neighbors, by the call and how
+ * many times it had run. */
+#define MAXSLOPE 256
+typedef struct {
+	const vcg_node *call;
+	int times, n;
+	float v[4];
+} slope;
+static slope g_slope[3][MAXSLOPE];
+static int g_nslope[3], g_pixel, g_unclear;
+
 /* parts of values, given back when the next run starts */
 #define POOL 40000
 static rval g_pool[POOL];
@@ -580,6 +591,31 @@ static rval rcall(const vcg_node *n)
 		b = rcast(b, k, n->loc);
 		for (int i = 0; i < a.n; i++)
 			r.v[0] += a.v[i] * b.v[i];
+		return r;
+	}
+	if (!strcmp(f, "ddx") || !strcmp(f, "ddy") || !strcmp(f, "fwidth")) {
+		rval a = rarg(n, 0, 1), r = rnum(0, a.n);
+		slope *l = g_slope[g_pixel];
+		int times = 0;
+		for (int i = 0; i < g_nslope[g_pixel]; i++)
+			times += l[i].call == n;
+		if (g_nslope[g_pixel] == MAXSLOPE)
+			vcg_error(n->loc, "the reference ran out of room for derivatives");
+		l = &l[g_nslope[g_pixel]++];
+		l->call = n;
+		l->times = times;
+		memcpy(l->v, a.v, sizeof(l->v));
+		for (int k = 1; k <= 2 && !g_pixel; k++) {
+			const slope *q = NULL;
+			if (f[0] == 'd' && k != (f[2] == 'x' ? 1 : 2))
+				continue;
+			for (int i = 0; i < g_nslope[k]; i++)
+				if (g_slope[k][i].call == n && g_slope[k][i].times == times)
+					q = &g_slope[k][i];
+			g_unclear |= !q;
+			for (int i = 0; q && i < a.n; i++)
+				r.v[i] += f[0] == 'd' ? q->v[i] - a.v[i] : fabsf(q->v[i] - a.v[i]);
+		}
 		return r;
 	}
 	if (!strcmp(f, "floor") || !strcmp(f, "frac")) {
@@ -1154,7 +1190,7 @@ static void add_outs(ev_out *out, rval v, vcg_type ty, const char *sem, vcg_loc 
 	add_out(out, w, rcast(v, ty.n, loc), loc);
 }
 
-void vcg_ref_run(const vcg_unit *u, const char *entry, uint32_t seed, ev_out *out)
+static void run_pixel(const vcg_unit *u, const char *entry, uint32_t seed, ev_out *out)
 {
 	const vcg_func *f = NULL;
 	for (int i = 0; i < u->nfuncs; i++)
@@ -1227,6 +1263,24 @@ void vcg_ref_run(const vcg_unit *u, const char *entry, uint32_t seed, ev_out *ou
 			vcg_error(f->loc, "%s ends without return", f->name);
 		add_outs(out, as_type(S.ret, f->ret, f->loc), f->ret, f->sem, f->loc);
 	}
+}
+
+void vcg_ref_run(const vcg_unit *u, const char *entry, uint32_t seed, ev_out *out)
+{
+	memset(g_nslope, 0, sizeof(g_nslope));
+	g_pixel = g_unclear = 0;
+	run_pixel(u, entry, seed, out);
+	if (!g_nslope[0])
+		return;
+	/* it takes derivatives: the neighbors, then this pixel again */
+	for (int k = 2; k >= 0; k--) {
+		g_pixel = k;
+		g_nslope[k] = 0;
+		g_unclear = 0;
+		ev_at_pixel(k);
+		run_pixel(u, entry, seed, out);
+	}
+	out->unclear = g_unclear;
 }
 
 typedef struct {

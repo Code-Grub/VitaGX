@@ -54,6 +54,10 @@ void ev_set_inputs(const ev_inputs *in);
 /* Uniforms that get whole numbers (0 to 7) from the seed: their names with a
  * space between them, or NULL. Kept, not copied. */
 void ev_set_whole(const char *names);
+/* The pixel the varyings are for: 0 the one being drawn, 1 its neighbor to
+ * the right, 2 the one below. The seeded varyings slope a little; of those
+ * chosen with ev_set_inputs only wpos differs. */
+void ev_at_pixel(int which);
 /* Round to the nearest f16 value (ties to even) and back. */
 float ev_f16(float x);
 
@@ -68,6 +72,7 @@ typedef struct {
 	float v[4];
 	int f16;    /* output written as f16 */
 	int killed; /* the fragment was discarded (kill) */
+	int unclear; /* a derivative of what only some pixels work out */
 	/* vertex programs: each output by what it feeds ("position", "color0",
 	 * "texcoord0".."texcoord9", "psize") */
 	int nout;
@@ -88,6 +93,8 @@ ev_prog *ev_load(const gxp_program *p, const char *label, int flags, char *err, 
 /* flags: report scheduling hazards as warnings and run on (to see what the
  * rest of a program computes) */
 #define EV_ALLOW_HAZARDS 1
+/* our own output: also refuse what Sony's compiler does where it knows more */
+#define EV_VCG 2
 /* Run on the inputs of one seed. Returns 0, or -1 with err filled. */
 int ev_run(const ev_prog *e, uint32_t seed, ev_out *out, char *err, size_t errlen);
 /* Print the warnings found by the dry run (nothing if none). */
