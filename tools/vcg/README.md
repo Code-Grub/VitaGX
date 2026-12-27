@@ -453,8 +453,9 @@ first (or comes from the built-in constant table).
 ### Compact pixel shaders
 
 How fast a pixel shader runs is mostly how many instructions it has. A full
-game (Jazz2, hardware run 86) ran a third slower than on Sony's compiler
-until vcg used these, all of them forms Sony's compiler writes:
+game (Jazz2, hardware run 86) ran a third slower than on Sony's compiler, and
+within 7% of it since vcg uses these, all of them forms Sony's compiler
+writes:
 
 | Form | Used for |
 |---|---|

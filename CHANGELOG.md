@@ -16,9 +16,9 @@
   does.)
 - vcg: pixel shaders take about a third fewer instructions: one for a dot
   product or for `a * b + c`, none for a minus, an `abs` or reading a uniform.
-  A full game with its own shaders, Jazz2, ran a third slower than on Sony's
-  compiler and now runs close to it.
-- vcg: gives up sooner on a shader that doesn't fit.
+  A full game with its own shaders, Jazz2, needed 55% more time for a frame
+  than on Sony's compiler, and now 1 to 7% more.
+- vcg: gives up on a shader that doesn't fit after 3 s on the Vita, not 17.
 - vcg: vertex shaders work out a repeated `int(i)` or `?:` once.
 - gxptool: `.structs` in the short form.
 - `examples/showcase`: four scenes with shadows, a mirrored floor, 2D and glow.
