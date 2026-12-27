@@ -31,8 +31,8 @@ target_link_libraries(vgx_cube
   m
 )
 # Without it this build's code ends 1,720 bytes before a 64 KiB boundary,
-# too close for vita-elf-create (see "If vita-elf-create fails" in the
-# README); dropping unused code moves it clear.
+# too close for vita-elf-create (see Troubleshooting in
+# docs/details.md); dropping unused code moves it clear.
 target_link_options(vgx_cube PRIVATE -Wl,--gc-sections)
 
 vita_create_self(eboot.bin vgx_cube)

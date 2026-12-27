@@ -1,0 +1,10 @@
+// vgx showcase (zlib). One direction of a 9-tap blur, in 5 reads.
+float4 main(float2 vTexcoord : TEXCOORD0, uniform sampler2D uTex, uniform float4 uStep) : COLOR
+{
+	float2 a = uStep.xy * 1.3846;
+	float2 b = uStep.xy * 3.2308;
+	float3 c = tex2D(uTex, vTexcoord).rgb * 0.2270;
+	c = c + (tex2D(uTex, vTexcoord + a).rgb + tex2D(uTex, vTexcoord - a).rgb) * 0.3162;
+	c = c + (tex2D(uTex, vTexcoord + b).rgb + tex2D(uTex, vTexcoord - b).rgb) * 0.0703;
+	return float4(max(c - uStep.z, 0.0), 1.0);
+}

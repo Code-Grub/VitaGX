@@ -1,0 +1,10 @@
+// vgx showcase (zlib). The picture plus its glow, with slightly darker corners.
+float4 main(float2 vTexcoord : TEXCOORD0, uniform sampler2D uTex, uniform sampler2D uGlow, uniform sampler2D uWide,
+            uniform float4 uAmount) : COLOR
+{
+	float2 p = vTexcoord - 0.5;
+	float3 c = tex2D(uTex, vTexcoord).rgb;
+	c = c + tex2D(uGlow, vTexcoord).rgb * uAmount.x + tex2D(uWide, vTexcoord).rgb * uAmount.y;
+	c = c * (1.0 - dot(p, p) * uAmount.z);
+	return float4(c, 1.0);
+}

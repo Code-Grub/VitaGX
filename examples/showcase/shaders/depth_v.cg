@@ -1,0 +1,8 @@
+// vgx showcase (zlib). What the light sees.
+void main(float3 aPosition, uniform float4x4 uModel, uniform float4x4 uLightProj,
+          out float4 vPosition : POSITION, out float4 vDepth : TEXCOORD0)
+{
+	float4 p = mul(mul(float4(aPosition, 1.0), uModel), uLightProj);
+	vPosition = p;
+	vDepth = float4(p.z * 0.5 + 0.5, 0.0, 0.0, 1.0);
+}

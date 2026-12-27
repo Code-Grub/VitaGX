@@ -29,7 +29,7 @@ target_link_libraries(vgx_sprite2d
   m
 )
 # Without it this build's code ends 760 bytes before a 64 KiB boundary, too
-# close for vita-elf-create (see "If vita-elf-create fails" in the README).
+# close for vita-elf-create (see Troubleshooting in docs/details.md).
 target_link_options(vgx_sprite2d PRIVATE -Wl,--gc-sections)
 
 vita_create_self(vgx_sprite2d.self vgx_sprite2d)

@@ -1,0 +1,15 @@
+// vgx showcase (zlib). A dark polished floor: tiles, the shadow, and the mirrored scene.
+float4 main(float2 vTile : TEXCOORD0, float3 vShadow : TEXCOORD1, float2 vShine : TEXCOORD2, float4 vScreen : WPOS,
+            uniform sampler2D uTile, uniform sampler2D uShadow, uniform sampler2D uMirror,
+            uniform float4 uFloor, uniform float4 uFog) : COLOR
+{
+	float2 near = tex2D(uShadow, vShadow.xy).xy;
+	float2 next = tex2D(uShadow, vShadow.xy + float2(0.0016, 0.0010)).xy;
+	float2 d = float2(near.x + near.y / 255.0, next.x + next.y / 255.0);
+	float2 s = step(vShadow.zz, d);
+	float light = 0.42 + 0.29 * (s.x + s.y);
+	float3 c = uFloor.rgb * (tex2D(uTile, vTile).r * light);
+	float3 m = tex2D(uMirror, vScreen.xy * float2(1.0 / 960.0, 1.0 / 544.0)).rgb;
+	c = lerp(c, m, vShine.x);
+	return float4(lerp(c, uFog.rgb, vShine.y), 1.0);
+}

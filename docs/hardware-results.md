@@ -215,3 +215,4 @@ up, each now handled in the code:
 | 82 | the 0.3.1 build: every test app, vitaGL on vcg, the speed scenes and the bench (vgx) | all pass |
 | 83 | arrays of structs: 13 layouts through Sony's compiler; ports shaders; a batch of 585 instances (60,840 bytes) indexed up to its end | the same names and places as Sony's; 72 of 72; right |
 | 84 | 16 shaders that did not fit before: Jazz2's scalers (up to 3,386 instructions), vitaGL's ambient occlusion, Max Payne's; ports shaders, vcg on the Vita, vitaGL on vcg; compile times | 16 of 16; 74 of 74, 4 of 4, 37 of 37; 0.5 to 7.5 s, Sony's compiler 16.4 and 17.7 s for the two that take vcg 0.9 s |
+| 85 | the showcase: shadows with a mirrored floor, 960 cubes, 2D, glow; its time per pass | right; 40, 30, 60 and 30 frames a second at 444 MHz CPU and 222 MHz GPU. A 150-instruction shader for every lit pixel was the cost at first (18 frames a second); 56, with the rest worked out per corner, made up most of the difference |
