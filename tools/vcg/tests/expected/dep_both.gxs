@@ -14,7 +14,6 @@
 	mad2.f32 r0.xy, uv.xyzw, _k0.xxxx, _k0.yyyy
 	smp2d.f32 r0, r0, t2, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
-	nop nosched
 	pack.f32.f32 i0.xy, (uv, uv).yxxx nosched
 	mov.f32 r4.xy, i0.xyzw
 	smp2d.f32 r4, r4, t0, #0
@@ -22,7 +21,6 @@
 	add.f32 r8.xy, _k2.xxxx, r0.xyzw
 	smp2d.f32 r8, r8, t3, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
-	nop nosched
 	pack.f32.f32 i0.x, (r0, r2).zzzz skipinv nosched
 	pack.f32.f32 i0.y, (r4, r6).zzzz skipinv nosched
 	pack.f32.f32 i0.z, (r8, r10).zzzz skipinv nosched

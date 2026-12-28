@@ -7,18 +7,18 @@
 
 .primary
 	phas imm wait_cond=7
-	nop nosched
-	add.f32 i0.x, v.xxxx, c1.yyyy skipinv nosched
-	pack.f32.f32 i1.x, (uA, uA+2).xxxx skipinv nosched
-	pack.f32.f32 i1.yz, (v, v+2).zzww skipinv nosched
-	pack.f32.f32 i2.xyz, (uB, uB+2).xyzz skipinv nosched
+	add.f32 r0.x, v.xxxx, c1.yyyy skipinv nosched
+	pack.f32.f32 i0.x, (uA, uA+2).xxxx skipinv nosched
+	pack.f32.f32 i0.yz, (v, v+2).zzww skipinv nosched
+	pack.f32.f32 i1.xyz, (uB, uB+2).xyzz skipinv nosched
 	tst.sub.f32 p0, v, c12 dest_ext s2vscomp sign_test=2 zero_test=2 crcomb_and chan_cc=1 dest_bank=1 skipinv u54=1
-	p0 mov.f32 i1.xyz, i2.xyzw skipinv nosched
-	p0 mov.f32 i0.x, _k0.xxxx skipinv nosched
-	mul.f32 i0.y, v.xxxx, v+2.xxxx skipinv nosched
-	mul.f32 i0.z, i0.xxxx, c4.xxxx skipinv nosched
-	mul.f32 i1.xyz, i1.xyzz, i0.zzzz skipinv nosched
-	mad.f32 i1.xyz, i0.yyyy, uA.xyzw, i1.xyzw rpt_mode=3 skipinv nosched
-	add.f32 i1.xyz, uB.xyzz, i1.xyzw skipinv nosched
-	pack.f32.f32 i1.w, (i0, #0).xxxx skipinv
-	pack.f16.f32 out.xyzw, (i1, #0).xyzw skipinv
+	p0 mov.f32 i0.xyz, i1.xyzw skipinv nosched
+	pack.f32.f32 i1.x, (r0, r0).xxxx skipinv nosched
+	p0 mov.f32 i1.x, _k0.xxxx skipinv nosched
+	mul.f32 i1.y, v.xxxx, v+2.xxxx skipinv nosched
+	mul.f32 i1.z, i1.xxxx, c4.xxxx skipinv nosched
+	mul.f32 i0.xyz, i0.xyzz, i1.zzzz skipinv nosched
+	mad.f32 i0.xyz, i1.yyyy, uA.xyzw, i0.xyzw rpt_mode=3 skipinv nosched
+	add.f32 i0.xyz, uB.xyzz, i0.xyzw skipinv nosched
+	pack.f32.f32 i0.w, (i1, #0).xxxx skipinv
+	pack.f16.f32 out.xyzw, (i0, #0).xyzw skipinv

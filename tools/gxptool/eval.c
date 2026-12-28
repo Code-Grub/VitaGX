@@ -523,6 +523,9 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 		I->kind = K_SPEC;
 		ok_fields = " u58_55=6 u58_55=2 category=2 u51_0=0x75000a0200000 u51_0=0x80000000000 u51_0=0x100000000 "
 		            "u51_0=0x80100000000 ";
+		/* bit 43 is nosched: Sony's compiler writes i0-i3 right after such a
+		 * one (62 times in the shaders we have), and after no other */
+		I->nosched = strstr(line, "u51_0=0x80") != NULL;
 		want = 0;
 	} else if (!strcmp(mn, "tst.sub.f32") || !strcmp(mn, "tst.add.f32")) {
 		/* sets pN from (src1 - src2) or (src1 + src2) on channel chan_cc:

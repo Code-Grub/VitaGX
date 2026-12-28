@@ -9,11 +9,9 @@
 .primary
 	phas imm wait_cond=7
 	mul.f32 r0.xy, at.xyyy, v.xyzw nosched
-	mul.f32 i0.x, r0.xxxx, c12.xxxx nosched
-	pack.f32.f32 i1.xyz, (v, v+2).xyzz nosched
-	pack.f32.f32 i2.xy, (r0, r0).xyyy nosched
-	pack.f32.f32 i2.z, (i0, #0).xxxx nosched
-	add.f32 i0.xyz, i2.xyzz, i1.xyzw nosched
+	mul.f32 i0.z, r0.xxxx, c12.xxxx nosched
+	pack.f32.f32 i0.xy, (r0, r0).xyyy nosched
+	add.f32 i0.xyz, v.xyzz, i0.xyzw nosched
 	mov.f32 r2.xy, i0.xyzw nosched
 	mov.f32 r4.x, i0.zzzz nosched
 	dsx.f32 i1.xy, r2.xyzw, r2.xyzw nosched

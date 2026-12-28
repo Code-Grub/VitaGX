@@ -18,8 +18,6 @@
 	mul.f32 i1.xy, _k1.xxxx, uv.xyzw skipinv nosched
 	frc.f32 i1.xy, i1.xyyy, i1.xyzw skipinv nosched
 	frc.f32 i2.x, i0.xxxx, i0.xxxx skipinv nosched
-	add.f32 i0.x, i2.xxxx, i0.xxxx s1mod=1 skipinv nosched
-	mul.f32 i2.x, c.wwww, _u0.xxxx skipinv nosched
-	pack.f32.f32 i1.z, (i0, #0).xxxx skipinv nosched
-	pack.f32.f32 i1.w, (i2, #0).xxxx skipinv
+	add.f32 i1.z, i2.xxxx, i0.xxxx s1mod=1 skipinv nosched
+	mul.f32 i1.w, c.wwww, _u0.xxxx skipinv
 	pack.f16.f32 out.xyzw, (i1, #0).xyzw skipinv

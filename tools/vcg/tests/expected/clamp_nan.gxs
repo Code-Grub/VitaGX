@@ -8,9 +8,8 @@
 
 .primary
 	phas imm wait_cond=7
-	nop nosched
-	max.f32 i0.x, a.xxxx, c0.xxxx skipinv nosched
-	log.f32.f32 i0.x, i0.x s1mod=2 skipinv nosched
+	max.f32 r0.x, a.xxxx, c0.xxxx skipinv nosched
+	log.f32.f32 i0.x, r0.x s1mod=2 skipinv nosched
 	mul.f32 i0.x, uShininess.xxxx, i0.xxxx skipinv nosched
 	exp.f32.f32 i0.x, i0.x skipinv nosched
 	mad2.f32 i1.x, i0.xxxx, uMaterial.xxxx, a+2.yyyy skipinv nosched

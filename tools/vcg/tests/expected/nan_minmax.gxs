@@ -14,12 +14,11 @@
 
 .primary
 	phas imm wait_cond=7
-	nop nosched
-	add.f32 i0.x, k.yyyy, u+2.xxxx skipinv nosched
-	min.f32 i1.x, _u2.xxxx, i0.xxxx skipinv nosched
-	max.f32 i1.y, _u2.xxxx, i0.xxxx skipinv nosched
-	min.f32 i2.x, k.xxxx, _u2.xxxx skipinv nosched
-	max.f32 i1.z, i2.xxxx, i0.xxxx skipinv nosched
-	max.f32 i2.x, k.wwww, _u2.xxxx skipinv nosched
-	min.f32 i1.w, i2.xxxx, i0.xxxx skipinv
-	pack.f16.f32 out.xyzw, (i1, #0).xyzw skipinv
+	add.f32 r0.x, k.yyyy, u+2.xxxx skipinv nosched
+	min.f32 i0.x, _u2.xxxx, r0.xxxx skipinv nosched
+	max.f32 i0.y, _u2.xxxx, r0.xxxx skipinv nosched
+	min.f32 i1.x, k.xxxx, _u2.xxxx skipinv nosched
+	max.f32 i0.z, i1.xxxx, r0.xxxx skipinv nosched
+	max.f32 i1.x, k.wwww, _u2.xxxx skipinv nosched
+	min.f32 i0.w, i1.xxxx, r0.xxxx skipinv
+	pack.f16.f32 out.xyzw, (i0, #0).xyzw skipinv

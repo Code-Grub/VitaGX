@@ -265,7 +265,7 @@ knows yet. The GUIDs differ because ours are our own hashes.
 | smlsi | 31 | `smlsi` plus fields (repeat increments and limits) | `smlsi nosched dest_inc=1 s0_inc=1 s1_inc=1 s2_inc=1` (imgui) |
 | phas | 31 | `phas` plus fields | `phas imm wait_cond=7` |
 | nop | 31 | `nop` | `nop nosched` |
-| spec | 31, category 2 | `spec` plus fields | ends every vertex program |
+| spec | 31, category 2 | `spec` plus fields | ends every vertex program; with `u51_0=0x80...` (bit 43, `nosched`) after a texture read when the next instruction writes `i0`-`i3` (all 62 in Sony's shaders) |
 | dual | 4, 5 | `dual.f32` / `dual.f16 op1, op2` plus fields (two ops in one word) | `dual.f32 fexp, vmov skipinv us_swz=4 ...` (ClassiCube fog) |
 | vtstmsk | 15 | `tstmsk.<op> dest, src1, src2` plus test fields | `tstmsk.add.f32 i0, i1, i0 ... mask_type=2 wben` (xBR) |
 | kill | 31 | `kill`, with a short predicate | `!p1 kill` (ClassiCube alpha test) |

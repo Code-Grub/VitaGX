@@ -8,14 +8,13 @@
 
 .primary
 	phas imm wait_cond=7
-	nop nosched
-	add.f32 i0.x, a.yyyy, b.yyyy skipinv nosched
-	mul.f32 i0.y, a.xxxx, b.xxxx skipinv nosched
-	min.f32 r0.x, i0.yyyy, i0.xxxx skipinv nosched
+	add.f32 r0.x, a.yyyy, b.yyyy skipinv nosched
+	mul.f32 i0.x, a.xxxx, b.xxxx skipinv nosched
+	min.f32 r2.x, i0.xxxx, r0.xxxx skipinv nosched
 	add.f32 i0.x, b.zzzz, u.yyyy skipinv nosched
 	mul.f32 i0.y, a.zzzz, u.xxxx skipinv nosched
 	min.f32 i0.y, _k0.xxxx, i0.yyyy skipinv nosched
-	max.f32 r2.x, i0.yyyy, i0.xxxx skipinv nosched
+	max.f32 r0.x, i0.yyyy, i0.xxxx skipinv nosched
 	add.f32 i0.xy, b.xyyy, a+2.xyzw skipinv nosched
 	mad2.f32 i0.xy, a.xyzw, u+2.xxxx, i0.xyzw s2mod=1 skipinv nosched
 	mul.f32 i0.xy, i0.xyyy, i0.xyzw skipinv nosched
@@ -44,10 +43,10 @@
 	cmov.f32 i0.x, i2.xxxx test_hi s0_n=60 s2_n=61 skipinv nosched
 	add.f32 i1.x, u.xxxx, a.xxxx s1mod=1 skipinv nosched
 	add.f32 i1.y, u.yyyy, b.xxxx s1mod=1 skipinv nosched
-	pack.f32.f32 i1.z, (r2, r2).xxxx skipinv nosched
+	pack.f32.f32 i1.z, (r0, r0).xxxx skipinv nosched
 	tst.sub.f32 p0, i1, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 skipinv u54=1
 	!p0 tst.sub.f32 p0, i1, c0 dest_ext s2vscomp sign_test=2 zero_test=1 chan_cc=1 dest_bank=1 skipinv u54=1
-	p0 mov.f32 i1.z, r0.xxxx skipinv nosched
+	p0 mov.f32 i1.z, r2.xxxx skipinv nosched
 	add.f32 i1.x, a.yyyy, u+2.xxxx s1mod=1 skipinv nosched
 	add.f32 i1.y, b.yyyy, u+2.yyyy s1mod=1 skipinv nosched
 	pack.f32.f32 i1.w, (r6, r6).xxxx skipinv nosched

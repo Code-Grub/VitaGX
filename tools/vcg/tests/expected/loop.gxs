@@ -46,6 +46,5 @@
 	pack.f32.f32 i2.x, (r0, r0).xxxx skipinv nosched
 	pack.f32.f32 i2.y, (i0, #0).xxxx skipinv nosched
 	pack.f32.f32 i2.z, (i0, #0).yyyy skipinv nosched
-	pack.f32.f32 i2.w, (i0, #0).wwww skipinv nosched
-	mul.f32 i0.xyzw, i2.xyzw, i1.xyzw skipinv
-	pack.f16.f32 out.xyzw, (i0, #0).xyzw skipinv
+	pack.f32.f32 i2.w, (i0, #0).wwww skipinv
+	mul.f16 out.xyzw, i2.xyzw, i1.xyzw skipinv

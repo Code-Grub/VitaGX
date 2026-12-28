@@ -15,6 +15,11 @@
   and two constants share a pair of registers. Pixel shaders with many
   settings and constants that didn't fit before now compile.
 - vcg: fewer instructions after a jump.
+- vcg: shorter pixel shaders. The last operation writes the color, vectors are
+  put together in place, brightness sums are dot products, `uv + (-s.x, s.y)`
+  is one instruction, and a `nop` after every texture read is gone. Palette
+  lookups are as fast as with Sony's compiler, and outlines take 3% to 22%
+  less time than before.
 - `tools/vcg/tests/fuzz_ifs.py`: random shaders full of ifs, compared with
   their source.
 

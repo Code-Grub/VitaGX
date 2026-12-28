@@ -13,7 +13,6 @@
 	mul.f32 r4.xy, uv.xyyy, c12.xxxx
 	smp2d.f32 r4, r4, tex, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
-	nop nosched
 	pack.f32.f32 i0.xyzw, (r0, r2).xyzw skipinv nosched
 	add.f32 i0.xyzw, r4.xyzw, i0.xyzw skipinv nosched
 	mul.f32 i0.xyzw, i0.xyzw, c12.xxxx skipinv nosched

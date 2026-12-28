@@ -9,13 +9,12 @@
 
 .primary
 	phas imm wait_cond=7
-	nop nosched
-	max.f32 i0.xy, v.zwww, _k0.xxxx s1mod=2 skipinv nosched
-	mad2.f32 i1.x, i0.xxxx, c1.yyyy, v.xxxx s2mod=3 skipinv nosched
-	mad2.f32 i0.xy, i0.xyzw, c1.yyyy, v.xyzw s2mod=2 skipinv nosched
-	rcp.f32.f32 i2.x, i0.x skipinv nosched
-	rcp.f32.f32 i2.y, i0.y skipinv nosched
-	mul.f32 i0.x, i1.xxxx, i2.xxxx skipinv nosched
+	max.f32 r0.xy, v.zwww, _k0.xxxx s1mod=2 skipinv nosched
+	mad2.f32 i0.x, r0.xxxx, c1.yyyy, v.xxxx s2mod=3 skipinv nosched
+	mad2.f32 i1.xy, r0.xyzw, c1.yyyy, v.xyzw s2mod=2 skipinv nosched
+	rcp.f32.f32 i2.x, i1.x skipinv nosched
+	rcp.f32.f32 i2.y, i1.y skipinv nosched
+	mul.f32 i0.x, i0.xxxx, i2.xxxx skipinv nosched
 	mul.f32 i0.y, i0.xxxx, i0.xxxx skipinv nosched
 	mad2.f32 i0.z, i0.yyyy, _k0.yyyy, _k2.xxxx skipinv nosched
 	mad2.f32 i0.z, i0.zzzz, i0.yyyy, _k2.yyyy skipinv nosched

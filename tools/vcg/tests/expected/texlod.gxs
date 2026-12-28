@@ -13,7 +13,6 @@
 	mov.f32 r0.x, i0.xxxx
 	smp2d.f32 r0, v, uTex, r0 lod_mode=2
 	spec u58_55=2 category=2 u51_0=0x80000000000
-	nop nosched
 	pack.f32.f32 i0.x, (v, v+2).wwww nosched
 	mov.f32 r4.x, i0.xxxx
 	smp2d.f32 r4, v, uTex, r4 lod_mode=1
@@ -25,7 +24,6 @@
 	mov.f32 r2.x, i0.xxxx
 	smp2d.f32 r0, r0, uMore, r2 lod_mode=2
 	spec u58_55=2 category=2 u51_0=0x80000000000
-	nop nosched
 	pack.f32.f32 i0.xyzw, (r8, r10).xyzw skipinv nosched
 	pack.f32.f32 i1.xyzw, (r0, r2).xyzw skipinv nosched
 	mad.f32 i0.xyzw, i0.xyzw, _texel0.xyzw, i1.xyzw rpt_mode=3 skipinv

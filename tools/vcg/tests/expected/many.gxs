@@ -19,7 +19,6 @@
 	load r24, uFar[51] 4
 	load r28, uFar[2] 4
 	spec u58_55=2 category=2 u51_0=0x80000000000
-	nop nosched
 	pack.f32.f32 i0.xyzw, (r0, r2).xyzw nosched
 	mul.f32 i0.xyzw, r4.xyzw, i0.xyzw nosched
 	pack.f32.f32 i1.xyzw, (v, v+2).xyzw nosched
@@ -34,7 +33,6 @@
 	mad2.f32 r4.xy, v.xyzw, r22.xyzw, c12.xxxx
 	smp2d.f32 r4, r4, uTex, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
-	nop nosched
 	pack.f32.f32 i0.xyzw, (r4, r6).xyzw skipinv nosched
 	pack.f32.f32 i1.xyzw, (r0, r2).xyzw skipinv nosched
 	mad.f32 i0.xyzw, i0.xyzw, r24.xyzw, i1.xyzw rpt_mode=3 skipinv nosched

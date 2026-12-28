@@ -125,6 +125,5 @@
 	pack.f32.f32 i2.w, (uM[3], uM[3]+2).wwww skipinv nosched
 	mul.f32 i2.xyzw, i2.xyzw, v+2.yyyy skipinv nosched
 	add.f32 i1.xyzw, i2.xyzw, i1.xyzw skipinv nosched
-	mad2.f32 i1.x, r0.xxxx, r0.yyyy, i1.wwww skipinv nosched
-	pack.f32.f32 i0.w, (i1, #0).xxxx skipinv
+	mad2.f32 i0.w, r0.xxxx, r0.yyyy, i1.wwww skipinv
 	pack.f16.f32 out.xyzw, (i0, #0).xyzw skipinv

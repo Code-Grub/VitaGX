@@ -27,10 +27,8 @@
 	load r0, waves[19] 1 skipinv
 	load r8, waves[13] 1 skipinv
 	spec u58_55=2 category=2 u51_0=0x80000000000
-	nop nosched
-	add.f32 i0.x, r0.xxxx, r8.xxxx skipinv nosched
-	pack.f32.f32 i1.x, (r2, r2).xxxx skipinv nosched
-	pack.f32.f32 i1.y, (r4, r4).xxxx skipinv nosched
-	pack.f32.f32 i1.z, (r6, r6).xxxx skipinv nosched
-	pack.f32.f32 i1.w, (i0, #0).xxxx skipinv
-	pack.f16.f32 out.xyzw, (i1, #0).xyzw skipinv
+	add.f32 i0.w, r0.xxxx, r8.xxxx skipinv nosched
+	pack.f32.f32 i0.x, (r2, r2).xxxx skipinv nosched
+	pack.f32.f32 i0.y, (r4, r4).xxxx skipinv nosched
+	pack.f32.f32 i0.z, (r6, r6).xxxx skipinv
+	pack.f16.f32 out.xyzw, (i0, #0).xyzw skipinv

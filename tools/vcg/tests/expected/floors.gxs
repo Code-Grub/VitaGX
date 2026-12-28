@@ -13,9 +13,8 @@
 
 .primary
 	phas imm wait_cond=7
-	nop nosched
-	add.f32 i0.x, p.xxxx, c12.xxxx skipinv nosched
-	frc.f32 i0.x, i0.0000, i0.xxxx skipinv nosched
+	add.f32 r0.x, p.xxxx, c12.xxxx skipinv nosched
+	frc.f32 i0.x, r0.0000, r0.xxxx skipinv nosched
 	mad2.f32 i1.x, q.xxxx, _k0.xxxx, c12.xxxx skipinv nosched
 	frc.f32 i2.x, i1.xxxx, i1.xxxx skipinv nosched
 	add.f32 i1.x, i2.xxxx, i1.xxxx s1mod=1 skipinv nosched

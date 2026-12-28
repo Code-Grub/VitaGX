@@ -13,8 +13,7 @@
 	min.f32 i0.xyz, i0.xyzz, c1.yyyy skipinv nosched
 	max.f32 i0.xyz, i0.xyzz, c0.xxxx skipinv nosched
 	mad2.f32 i0.xyz, i0.xyzw, c12.xxxx, _k0.xxxx skipinv nosched
-	mul.f32 i1.x, vColor.wwww, c4.xxxx skipinv nosched
-	pack.f32.f32 i0.w, (i1, #0).xxxx skipinv nosched
+	mul.f32 i0.w, vColor.wwww, c4.xxxx skipinv nosched
 	min.f32 i0.xyzw, _k0.yyyy, i0.xyzw skipinv nosched
 	max.f32 i0.xyzw, uLo.xyzw, i0.xyzw skipinv
 	pack.f16.f32 out.xyzw, (i0, #0).xyzw skipinv
