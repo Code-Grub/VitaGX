@@ -4026,6 +4026,12 @@ static int jump_block(int h, int side, int at, char *in, char *read, int *first,
 	}
 	if (n < (same_for_draw(h) ? JUMP_MIN : JUMP_MIN_PIXEL + 2 * leaves(h)))
 		return 0;
+	/* Texture reads, dsx and dsy compare a pixel with its three neighbors.
+	 * After a jump that only some of the four took they are at different
+	 * places, and get other mip levels and slopes (hardware run 101). */
+	for (int i = at; i < G.nops && !same_for_draw(h); i++)
+		if (G.ops[i].live && (G.ops[i].op == O_SMP || G.ops[i].op == O_DSX || G.ops[i].op == O_DSY))
+			return 0;
 	int w = 0;
 	for (int i = 0; i < at; i++)
 		if (!in[i])
