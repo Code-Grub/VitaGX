@@ -185,7 +185,7 @@ limit it is not faster, and was 1% to 3% slower. All the numbers are in
 
 ## Testing
 
-A feature counts as done when it passes on a real Vita. There have been 94
+A feature counts as done when it passes on a real Vita. There have been 95
 hardware runs so far, on firmware 3.65. These suites run on your PC, with no
 Vita needed:
 
