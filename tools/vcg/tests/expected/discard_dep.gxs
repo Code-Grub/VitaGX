@@ -8,8 +8,7 @@
 .sampler uMask dependent
 .kill_control
 .literal _kmask 0x0000e000 0x00000000 0x00000001 0
-.literal _k0 0.25 0
-.literal _k1 0.125 0
+.literal _k0 0.25 0.125
 .input iterate=texcoord0 comps=2 name=uv
 .input iterate=texcoord1 comps=2 name=h
 .pa_scratch _keep 4
@@ -28,7 +27,7 @@
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched
 	pack.f32.f32 i0.xyzw, (r6, r8).xyzw skipinv nosched
-	mul.f32 i0.xyzw, _k1.xxxx, i0.xyzw skipinv nosched
+	mul.f32 i0.xyzw, _k0.yyyy, i0.xyzw skipinv nosched
 	pack.f32.f32 i1.xyzw, (r0, r2).xyzw skipinv nosched
 	mad.f32 i0.xyzw, i1.xyzw, uTint.xyzw, i0.xyzw rpt_mode=3 skipinv nosched
 	mov.f32 _keep.xy, i0.xyzw skipinv nosched

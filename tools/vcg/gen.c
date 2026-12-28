@@ -115,6 +115,7 @@ typedef struct {
 	int mem;    /* B_DTEX: the base + 1 of the uniform (or element) it is loaded from */
 	int loaded; /* it has been, in the code so far */
 	int once;   /* a B_LITERAL the once-per-draw program works out */
+	int named;  /* a B_LITERAL that program's text names already */
 } base;
 
 typedef struct {
@@ -131,6 +132,7 @@ typedef struct {
 /* O_SEL: lanes of s[0] where the lane's condition holds, else s[1];
  * O_RSQ, O_EXP, O_LOG: like O_RCP (one lane each, base 2 for exp and log);
  * O_LOGA: log2 of the absolute value.
+ * O_FRC: s[0] - floor(s[0]); with an s[1], s[0] - floor(s[1]) (pixel shaders).
  * O_DP: the dot product of s[0] and s[1], 2 to 4 lanes, in one lane (pixel
  * shaders).
  * O_SMP: a texture read at a computed coordinate (dst a B_DTEX base).
@@ -2240,9 +2242,48 @@ static val fold_returns(int first, vcg_type ty, vcg_loc loc, const char *fname);
 /* atan2(y, x). The smaller of |x| and |y| over the larger is from 0 to 1,
  * where a polynomial gives the angle; which was larger and the signs then
  * place it in the circle. */
+/* a + b, or a - b with neg, of values without their signs: one mad2 when both
+ * are worked out by the shader (fold_ops puts the signs' removal in it) */
+static val abs_sum(val a, val b, int neg, vcg_loc loc)
+{
+	if (all_const(&a) || all_const(&b) || G.is_vertex)
+		return neg ? binop(O_ADD, b, a, 1, loc) : binop(O_ADD, a, b, 0, loc);
+	val r = vbase(new_base(B_TEMP, a.n, NULL, loc));
+	irop *o = add_op(O_MAD, r.c[0].base, (1u << a.n) - 1, loc);
+	o->s[0] = a;
+	o->s[1] = vconst(1, a.n);
+	o->s[2] = b;
+	o->neg2 = neg;
+	return r;
+}
+
+/* Pixel shaders. With t = (|x| - |y|) / (|x| + |y|), from -1 to 1, the angle in
+ * the first quarter is pi/4 - atan(t); the signs of x and y move it to its
+ * own. (Sony's compiler does the same with two constants for atan, to 0.01.
+ * These five are right to 0.00002.) The polynomial gives a millionth less than
+ * pi/4 at 1: an angle just above 0 must not come out below it, or a shader
+ * that takes frac() of it gets almost 1. */
+static val vatan2_pixel(val y, val x, vcg_loc loc)
+{
+	int k = y.n;
+	/* never 0, so that atan2(0, 0) is 0 */
+	val zero = vconst(0, 1), ax = binop(O_MAX, binop(O_MAX, x, x, 1, loc), vconst(1e-30f, k), 0, loc);
+	val ay = binop(O_MAX, y, y, 1, loc);
+	val t = vdiv(abs_sum(ax, ay, 1, loc), abs_sum(ax, ay, 0, loc), loc), t2 = binop(O_MUL, t, t, 0, loc);
+	static const float c[] = { 0.999854326f, -0.33010596f, 0.179306746f, -0.0838418454f, 0.0201838966f };
+	val p = vconst(c[4], k);
+	for (int i = 3; i >= 0; i--)
+		p = binop(O_ADD, binop(O_MUL, p, t2, 0, loc), vconst(c[i], k), 0, loc);
+	val a = binop(O_ADD, binop(O_MUL, p, t, 0, loc), vconst(0.785398163f, k), 1, loc);
+	a = vsel(vcmp(CMP_LT, x, zero, loc), binop(O_ADD, a, vconst(3.14159265f, k), 1, loc), a, loc);
+	return vsel(vcmp(CMP_LT, y, zero, loc), binop(O_ADD, a, vconst(0, k), 1, loc), a, loc);
+}
+
 static val vatan2(val y, val x, vcg_loc loc)
 {
 	int k = y.n;
+	if (!G.is_vertex && !(all_const(&y) && all_const(&x)))
+		return vatan2_pixel(y, x, loc);
 	val zero = vconst(0, 1), ax = binop(O_MAX, x, x, 1, loc), ay = binop(O_MAX, y, y, 1, loc);
 	val big = binop(O_MAX, binop(O_MAX, ax, ay, 0, loc), vconst(1e-30f, k), 0, loc), small = binop(O_MIN, ax, ay, 0, loc);
 	val q = vdiv(small, big, loc), q2 = binop(O_MUL, q, q, 0, loc);
@@ -3468,6 +3509,8 @@ static int is_temp_val(const val *v, unsigned m)
  * shaders do it in the secondary program, which the GPU runs once per draw
  * and which leaves its results next to the uniforms (Sony's compiler does the
  * same). Only while there is plenty of room there. */
+static int g_no_jumps; /* they make more values live at once */
+static int g_no_pixel_jumps, g_pixel_jumps; /* without those per pixel; how many there are */
 static int g_no_once; /* it didn't fit */
 static void once_per_draw(void)
 {
@@ -3499,7 +3542,7 @@ static void once_per_draw(void)
 		}
 	}
 	/* the constants the code needs are not counted yet */
-	if (!any || words > 88)
+	if (!any || words > 100)
 		return;
 	for (int b = 0, n = 0; b < G.nb; b++)
 		if (once[b]) {
@@ -3657,6 +3700,122 @@ static void fold_ops(void)
 	}
 }
 
+/* floor(x) is x - frac(x), two instructions. The GPU's frc takes two values
+ * and gives a - floor(b): one for b - floor(x), and one for -floor(x), which
+ * the instructions that use it can take with the other sign. */
+static void fold_floors(void)
+{
+	int *uses = table(26), *by = table(27);
+	CLEAR(uses);
+	CLEAR(by);
+	for (int i = 0; i < G.nops; i++) {
+		const irop *o = &G.ops[i];
+		if (!o->live)
+			continue;
+		by[o->dst] = i + 1;
+		for (int k = 0; k < 3; k++)
+			for (int j = 0; j < o->s[k].n && o->s[k].ty != TY_BOOL; j++)
+				if (o->s[k].c[j].base >= 0)
+					uses[o->s[k].c[j].base]++;
+	}
+	for (int i = 0; i < G.ncn; i++)
+		if (G.cn[i].kind == C_LEAF && G.cn[i].d.base >= 0)
+			uses[G.cn[i].d.base] += 1000;
+	for (int r = 0; r < G.nroots; r++)
+		for (int j = 0; j < G.roots[r].n; j++)
+			if (G.roots[r].c[j].base >= 0)
+				uses[G.roots[r].c[j].base] += 1000;
+	for (int i = 0; i < G.nops; i++) {
+		irop *a = &G.ops[i];
+		if (!a->live || a->op != O_ADD || !a->neg || a->abs[0] || G.b[a->dst].kind != B_TEMP)
+			continue;
+		int t = one_base(&a->s[0], a->mask);
+		if (t < 0 || G.b[t].kind != B_TEMP || !by[t] || uses[t] != a->s[0].n)
+			continue;
+		irop *f = &G.ops[by[t] - 1];
+		if (f->op != O_FRC || f->s[1].n || !f->live)
+			continue;
+		/* the same x in both, lane by lane */
+		int ok = 1;
+		for (int l = 0; l < 4; l++)
+			if (a->mask >> l & 1)
+				ok &= same_comp(&f->s[0].c[a->s[0].c[l].ch], &a->s[1].c[l]);
+		/* everything that reads the floor can take it negated */
+		int d = a->dst, left = uses[d];
+		for (int k = i + 1; k < G.nops && ok && left > 0; k++) {
+			const irop *u = &G.ops[k];
+			if (!u->live)
+				continue;
+			int in = 0, n = 0;
+			for (int q = 0; q < 3; q++)
+				for (int j = 0; j < u->s[q].n && u->s[q].ty != TY_BOOL; j++)
+					if (u->s[q].c[j].base == d) {
+						in |= 1 << q;
+						n++;
+					}
+			if (!in)
+				continue;
+			left -= n;
+			for (int q = 0; q < 3; q++)
+				if (in >> q & 1)
+					ok &= one_base(&u->s[q], u->mask) == d && !u->abs[q] && n == u->s[q].n;
+			/* not -b - floor(x); of one source only */
+			ok &= (in & (in - 1)) == 0 && (u->op == O_MUL || u->op == O_MAD || (u->op == O_ADD && !(u->neg && in == 2)));
+			if (u->op == O_MUL && in == 2)
+				ok &= !u->abs[0];
+			if (u->op == O_ADD && !u->neg)
+				ok &= !u->abs[0] && !u->abs[1];
+		}
+		if (!ok || left)
+			continue;
+		val x = f->s[0], lanes = a->s[0];
+		for (int k = i + 1; k < G.nops; k++) {
+			irop *u = &G.ops[k];
+			int q = -1;
+			for (int j = 0; j < 3 && u->live; j++)
+				if (u->s[j].n && u->s[j].ty != TY_BOOL && one_base(&u->s[j], u->mask) == d)
+					q = j;
+			if (q < 0)
+				continue;
+			if (u->op == O_MUL) {
+				/* only the first source has a sign */
+				if (q == 1) {
+					val s = u->s[0];
+					u->s[0] = u->s[1];
+					u->s[1] = s;
+				}
+				u->neg ^= 1;
+			} else if (u->op == O_MAD) {
+				if (q == 2)
+					u->neg2 ^= 1;
+				else
+					u->neg ^= 1;
+			} else if (u->neg) { /* b - floor(x): all in the frc */
+				val s = x;
+				s.n = u->s[1].n;
+				for (int l = 0; l < s.n; l++)
+					s.c[l] = u->mask >> l & 1 ? x.c[lanes.c[u->s[0].c[l].ch].ch] : (comp){ -1, 0, 0, 0 };
+				u->op = O_FRC;
+				u->neg = 0;
+				u->s[0] = u->s[1];
+				u->s[1] = s;
+			} else { /* b + floor(x) = b - (-floor(x)) */
+				if (q == 1) {
+					val s = u->s[0];
+					u->s[0] = u->s[1];
+					u->s[1] = s;
+				}
+				u->neg = 1;
+			}
+		}
+		/* the floor itself, negated; nothing may read it any more */
+		a->op = O_FRC;
+		a->neg = 0;
+		a->s[0] = vconst(0, a->s[1].n);
+		f->live = 0;
+	}
+}
+
 /* Pixel shaders: a vector put together from single values. Those used only
  * there are worked out in their lane of it, which saves moving them. */
 static void gather(void)
@@ -3741,6 +3900,8 @@ static void gather(void)
  * over it (Sony's compiler: Jazz2's lighting without water). Whatever is left
  * in the registers of a block that was jumped over is never read. */
 #define JUMP_MIN 6 /* a jump and what it needs take about four */
+/* and when the condition differs from pixel to pixel: see worth_it */
+#define JUMP_MIN_PIXEL 30
 
 /* every value the condition tests is a uniform or worked out from them */
 static int same_for_draw(int h)
@@ -3751,6 +3912,13 @@ static int same_for_draw(int h)
 	if (c->kind == C_LEAF)
 		return c->d.base >= 0 && (G.b[c->d.base].kind == B_UNIFORM || G.b[c->d.base].kind == B_LITERAL);
 	return same_for_draw(c->a) && same_for_draw(c->b);
+}
+
+/* the tests it takes */
+static int leaves(int h)
+{
+	const cond *c = &G.cn[h];
+	return c->kind == C_AND || c->kind == C_OR ? leaves(c->a) + leaves(c->b) : 1;
 }
 
 static void cond_reads(int h, char *read)
@@ -3796,7 +3964,7 @@ static int jump_block(int h, int side, int at, char *in, char *read, int *first,
 	for (int i = 0; i < G.nops; i++) {
 		const irop *o = &G.ops[i];
 		in[i] = o->live && !o->jump && o->dst >= 0 && o->op != O_SMP && o->op != O_LDR && o->op != O_IDX &&
-		        o->op != O_DSX && o->op != O_DSY && !(o->op == O_SEL && one_cond(o) == h);
+		        o->op != O_DSX && o->op != O_DSY && !(o->op == O_SEL && (o->form || one_cond(o) == h));
 		if (o->live && o->dst >= 0) {
 			if (first[o->dst] < 0)
 				first[o->dst] = i;
@@ -3856,7 +4024,7 @@ static int jump_block(int h, int side, int at, char *in, char *read, int *first,
 			n += ok;
 		}
 	}
-	if (n < JUMP_MIN)
+	if (n < (same_for_draw(h) ? JUMP_MIN : JUMP_MIN_PIXEL + 2 * leaves(h)))
 		return 0;
 	int w = 0;
 	for (int i = 0; i < at; i++)
@@ -3880,6 +4048,136 @@ static int jump_block(int h, int side, int at, char *in, char *read, int *first,
 	return n;
 }
 
+/* how often base b is read */
+static int reads_of(int b)
+{
+	int n = 0;
+	for (int i = 0; i <= G.nops; i++)
+		for (int k = 0; k < (i < G.nops ? 3 : 1); k++) {
+			const val *v = i < G.nops ? &G.ops[i].s[k] : &G.roots[0];
+			for (int j = 0; j < v->n && j < 4 && (i == G.nops || G.ops[i].live) && v->ty != TY_BOOL; j++)
+				n += v->c[j].base == b;
+		}
+	for (int i = 0; i < G.ncn; i++)
+		n += G.cn[i].kind == C_LEAF && G.cn[i].d.base == b ? 100 : 0;
+	return n;
+}
+
+static void insert_op(int at, int op, int dst, unsigned mask, const val *v, int jump, vcg_loc loc)
+{
+	memmove(&G.ops[at + 1], &G.ops[at], sizeof(irop) * (size_t)(G.nops++ - at));
+	irop *o = &G.ops[at];
+	memset(o, 0, sizeof(*o));
+	o->op = op;
+	o->dst = dst;
+	o->mask = mask;
+	o->s[0] = *v;
+	o->live = 1;
+	o->jump = jump;
+	o->vout = -1;
+	o->loc = loc;
+}
+
+/* An O_SEL with a side in a block goes away: its result gets the other side's
+ * value before the jump, and the block writes over it (Sony's compiler does
+ * the same). With both sides in blocks, each writes it. */
+static void in_place(int *first, int *last)
+{
+	for (int at = 0; at < G.nops; at++) {
+		const irop o = G.ops[at];
+		if (!o.live || o.op != O_SEL || !o.form || o.jump || G.nops + 5 > G.maxops)
+			continue;
+		int h = one_cond(&o), block[2] = { 0, 0 }, end[2] = { 0, 0 }, start = at, ok = 1;
+		for (int k = 0; k < 2; k++)
+			for (int j = 0; j < G.njumps && (o.form >> k & 1); j++)
+				if (G.jumps[j].c == h && G.jumps[j].side == !k)
+					block[k] = j + 1;
+		for (int i = at; i >= 0; i--)
+			if (G.ops[i].jump && (G.ops[i].jump == block[0] || G.ops[i].jump == block[1]))
+				start = i;
+		for (int i = 0; i < G.nops; i++)
+			for (int k = 0; k < 2; k++)
+				if (block[k] && G.ops[i].jump == block[k])
+					end[k] = i + 1;
+		for (int b = 0; b < G.nb; b++)
+			first[b] = -1;
+		for (int i = 0; i < G.nops; i++)
+			if (G.ops[i].live && G.ops[i].dst >= 0) {
+				if (first[G.ops[i].dst] < 0)
+					first[G.ops[i].dst] = i;
+				last[G.ops[i].dst] = i;
+			}
+		for (int k = 0; k < 2; k++)
+			for (int l = 0; l < 4; l++) {
+				int b = o.mask >> l & 1 ? o.s[k].c[l].base : -1;
+				/* the default must be there before the jump, the other
+				 * value by the end of its block */
+				ok &= b < 0 || first[b] < 0 || last[b] < (block[k] ? end[k] : start);
+			}
+		if (!ok || (!block[0] && !block[1]))
+			continue;
+		G.ops[at].live = 0;
+		for (int k = 0; k < 2; k++) {
+			unsigned left = o.mask;
+			val v = o.s[k];
+			for (int l = 0; l < 4 && block[k]; l++) {
+				/* work it out in its place when nothing else reads it */
+				int b = left >> l & 1 ? v.c[l].base : -1, n = 0, same = 1, one = 0;
+				if (b < 0 || G.b[b].kind != B_TEMP)
+					continue;
+				unsigned m = 0;
+				for (int j = 0; j < 4; j++)
+					if ((o.mask >> j & 1) && v.c[j].base == b) {
+						n++;
+						m |= 1u << j;
+						same &= v.c[j].ch == j;
+					}
+				if (reads_of(b) || !n)
+					continue; /* (the O_SEL is not live any more) */
+				for (int i = 0; i < G.nops; i++) {
+					const irop *w = &G.ops[i];
+					if (w->live && w->dst == b) {
+						same &= w->jump == block[k] && (w->mask & ~m) == 0;
+						one = w->jump == block[k] && n == 1 && w->mask == 1 &&
+						      (w->op == O_MUL || w->op == O_ADD || w->op == O_MIN || w->op == O_MAX || w->op == O_MAD ||
+						       w->op == O_DP || w->op == O_FRC || w->op == O_RCP || w->op == O_RSQ || w->op == O_EXP ||
+						       w->op == O_LOG || w->op == O_LOGA) && first[b] == last[b];
+					}
+				}
+				if (!same && !one)
+					continue;
+				for (int i = 0; i < G.nops; i++) {
+					irop *w = &G.ops[i];
+					if (!w->live || w->dst != b)
+						continue;
+					w->dst = o.dst;
+					if (same)
+						continue;
+					w->mask = 1u << l;
+					for (int q = 0; q < 3 && w->op != O_DP; q++)
+						if (w->s[q].n) {
+							w->s[q].c[l] = w->s[q].c[0];
+							w->s[q].n = w->s[q].n <= l ? l + 1 : w->s[q].n;
+						}
+				}
+				left &= ~m;
+			}
+			if (!left)
+				continue;
+			int to = start;
+			if (block[k])
+				for (to = 0; to < G.nops; to++)
+					if (G.ops[to].jump == block[k] && (to + 1 == G.nops || G.ops[to + 1].jump != block[k])) {
+						to++;
+						break;
+					}
+			insert_op(to, O_MOV, o.dst, left, &v, block[k], o.loc);
+			at++;
+			start += !block[k];
+		}
+	}
+}
+
 static void find_jumps(void)
 {
 	int tried[64], nt = 0, sels = 0;
@@ -3888,28 +4186,36 @@ static void find_jumps(void)
 		if (G.ops[i].live && (G.ops[i].op == O_IDX || G.ops[i].op == O_LDR))
 			return;
 	}
-	if (!sels)
+	if (!sels || g_no_jumps)
 		return;
 	char *in = vcg_alloc((size_t)G.nops), *read = vcg_alloc(2 * (size_t)G.nb);
 	int *first = vcg_alloc(sizeof(int) * (size_t)G.nb), *last = vcg_alloc(sizeof(int) * (size_t)G.nb);
 	irop *tmp = vcg_alloc(sizeof(irop) * (size_t)G.nops);
-	for (int i = 0; i < G.nops; i++) {
-		const irop *o = &G.ops[i];
-		int h = o->live && o->op == O_SEL && !o->jump ? one_cond(o) : -1, seen = 0;
-		if (h < 0 || !same_for_draw(h))
-			continue;
-		for (int k = 0; k < nt; k++)
-			seen |= tried[k] == h;
-		if (seen || nt == 64)
-			continue;
-		tried[nt++] = h;
-		for (int side = 0; side < 2 && G.njumps < 32; side++) {
-			int at = 0;
-			while (!(G.ops[at].live && G.ops[at].op == O_SEL && !G.ops[at].jump && one_cond(&G.ops[at]) == h))
-				at++;
-			(void)jump_block(h, side, at, in, read, first, last, tmp);
+	/* conditions that are the same for the whole draw first, as those jumps
+	 * always pay; of nested ifs the outer one first (its O_SEL is the last),
+	 * which leaves out the most. A block doesn't hold another. */
+	for (int pixel = 0; pixel < 2 - g_no_pixel_jumps; pixel++)
+		for (int i = G.nops - 1; i >= 0; i--) {
+			const irop *o = &G.ops[i];
+			int h = o->live && o->op == O_SEL && !o->jump ? one_cond(o) : -1, seen = 0;
+			if (h < 0 || same_for_draw(h) == pixel)
+				continue;
+			for (int k = 0; k < nt; k++)
+				seen |= tried[k] == h;
+			if (seen || nt == 64)
+				continue;
+			tried[nt++] = h;
+			for (int side = 0; side < 2 && G.njumps < 32; side++) {
+				int at = 0;
+				while (!(G.ops[at].live && G.ops[at].op == O_SEL && !G.ops[at].jump && one_cond(&G.ops[at]) == h))
+					at++;
+				if (jump_block(h, side, at, in, read, first, last, tmp))
+					g_pixel_jumps += pixel;
+			}
+			i = G.nops; /* they moved */
 		}
-	}
+	if (G.njumps)
+		in_place(first, last);
 }
 
 static void fuse_mad(void)
@@ -4145,6 +4451,11 @@ static irop *emit_op(int op, int dst, unsigned mask, vcg_loc loc)
 	return o;
 }
 
+/* Pixel shaders: the same constant in every lane of m is read straight from
+ * the constant block (Sony: min.f32 i0.x, i0.xyzw, sa40.xxxx), not moved into
+ * an internal register first. */
+static void one_constant(val *v, unsigned m, vcg_loc loc);
+
 /* Point the constant lanes in m at a literal holding each distinct value
  * once (a broadcast 0.125 is one word read as .xxxx). */
 static void literalize(val *v, unsigned m, vcg_loc loc)
@@ -4254,6 +4565,19 @@ static int src1_ok(val *v, unsigned m, vcg_loc loc)
 /* Broadcast constant src2 from the built-in table: c0.xxxx is 0.0,
  * c12.xxxx 0.5, c1.yyyy 1.0 and c4.xxxx 2.0 (Sony uses all four); -1 if v is
  * not one of those. */
+static void one_constant(val *v, unsigned m, vcg_loc loc)
+{
+	int first = -1;
+	for (int l = 0; l < 4; l++)
+		if (m >> l & 1) {
+			if (l >= v->n || v->c[l].base >= 0 || (first >= 0 && v->c[l].k != v->c[first].k))
+				return;
+			first = first < 0 ? l : first;
+		}
+	if (first >= 0 && !G.is_vertex)
+		literalize(v, m, loc);
+}
+
 static const char *const_name(int k) { return k == 1 ? "c1.yyyy" : k == 4 ? "c4.xxxx" : k == 12 ? "c12.xxxx" : "c0.xxxx"; }
 static int const_src2(const val *v, unsigned m)
 {
@@ -4332,6 +4656,8 @@ static void legal_bin(const irop *o, int idx)
 		return;
 	}
 	if (o->neg || o->abs[0]) {
+		if (!src2_ok(&b, m))
+			one_constant(&b, m, o->loc);
 		if (!src2_ok(&b, m))
 			b = materialize(b, m, o->loc);
 		if (!src1_ok(&a, m, o->loc))
@@ -4556,6 +4882,18 @@ static void legal_rcp(const irop *o)
  * pa20.xyzw); src2 must be an internal register */
 static void legal_frc(const irop *o)
 {
+	if (o->s[1].n) {
+		val a = o->s[0], b = o->s[1];
+		if (!src2_ok(&b, o->mask))
+			b = materialize(b, o->mask, o->loc);
+		if (!src1_ok(&a, o->mask, o->loc))
+			a = materialize(a, o->mask, o->loc);
+		irop *e = emit_op(O_FRC, o->dst, o->mask, o->loc);
+		e->s[0] = a;
+		e->s[1] = b;
+		e->form = 1;
+		return;
+	}
 	val v = o->s[0];
 	char t[200];
 	if ((!is_temp_val(&v, o->mask) || table_swz(&v, o->mask, 16) < 0) &&
@@ -4849,6 +5187,8 @@ static void legal_sel(const irop *o)
 				continue;
 			while (!(m >> l & 1))
 				l++;
+			if (!movsrc_text(t, sizeof(t), &v, m))
+				one_constant(&v, m, o->loc);
 			int p = emit_cond(o->lc[l], o->loc), from = nF;
 			if ((!is_temp_val(&v, m) || table_swz(&v, m, 16) < 0) && !movsrc_text(t, sizeof(t), &v, m))
 				v = materialize(v, m, o->loc);
@@ -4873,6 +5213,8 @@ static void legal_sel(const irop *o)
 		val tv = o->s[0];
 		int p = G.tight ? emit_cond(o->lc[l], o->loc) : 0;
 		char t[200];
+		if (!G.is_vertex && !movsrc_text(t, sizeof(t), &tv, mh))
+			one_constant(&tv, mh, o->loc);
 		if ((!is_temp_val(&tv, mh) || table_swz(&tv, mh, 16) < 0) && (G.is_vertex || !movsrc_text(t, sizeof(t), &tv, mh)))
 			tv = materialize(tv, mh, o->loc);
 		if (!G.tight)
@@ -5415,7 +5757,7 @@ static void inst_text(char *o, size_t ol, const irop *e)
 		snprintf(o, ol, "%s.f32 %s.%s, %s, %s", e->op == O_DSX ? "dsx" : "dsy", d, m, s1, s1);
 		return;
 	}
-	if (e->op == O_FRC) {
+	if (e->op == O_FRC && !e->form) {
 		int b = one_base(&e->s[0], e->mask);
 		if (G.b[b].kind != B_TEMP) {
 			if (!pair_text(s1, sizeof(s1), &e->s[0], e->mask))
@@ -7156,6 +7498,37 @@ static void print_code(sbuf *s, const val *out, int direct, int out_written)
 	flush_segment(s, leader, L, n);
 }
 
+/* Two single constants share a pair of registers: .xxxx and .yyyy. */
+static void pair_constants(val *out)
+{
+	int *to = table(33), first = -1, any = 0;
+	for (int b = 0; b < G.nb; b++) {
+		base *l = &G.b[b];
+		to[b] = -1;
+		if (l->kind != B_LITERAL || !l->used || l->once || l->named || l->n != 1)
+			continue;
+		if (first < 0) {
+			first = b;
+			continue;
+		}
+		G.b[first].lit[1] = l->lit[0];
+		G.b[first].n = 2;
+		l->used = 0;
+		to[b] = first;
+		first = -1;
+		any = 1;
+	}
+	for (int i = 0; i <= nF && any; i++)
+		for (int k = 0; k < (i < nF ? 3 : 1); k++) {
+			val *v = i < nF ? &F[i].s[k] : out;
+			for (int j = 0; j < 4; j++)
+				if (j < v->n && v->ty != TY_BOOL && v->c[j].base >= 0 && to[v->c[j].base] >= 0) {
+					v->c[j].base = to[v->c[j].base];
+					v->c[j].ch = 1;
+				}
+		}
+}
+
 /* ---- half precision ----------------------------------------------------------
  * A shader that only adds texture colors and multiplies them by constants, a
  * blur, runs at half precision as with Sony's compiler: texels take 2
@@ -7457,6 +7830,8 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 	dead_code();
 	fold_ops();
 	dead_code();
+	fold_floors();
+	dead_code();
 
 	/* return tex2D(...) of the first fetch, nothing else: fetch as f16
 	 * straight into the output register (Sony: vita2d texture_f) */
@@ -7507,6 +7882,8 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 	}
 
 	char *once = print_once();
+	for (int i = 0; i < G.nb; i++)
+		G.b[i].named = once && G.b[i].kind == B_LITERAL;
 	if (!G.tight && !G.has_kill) {
 		gather();
 		out = G.roots[0];
@@ -7521,7 +7898,7 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 			if (G.ops[i].live)
 				last = i;
 		int op = last >= 0 ? G.ops[last].op : -1;
-		if (b >= 0 && G.b[b].kind == B_TEMP && last >= 0 && G.ops[last].dst == b && G.ops[last].mask == 0xf &&
+		if (b >= 0 && G.b[b].kind == B_TEMP && last >= 0 && G.ops[last].dst == b && G.ops[last].mask == 0xf && !G.ops[last].jump &&
 		    !G.ops[last].neg && (op == O_MUL || op == O_ADD || op == O_MIN || op == O_MAX) && uses_of(b) == 4) {
 			int ident = 1;
 			for (int i = 0; i < 4; i++)
@@ -7561,7 +7938,8 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 		pred_forget();
 		pnext = 0;
 		out = out0;
-		for (int i = 0, in = 0, before[2]; i < G.nops; i++)
+		int in = 0, before[2] = { -1, -1 };
+		for (int i = 0; i < G.nops; i++)
 			if (G.ops[i].live) {
 				if (G.ops[i].jump != in) {
 					if (in)
@@ -7572,6 +7950,8 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 				op_uniforms(i);
 				legal_top(&G.ops[i], i);
 			}
+		if (in)
+			emit_jump(0, before, floc);
 		val_uniforms(&out, G.killc, floc);
 		out_written = nF && F[nF - 1].dst == -1;
 		if (G.has_kill) {
@@ -7659,6 +8039,8 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 		}
 		nF = w;
 	}
+
+	pair_constants(&out);
 
 	/* ---- print ---- */
 	sbuf s = { 0 };
@@ -7816,6 +8198,7 @@ static void try_generate(void *ctx)
 {
 	attempt *a = ctx;
 	void *mark = vcg_mark();
+	g_pixel_jumps = 0;
 	g_no_once = 0;
 	char *s = generate(a->u, a->t, a->opt, -1, a->more, a->tight);
 	int once = 0;
@@ -7839,9 +8222,60 @@ static void try_generate(void *ctx)
 	a->s = s;
 }
 
+/* the instructions of a program, and in *skipped those its jumps leave out */
+static int code_size(const char *s, int *skipped)
+{
+	int n = 0;
+	*skipped = 0;
+	for (s = strstr(s, "\n.primary"); s && *s; s = strchr(s + 1, '\n')) {
+		const char *br = s[1] == '\t' ? strstr(s, " br +") : NULL, *end = strchr(s + 1, '\n');
+		n += s[1] == '\t';
+		if (br && end && br < end)
+			*skipped += atoi(br + 5) - 1;
+	}
+	return n;
+}
+
+/* A jump that only some pixels take makes all the others take longer: what it
+ * skips must be worth it when one pixel in ten does (hardware runs 96, 97). */
+static int worth_it(const char *with, const char *without)
+{
+	int skip, skip0, n = code_size(with, &skip), n0 = code_size(without, &skip0);
+	return skip - skip0 >= 10 * (n - n0);
+}
+
+static char *best_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *opt);
+
+static void plain_generate(void *ctx)
+{
+	attempt *a = ctx;
+	a->s = best_generate(a->u, a->t, a->opt);
+}
+
 char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *opt)
 {
+	g_no_pixel_jumps = 0;
+	char *s = best_generate(u, t, opt);
+	if (!g_pixel_jumps)
+		return s;
+	vcg_warn_mute(1); /* they were given */
+	g_no_pixel_jumps = 1;
 	attempt a = { u, t, opt, 0, 0, NULL };
+	int failed = vcg_try(plain_generate, &a);
+	vcg_warn_mute(0);
+	if (failed || worth_it(s, a.s)) {
+		if (!failed)
+			free(a.s);
+		return s;
+	}
+	free(s);
+	return a.s;
+}
+
+static char *best_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *opt)
+{
+	attempt a = { u, t, opt, 0, 0, NULL };
+	g_no_jumps = 0;
 	for (;;) {
 		g_why = WHY_ANY;
 		if (!vcg_try(try_generate, &a))
@@ -7850,6 +8284,8 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 		vcg_warn_mute(1);
 		if (g_why == WHY_SIZE && a.more < 2)
 			a.more++;
+		else if (g_why == WHY_REGS && !a.tight && a.more < 2 && !g_no_jumps)
+			g_no_jumps = 1;
 		else if (g_why == WHY_REGS && !a.tight && a.more < 2)
 			/* not for the very largest: it never helped one, and trying took
 			 * most of the 17 s the Vita spent on a shader that doesn't fit */

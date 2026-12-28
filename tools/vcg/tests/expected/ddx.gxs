@@ -2,8 +2,7 @@
 .shader fragment
 .uniform uScale 1
 .sampler uTex
-.literal _k0 0.25 0
-.literal _k1 0.125 0
+.literal _k0 0.25 0.125
 .input iterate=texcoord0 comps=4 name=v fetch=texcoord0 sampler=uTex format=f32 texel=_texel0
 .input iterate=wpos comps=4 name=at
 
@@ -42,10 +41,8 @@
 	pack.f32.f32 i1.z, (i2, #0).xxxx nosched
 	pack.f32.f32 i1.w, (_texel0, _texel0+2).wwww nosched
 	mad.f32 i0.xyzw, i0.xyzw, _k0.xxxx, i1.xyzw rpt_mode=3 nosched
-	mul.f32 i1.x, _k1.xxxx, at.xxxx nosched
-	frc.f32 i1.y, i1.xxxx, i1.xxxx nosched
-	add.f32 i1.y, i1.yyyy, i1.xxxx s1mod=1 nosched
-	add.f32 i1.x, i1.yyyy, i1.xxxx s1mod=1 nosched
+	mul.f32 i1.x, _k0.yyyy, at.xxxx nosched
+	frc.f32 i1.x, i1.xxxx, i1.xxxx nosched
 	add.f32 i1.x, i1.xxxx, c4.xxxx nosched
 	mov.f32 r0.x, i1.xxxx nosched
 	dsx.f32 i1.y, r0.xxxx, r0.xxxx nosched

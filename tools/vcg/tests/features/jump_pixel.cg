@@ -1,0 +1,30 @@
+// Jumps on conditions that differ from pixel to pixel: nested ifs (the outer
+// one jumps), a result that starts as another one's, both sides, a color that
+// is 0 outside a circle, and a condition of two parts.
+uniform sampler2D uTex;
+uniform float4 uA;
+uniform float4 uB;
+float4 wave(float4 p, float4 k)
+{
+	float4 v = frac(p * k + 0.25) * 2.0 - 1.0;
+	float4 y = 4.0 * v * (1.0 - abs(v));
+	return y * (0.775 + 0.225 * abs(y)) + sqrt(abs(v.wzyx) + 0.1) * exp2(-abs(y.x)) + normalize(v + 3.0) * dot(y, k);
+}
+float4 main(float4 p : TEXCOORD0, float4 q : TEXCOORD1) : COLOR
+{
+	float4 t = tex2D(uTex, p.xy), a = t, b = t.wzyx;
+	float d = length(q.xy);
+	if (d > 1.0)
+		a = float4(0.0, 0.0, 0.0, 0.0);
+	else {
+		a = wave(p, uA) + wave(q, uB) * d;
+		if (p.z > 0.0 && q.w < 0.5)
+			a += wave(p.yzwx + q, uA.wzyx);
+		b = a;
+	}
+	if (p.w < q.z)
+		b = wave(b, uB.yxwz) * wave(a, uA);
+	else
+		b.x = dot(wave(p - q, uB), a);
+	return a * 0.5 + b * 0.25;
+}

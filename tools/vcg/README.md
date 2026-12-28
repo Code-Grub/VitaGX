@@ -279,12 +279,15 @@ drops the fraction; `floor` first, and `(int)floor(f)` still does it.
 ### Control and maths (milestone 4)
 
 Most branches are decided at compile time or turned into straight-line code,
-as Sony's compiler does for small shaders. A pixel shader jumps in one case:
-when the condition of an `if` or `?:` depends on uniforms alone, so is the
-same for the whole draw, and one side has at least 6 operations that nothing
-else needs. Those go in a block with a jump over it (`!p0 br +22`). Texture
-reads stay outside, and shaders that discard, run short of registers or keep
-uniforms in memory have no jumps (hardware run 90).
+as Sony's compiler does for small shaders. A pixel shader jumps when one side
+of an `if` or `?:` has enough operations that nothing else needs: 6 when the
+condition depends on uniforms alone, so is the same for the whole draw, and 30
+when it differs from pixel to pixel. The pixels that don't skip then take
+longer, so such a shader is compiled without those jumps too, and keeps them
+when they skip ten times what they add. Those go in a block with a
+jump over it (`!p0 br +22`); of nested ifs the outer one jumps. Texture reads
+stay outside, and shaders that discard, run short of registers or keep
+uniforms in memory have no jumps. Hardware runs 90 and 96 to 97 checked both.
 
 - **Conditions.** A comparison of two values whose result is known only
   when the shader runs becomes a condition: a test of `a - b` with a sign
@@ -459,7 +462,7 @@ first (or comes from the built-in constant table).
 
 How fast a pixel shader runs is mostly how many instructions it has. A full
 game (Jazz2, hardware run 86) ran a third slower than on Sony's compiler, and
-5% to 7% slower since vcg uses these (run 93), all of them forms Sony's
+3% to 6% slower since vcg uses these (run 100), all of them forms Sony's
 compiler writes:
 
 | Form | Used for |
@@ -469,6 +472,7 @@ compiler writes:
 | `s1mod=2` and `3`, `s0abs` | `abs(x)` and `-abs(x)` |
 | `c1.yyyy` (1.0) and `c4.xxxx` (2.0) as src2 | `1 - x`, `x * 2` |
 | `mad3.f32 d, i0.111, sa0.xyz, i0.xyz g1neg` | `b - a` on three lanes with `b` a uniform or input |
+| `frc.f32 d, a, b`, which is `a - floor(b)` | `floor`, palette lookups |
 | `cmov.f32 ... test_hi`, up to four lanes | `step`, `x < y ? 1 : 0`, `a < b ? a : b` with both in internal registers |
 | Results written to `r` registers, two lanes at a time | texture coordinates, values kept across a texture read |
 
@@ -477,12 +481,11 @@ uniforms and constants alone goes into the secondary program, which runs once
 per draw, as with Sony's compiler (`_u0`, `_u1`, ... in the short form); not
 when the shader is large or keeps uniforms in memory. Single values that make
 up a vector are worked out in their lane of it, and lanes nothing reads are
-left out. Registers are used again as
+left out. Two single constants share a pair of registers. Registers are used again as
 soon as they are free. A shader that only adds texture colors and
 scales them by constants, such as a blur, runs at half precision as with
 Sony's compiler, `float4` or not: about 0.001 off at most for colors up to 1.
-Not done yet: half precision elsewhere, and jumps on conditions that differ
-from pixel to pixel.
+Not done yet: half precision elsewhere.
 
 vcg's own choices, all confirmed by hardware run 6 (16 of 16 passed, every
 pixel within 1 step except test 12's streaks, which come from scheduling):

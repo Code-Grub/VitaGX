@@ -1,0 +1,16 @@
+// floor in one instruction: b - floor(x), the sum of two floors, a floor that
+// is multiplied, one in both signs, on vectors, and ones that keep the long
+// form (read by a comparison, by min, and by another floor).
+uniform float4 uA;
+uniform float2 uSize;
+float4 main(float4 p : TEXCOORD0, float4 q : TEXCOORD1) : COLOR
+{
+	float index = floor(p.x + 0.5) + floor(q.x * 255.0 + 0.5);
+	float2 at = float2((index - 256.0 * floor(index / 256.0) + 0.5) / 256.0, (floor(index / 256.0) + 0.5) / 256.0);
+	float2 cell = floor(p.yz * uSize), in_cell = p.yz * uSize - cell;
+	float4 v = floor(q * 3.0), w = uA - floor(p.wzyx * 2.0);
+	float edge = floor(p.w * 5.0), low = min(floor(q.y * 4.0), 1.0);
+	float both = floor(q.z * 7.0);
+	float c = edge > 1.0 ? edge : -edge;
+	return float4(at, in_cell) + v * uA * 0.1 + w * 0.05 + float4(c, low, both * p.x, p.y - both) * 0.1 + cell.xyxy * 0.01;
+}

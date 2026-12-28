@@ -2,8 +2,7 @@
 .shader fragment
 .uniform uLimit 1
 .scratch _u0 2
-.literal _k1 3 0
-.literal _k2 0.125 0
+.literal _k1 3 0.125
 .input iterate=texcoord0 comps=4 name=c
 
 .secondary
@@ -19,19 +18,17 @@
 	p0 mov.f32 i1.x, uLimit.xxxx skipinv nosched
 	mov.f32 r0.x, i1.xxxx skipinv nosched
 	add.f32 i0.x, i0.1111, c0.xxxx skipinv nosched
-	pack.f32.f32 i1.x, (_k1, _k1).xxxx skipinv nosched
-	p0 mov.f32 i0.x, i1.xxxx skipinv nosched
-	mov.f32 r2.x, i0.xxxx skipinv nosched
-	add.f32 i0.x, _u0.xxxx, c+2.yyyy s1mod=1 skipinv nosched
-	pack.f32.f32 i1.x, (c, c+2).wwww skipinv nosched
-	tst.sub.f32 p1, i0, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 skipinv u54=1
-	p1 mov.f32 i1.x, _u0.xxxx skipinv nosched
-	add.f32 i0.x, r2.xxxx, c4.xxxx skipinv nosched
-	pack.f32.f32 i2.x, (r2, r2).xxxx skipinv nosched
-	p1 mov.f32 i2.x, i0.xxxx skipinv nosched
-	mad2.f32 i0.x, i2.xxxx, _k2.xxxx, _k2.xxxx skipinv nosched
-	pack.f32.f32 i2.x, (r0, r0).xxxx skipinv nosched
-	pack.f32.f32 i2.yz, (c, c+2).yyzz skipinv nosched
-	pack.f32.f32 i2.w, (i1, #0).xxxx skipinv nosched
-	add.f32 i0.xyzw, i2.xyzw, i0.xxxx skipinv
+	p0 mov.f32 i0.x, _k1.xxxx skipinv nosched
+	add.f32 i1.x, _u0.xxxx, c+2.yyyy s1mod=1 skipinv nosched
+	pack.f32.f32 i2.x, (c, c+2).wwww skipinv nosched
+	tst.sub.f32 p1, i1, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 skipinv u54=1
+	p1 mov.f32 i2.x, _u0.xxxx skipinv nosched
+	mov.f32 r2.x, i2.xxxx skipinv nosched
+	add.f32 i2.x, i0.xxxx, c4.xxxx skipinv nosched
+	cmov.f32 i0.x, i0.xxxx test_hi s0_n=61 s2_n=62 skipinv nosched
+	mad2.f32 i0.x, i0.xxxx, _k1.yyyy, _k1.yyyy skipinv nosched
+	pack.f32.f32 i1.x, (r0, r0).xxxx skipinv nosched
+	pack.f32.f32 i1.yz, (c, c+2).yyzz skipinv nosched
+	pack.f32.f32 i1.w, (r2, r2).xxxx skipinv nosched
+	add.f32 i0.xyzw, i1.xyzw, i0.xxxx skipinv
 	pack.f16.f32 out.xyzw, (i0, #0).xyzw skipinv

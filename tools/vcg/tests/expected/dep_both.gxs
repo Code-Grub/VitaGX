@@ -5,14 +5,13 @@
 .sampler t1
 .sampler t2 dependent
 .sampler t3 dependent
-.literal _k0 0.600000024 0
-.literal _k1 0.200000003 0
+.literal _k0 0.600000024 0.200000003
 .literal _k2 0.0500000007 0
 .input iterate=texcoord0 comps=2 name=uv fetch=texcoord0 sampler=t1 format=f32 texel=_texel0
 
 .primary
 	phas imm wait_cond=7
-	mad2.f32 r0.xy, uv.xyzw, _k0.xxxx, _k1.xxxx
+	mad2.f32 r0.xy, uv.xyzw, _k0.xxxx, _k0.yyyy
 	smp2d.f32 r0, r0, t2, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched
