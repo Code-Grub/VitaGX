@@ -1,0 +1,9 @@
+// vcg M4 test pack: acos and asin from -1.2 to 1.2 (past 1 counts as 1),
+// cos(acos(x)) - x times u.y, and a dot product with an axis.
+float4 main(float2 uv : TEXCOORD0, float4 c : COLOR, uniform float4 u) : COLOR
+{
+	float x = (uv.x - 0.5) * u.x;
+	float a = acos(x);
+	float e = cos(a) - clamp(x, -1.0, 1.0);
+	return float4(a * u.z, asin(x) * u.z + 0.5, e * u.y + 0.5, dot(float3(c.xy, uv.y), float3(0.0, 0.0, 1.0)));
+}

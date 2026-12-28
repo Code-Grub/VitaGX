@@ -41,7 +41,7 @@ shipped next to it.
 
 ```sh
 gxptool disasm FILE.gxp > FILE.gxasm   # program as assembler text
-gxptool asm FILE.gxasm OUT.gxp         # text back to a GXP file (refuses the run 6 gap; --allow-sched-hazard; always refuses a phase entry that isn't a phas)
+gxptool asm FILE.gxasm OUT.gxp         # text back to a GXP file (refuses the run 6 gap; --allow-sched-hazard; always refuses a phase entry that isn't a phas, and a `br` out of the program)
 gxptool textcheck FILE.gxp...          # disasm, asm, compare bytes
 gxptool dump FILE.gxp                  # layout listing with field notes
 gxptool roundtrip FILE.gxp...          # parse, lay out again, compare bytes
@@ -463,7 +463,7 @@ Nothing it doesn't model is guessed.
 | `mad2.f16 dest.xz` | writes four halves; sources outside `i0`-`i3` are halves too | the end of Jazz2's blur on Sony's compiler |
 | `frc.f32 dest, src1, src2` | src1 - floor(src2); the fraction when both are the same | `floor` in Jazz2's palette lookups on Sony's compiler |
 | `cmov.f32 dest, src1 test_hi` | each lane is src1 where that lane of src0 is negative, else src2; src2 is read with src1's swizzle. Only src0 in `i0`-`i3`, and src2 a constant or in `i0`-`i3` | `step` on vectors in Jazz2 on Sony's compiler |
-| `br +N`, with or without a guard | jumps N instructions ahead; i registers don't survive it (a hazard); backwards is refused | Jazz2's combat_f on Sony's compiler |
+| `br +N`, with or without a guard | jumps N instructions ahead; i registers don't survive it (a hazard); backwards is refused, and so is landing behind the last instruction (`asm` refuses that too) | Jazz2's combat_f on Sony's compiler |
 | `smp2d.f32`/`.f16 rD, rC, sampler, #0` | a dependent texture read at the two f32 words of `rC`, 4 f32 words or 4 halves into `rD`; i registers don't survive it (a hazard) | Sony's sharp_bilinear_simple_f |
 
 **Errors it reports instead of computing a result**

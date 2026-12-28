@@ -1,0 +1,6 @@
+// asin and acos on their own: a root and a polynomial, not an atan2
+float4 main(float4 v : TEXCOORD0) : COLOR
+{
+	float2 in_range = frac(v.xy) * 2.0 - 1.0;
+	return float4(acos(in_range.x), asin(in_range.y), acos(v.z), asin(v.w) + acos(0.5));
+}
