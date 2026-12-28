@@ -43,13 +43,12 @@
 	add.f32 i0.x, r0.xxxx, i0.xxxx skipinv nosched
 	pack.f32.f32 i1.xy, (r0, r2).yzzz skipinv nosched
 	add.f32 i1.xy, v.wzzz, i1.xyzw skipinv nosched
-	add.f32 i0.y, v.xxxx, v.yyyy s1mod=1 skipinv nosched
-	add.f32 i0.z, i0.2222, c0.xxxx skipinv nosched
-	tst.sub.f32 p0, i0, c0 dest_ext s2vscomp sign_test=1 zero_test=2 crcomb_and chan_cc=1 dest_bank=1 skipinv u54=1
-	p0 mov.f32 i0.z, _k0.xxxx skipinv nosched
-	pack.f32.f32 i2.x, (i0, #0).xxxx skipinv nosched
-	pack.f32.f32 i2.yz, (i1, #0).xxyy skipinv nosched
-	pack.f32.f32 i2.w, (r0, r2).wwww skipinv nosched
-	add.f32 i0.xyzw, i2.xyzw, i0.zzzz skipinv nosched
+	add.f32 i2.x, v.xxxx, v.yyyy s1mod=1 skipinv nosched
+	add.f32 i2.y, i2.2222, c0.xxxx skipinv nosched
+	tst.sub.f32 p0, i2, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 skipinv u54=1
+	p0 mov.f32 i2.y, _k0.xxxx skipinv nosched
+	pack.f32.f32 i0.yz, (i1, #0).xxyy skipinv nosched
+	pack.f32.f32 i0.w, (r0, r2).wwww skipinv nosched
+	add.f32 i0.xyzw, i0.xyzw, i2.yyyy skipinv nosched
 	add.f32 i1.x, _k0.yyyy, v.xxxx s1mod=1 skipinv
 	add.f16 out.xyzw, i0.xyzw, i1.xxxx skipinv

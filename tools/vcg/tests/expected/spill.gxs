@@ -28,4 +28,4 @@
 	add.f32 i0.xyzw, r4.xyzw, i0.xyzw skipinv nosched
 	add.f32 i0.xyzw, r8.xyzw, i0.xyzw skipinv nosched
 	pack.f32.f32 i1.xyzw, (r12, r14).xyzw skipinv
-	add.f16 out.xyzw, i0.xyzw, i1.xyzw skipinv
+	add.f16 out.xyzw, i1.xyzw, i0.xyzw skipinv

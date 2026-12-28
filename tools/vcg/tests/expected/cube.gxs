@@ -11,7 +11,6 @@
 	phas imm wait_cond=7
 	smp3d.f32 r0, d, uSky, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
-	nop nosched
 	pack.f32.f32 i0.xyz, (n, n+2).xyzz nosched
 	dp3.f32 i0.x, i0.xyz, i0.xyzz rpt_mode=3 nosched
 	rsq.f32.f32 i0.x, i0.x nosched
@@ -35,7 +34,6 @@
 	mov.f32 r4.x, i0.xxxx
 	smp3d.f32 r0, r0, uSky, r4 lod_mode=2
 	spec u58_55=2 category=2 u51_0=0x80000000000
-	nop nosched
 	mul.f32 i0.xyz, d.xyzz, c4.xxxx nosched
 	mov.f32 r4.xy, i0.xyzw nosched
 	mov.f32 r6.x, i0.zzzz nosched
@@ -43,7 +41,6 @@
 	mov.f32 r12.x, i0.xxxx
 	smp3d.f32 r4, r4, uSky, r12 lod_mode=1
 	spec u58_55=2 category=2 u51_0=0x80000000000
-	nop nosched
 	pack.f32.f32 i0.xyzw, (r0, r2).xyzw skipinv nosched
 	add.f32 i0.xyzw, r4.xyzw, i0.xyzw skipinv nosched
 	add.f32 i0.xyzw, r8.xyzw, i0.xyzw skipinv nosched

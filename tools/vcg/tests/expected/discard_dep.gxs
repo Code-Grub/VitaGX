@@ -25,7 +25,6 @@
 	add.f32 r4.x, uLimit.xxxx, r2.yyyy s1mod=1
 	smp2d.f32 r6, r0, uMask, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
-	nop nosched
 	pack.f32.f32 i0.xyzw, (r6, r8).xyzw skipinv nosched
 	mul.f32 i0.xyzw, _k0.yyyy, i0.xyzw skipinv nosched
 	pack.f32.f32 i1.xyzw, (r0, r2).xyzw skipinv nosched

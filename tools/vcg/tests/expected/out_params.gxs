@@ -29,6 +29,5 @@
 	mad2.f32 i0.x, i0.xxxx, _k1.yyyy, _k1.yyyy skipinv nosched
 	pack.f32.f32 i1.x, (r0, r0).xxxx skipinv nosched
 	pack.f32.f32 i1.yz, (c, c+2).yyzz skipinv nosched
-	pack.f32.f32 i1.w, (r2, r2).xxxx skipinv nosched
-	add.f32 i0.xyzw, i1.xyzw, i0.xxxx skipinv
-	pack.f16.f32 out.xyzw, (i0, #0).xyzw skipinv
+	pack.f32.f32 i1.w, (r2, r2).xxxx skipinv
+	add.f16 out.xyzw, i1.xyzw, i0.xxxx skipinv

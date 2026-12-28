@@ -249,7 +249,6 @@
 	mad2.f32 r4.xy, q.xyzw, _k8.xxxx, i0.xxxx syncstart
 	smp2d.f32 r4, r4, uTex, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
-	nop nosched
 	pack.f32.f32 i0.x, (r24, r26).yyyy nosched
 	mov.f32 r28.x, i0.xxxx nosched
 	mov.f32 r28.x, r28.xxxx nosched syncstart

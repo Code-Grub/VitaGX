@@ -210,7 +210,7 @@ typedef struct {
 	const vcg_unit *u;
 	base *b;
 	int maxb, maxops, maxc; /* room in b, ops and cn */
-	int *tables[34];        /* see table() */
+	int *tables[35];        /* see table() */
 	int nb;
 	sampler smp[16];
 	int nsmp;
@@ -3817,18 +3817,126 @@ static void fold_floors(void)
 	}
 }
 
-/* Pixel shaders: a vector put together from single values. Those used only
- * there are worked out in their lane of it, which saves moving them. */
-static void gather(void)
+/* v.x * k + v.y * l + v.z * m written out, with uniforms or constants from one
+ * place: a dot product. It needs v in an internal register, and with that is
+ * one instruction less (Sony: a pack and a dp3 for a color's brightness). */
+static void fold_dots(void)
 {
-	int *uses = table(26), *by = table(27), nops = G.nops;
+	int *uses = table(26), *by = table(27), *defs = table(34);
 	CLEAR(uses);
 	CLEAR(by);
-	for (int i = 0; i < nops; i++) {
+	CLEAR(defs);
+	for (int i = 0; i < G.nops; i++) {
 		const irop *o = &G.ops[i];
 		if (!o->live)
 			continue;
-		by[o->dst] = i + 1;
+		if (o->dst >= 0) {
+			by[o->dst] = i + 1;
+			defs[o->dst]++;
+		}
+		for (int k = 0; k < 3; k++)
+			for (int j = 0; j < o->s[k].n && o->s[k].ty != TY_BOOL; j++)
+				if (o->s[k].c[j].base >= 0)
+					uses[o->s[k].c[j].base]++;
+	}
+	for (int i = 0; i < G.ncn; i++)
+		if (G.cn[i].kind == C_LEAF && G.cn[i].d.base >= 0)
+			uses[G.cn[i].d.base] += 100;
+	for (int i = G.nops - 1; i >= 0; i--) {
+		comp v[4], k[4];
+		int n = 0, at = i, chain[4], done = 0;
+		while (n < 4) {
+			const irop *o = &G.ops[at];
+			if (!o->live || (o->op != O_MAD && o->op != O_MUL) || o->mask != 1 || o->neg2 || o->abs[0] || o->abs[1] || o->abs[2] ||
+			    G.b[o->dst].kind != B_TEMP || defs[o->dst] != 1)
+				break;
+			/* the factor that differs from pixel to pixel first */
+			comp x = o->s[0].c[0], y = o->s[1].c[0];
+			if (x.base < 0 || G.b[x.base].kind == B_UNIFORM || G.b[x.base].kind == B_LITERAL) {
+				comp t = x;
+				x = y;
+				y = t;
+			}
+			if (x.base < 0 || (G.b[x.base].kind != B_TEMP && G.b[x.base].kind != B_INPUT && G.b[x.base].kind != B_TEXEL && G.b[x.base].kind != B_DTEX) ||
+			    defs[x.base] > 1 || (y.base >= 0 && G.b[y.base].kind != B_UNIFORM && G.b[y.base].kind != B_LITERAL) ||
+			    (o->neg && y.base >= 0))
+				break;
+			if (o->neg)
+				y.k = -y.k;
+			int ok = n == 0 || (x.base == v[0].base && y.base == k[0].base);
+			for (int j = 0; j < n; j++)
+				ok &= v[j].ch != x.ch;
+			if (!ok)
+				break;
+			chain[n] = at;
+			v[n] = x;
+			k[n++] = y;
+			if (o->op == O_MUL) {
+				done = 1;
+				break;
+			}
+			int c = o->s[2].c[0].base;
+			if (c < 0 || G.b[c].kind != B_TEMP || G.b[c].n != 1 || uses[c] != 1 || !by[c])
+				break;
+			at = by[c] - 1;
+		}
+		if (!done || n < 3)
+			continue;
+		irop *o = &G.ops[i];
+		o->op = O_DP;
+		o->neg = 0;
+		o->s[0].n = o->s[1].n = n;
+		o->s[2].n = 0;
+		for (int j = 0, l = 0; j < 4; j++) /* in the order of v's lanes */
+			for (int q = 0; q < n; q++)
+				if (v[q].ch == j) {
+					o->s[0].c[l] = v[q];
+					o->s[1].c[l++] = k[q];
+				}
+		for (int q = 1; q < n; q++)
+			G.ops[chain[q]].live = 0;
+	}
+}
+
+static void insert_op(int at, int op, int dst, unsigned mask, const val *v, int jump, vcg_loc loc)
+{
+	memmove(&G.ops[at + 1], &G.ops[at], sizeof(irop) * (size_t)(G.nops++ - at));
+	irop *o = &G.ops[at];
+	memset(o, 0, sizeof(*o));
+	o->op = op;
+	o->dst = dst;
+	o->mask = mask;
+	o->s[0] = *v;
+	o->live = 1;
+	o->jump = jump;
+	o->vout = -1;
+	o->loc = loc;
+}
+
+/* can what op writes go to other lanes, or fewer? */
+static int any_lane(int op, int one)
+{
+	return op == O_MUL || op == O_ADD || op == O_MIN || op == O_MAX || op == O_MAD || op == O_FRC ||
+	       (one && (op == O_DP || op == O_RCP || op == O_RSQ || op == O_EXP || op == O_LOG || op == O_LOGA));
+}
+
+/* Pixel shaders: a vector put together from several values. Those used only
+ * there are worked out in their lanes of it, and only the others have to be
+ * moved in (Sony: mov.f32 i1.w, pa6.yyyy; min.f32 i1.x, ...; then i1.xxxw). */
+static void gather(void)
+{
+	int *uses = table(26), *by = table(27), *defs = table(34);
+	CLEAR(uses);
+	CLEAR(by);
+	CLEAR(defs);
+	for (int i = 0; i < G.nops; i++) {
+		const irop *o = &G.ops[i];
+		if (!o->live)
+			continue;
+		if (o->dst >= 0) {
+			by[o->dst] = i + 1;
+			defs[o->dst]++;
+		}
 		for (int k = 0; k < 3; k++)
 			for (int j = 0; j < o->s[k].n && o->s[k].ty != TY_BOOL; j++)
 				if (o->s[k].c[j].base >= 0)
@@ -3841,53 +3949,88 @@ static void gather(void)
 		for (int j = 0; j < G.roots[r].n; j++)
 			if (G.roots[r].c[j].base >= 0)
 				uses[G.roots[r].c[j].base]++;
-	for (int i = 0; i <= nops; i++)
-		for (int k = 0; k < (i < nops ? 3 : G.nroots); k++) {
-			val *v = i < nops ? &G.ops[i].s[k] : &G.roots[k];
-			unsigned full = (1u << v->n) - 1;
-			if ((i < nops && !G.ops[i].live) || v->ty == TY_BOOL || v->n < 2 || one_base(v, full) >= 0)
+	for (int i = 0; i <= G.nops; i++)
+		for (int k = 0; k < (i < G.nops ? 3 : G.nroots); k++) {
+			val *v = i < G.nops ? &G.ops[i].s[k] : &G.roots[k];
+			if ((i < G.nops && !G.ops[i].live) || v->ty == TY_BOOL || v->n < 2 || one_base(v, (1u << v->n) - 1) >= 0)
 				continue;
-			int found[4] = { 0 }, nf = 0, last = -1;
+			int home[4], values = 0, others = 0, hard = 0, first = G.nops, last = 0; /* the lane that holds it, -1: moved in */
 			for (int j = 0; j < v->n; j++) {
-				int b = v->c[j].base;
-				if (b < 0 || G.b[b].kind != B_TEMP || G.b[b].n != 1 || uses[b] != 1 || !by[b])
+				int b = v->c[j].base, here = 0, straight = 1;
+				home[j] = -1;
+				for (int l = 0; l < v->n; l++)
+					if (v->c[l].base == b) {
+						here++;
+						straight &= v->c[l].ch == l;
+					}
+				int one = b >= 0 && G.b[b].n == 1;
+				if (b < 0 || G.b[b].kind != B_TEMP || uses[b] != here || defs[b] != 1 || (!one && !straight) ||
+				    !any_lane(G.ops[by[b] - 1].op, one) || G.ops[by[b] - 1].jump) {
+					others++;
+					hard += b >= 0 || !special_char(v->c[j].k); /* 0, 1, 2 and 0.5 fit in a swizzle */
 					continue;
-				int op = G.ops[by[b] - 1].op;
-				if (op != O_MUL && op != O_ADD && op != O_MIN && op != O_MAX && op != O_MAD && op != O_DP && op != O_FRC &&
-				    op != O_RCP && op != O_RSQ && op != O_EXP && op != O_LOG && op != O_LOGA)
-					continue;
-				found[j] = by[b];
-				nf++;
-				last = by[b] > last ? by[b] : last;
+				}
+				home[j] = j;
+				for (int l = 0; l < j && one; l++)
+					if (v->c[l].base == b && home[j] == j)
+						home[j] = home[l];
+				for (int l = 0; l < j; l++)
+					here -= v->c[l].base == b;
+				int seen = 0;
+				for (int l = 0; l < j; l++)
+					seen |= v->c[l].base == b;
+				values += !seen;
+				first = by[b] - 1 < first ? by[b] - 1 : first;
+				last = by[b] - 1 > last ? by[b] - 1 : last;
 			}
-			/* worth it when nothing else has to be moved in, or two are there;
-			 * not across a texture read, where it would be kept for long */
-			int others = 0, first = last;
-			for (int j = 0; j < v->n; j++) {
-				others += !found[j];
-				first = found[j] && found[j] < first ? found[j] : first;
-			}
-			if (nf < 2 || others)
+			/* a copy, a choice or a coordinate gets them moved there at once */
+			int op = i < G.nops ? G.ops[i].op : -1, moves = op == O_MOV || op == O_SEL || op == O_SMP;
+			if (!values || (values < 2 && (moves || !hard)) || G.nops + 5 > G.maxops)
 				continue;
+			/* not across a texture read, where it would be kept for long */
 			int across = 0;
-			for (int j = first; j < last; j++)
+			for (int j = first; j < (others ? i : last); j++)
 				across |= G.ops[j].live && G.ops[j].op == O_SMP;
 			if (across)
 				continue;
-			int t = new_base(B_TEMP, v->n, NULL, i < nops ? G.ops[i].loc : G.ops[last - 1].loc);
+			vcg_loc loc = i < G.nops ? G.ops[i].loc : G.ops[last].loc;
+			int t = new_base(B_TEMP, v->n, NULL, loc);
 			G.b[t].used = 1;
-			for (int j = 0; j < v->n; j++) {
-				irop *o = &G.ops[found[j] - 1];
-				by[o->dst] = 0;
+			const val was = *v;
+			for (int j = 0; j < v->n; j++)
+				v->c[j] = (comp){ t, home[j] < 0 ? j : home[j], 0, 0 };
+			for (int j = 0; j < was.n; j++) {
+				int b = was.c[j].base, one = b >= 0 && G.b[b].n == 1;
+				if (home[j] != j)
+					continue;
+				irop *o = &G.ops[by[b] - 1];
+				if (o->dst != t)
+					o->mask = 0;
 				o->dst = t;
-				o->mask = 1u << j;
-				for (int q = 0; q < 3 && o->op != O_DP; q++)
+				o->mask |= 1u << j;
+				for (int q = 0; q < 3 && one && o->op != O_DP; q++)
 					if (o->s[q].n) {
 						o->s[q].c[j] = o->s[q].c[0];
 						o->s[q].n = o->s[q].n <= j ? j + 1 : o->s[q].n;
 					}
-				v->c[j] = (comp){ t, j, 0, 0 };
 			}
+			/* the others: one move for each value they are from */
+			int jump = i < G.nops ? G.ops[i].jump : 0, added = 0;
+			for (int j = 0; j < was.n; j++) {
+				unsigned m = 0;
+				for (int l = 0; l < was.n; l++)
+					if (home[l] < 0 && was.c[l].base == was.c[j].base) {
+						if (l < j)
+							break;
+						m |= 1u << l;
+					}
+				if (home[j] < 0 && m)
+					insert_op(i + added++, O_MOV, t, m, &was, jump, loc);
+			}
+			for (int b = 0; b < G.nb && added; b++)
+				if (by[b] > i)
+					by[b] += added;
+			i += added;
 		}
 }
 
@@ -4063,21 +4206,6 @@ static int reads_of(int b)
 	for (int i = 0; i < G.ncn; i++)
 		n += G.cn[i].kind == C_LEAF && G.cn[i].d.base == b ? 100 : 0;
 	return n;
-}
-
-static void insert_op(int at, int op, int dst, unsigned mask, const val *v, int jump, vcg_loc loc)
-{
-	memmove(&G.ops[at + 1], &G.ops[at], sizeof(irop) * (size_t)(G.nops++ - at));
-	irop *o = &G.ops[at];
-	memset(o, 0, sizeof(*o));
-	o->op = op;
-	o->dst = dst;
-	o->mask = mask;
-	o->s[0] = *v;
-	o->live = 1;
-	o->jump = jump;
-	o->vout = -1;
-	o->loc = loc;
 }
 
 /* An O_SEL with a side in a block goes away: its result gets the other side's
@@ -4625,18 +4753,45 @@ static int is_pa(const val *v, unsigned m)
 
 static int out_candidate = -1; /* index into G.ops of the op that may write the output as f16 */
 
+/* the one base v's lanes over m read besides constants; -1 none, -2 several */
+static int only_base(const val *v, unsigned m)
+{
+	int b = -1;
+	for (int l = 0; l < v->n; l++)
+		if ((m >> l & 1) && v->c[l].base >= 0) {
+			if (b >= 0 && v->c[l].base != b)
+				return -2;
+			b = v->c[l].base;
+		}
+	return b;
+}
+
+/* an operand of the op that writes the output: in an internal register, or
+ * moved there, which takes no more than writing the output on its own */
+static int f16_operand(const val *v, unsigned m)
+{
+	int b = only_base(v, m);
+	return b == -2 || (b >= 0 && (G.b[b].kind == B_TEMP || G.b[b].kind == B_INPUT || G.b[b].kind == B_TEXEL || is_rbase(b)));
+}
+
 static void legal_bin(const irop *o, int idx)
 {
 	val a = o->s[0], b = o->s[1];
 	unsigned m = o->mask;
 	if (idx == out_candidate && !o->abs[0]) {
 		/* Sony: the last op writes the f16 output itself when both sources
-		 * can sit in internal registers (SDL texture_f: two packs, mul.f16). */
-		int ok = (is_temp_val(&a, m) || is_pa(&a, m)) && (is_temp_val(&b, m) || is_pa(&b, m));
-		if (ok) {
+		 * can sit in internal registers (SDL texture_f: two packs, mul.f16).
+		 * An operand that has to be moved there anyway costs nothing more. */
+		if (f16_operand(&a, m) && f16_operand(&b, m)) {
+			if (!(is_temp_val(&b, m) && table_swz(&b, m, 16) >= 0) && is_temp_val(&a, m) && table_swz(&a, m, 16) >= 0) {
+				val t = a;
+				a = b;
+				b = t;
+			}
 			if (!is_temp_val(&b, m) || table_swz(&b, m, 16) < 0)
 				b = materialize(b, m, o->loc);
-			if (!is_temp_val(&a, m))
+			int t = only_base(&a, m);
+			if (t < 0 || G.b[t].kind != B_TEMP || !src1_ok(&a, m, o->loc))
 				a = materialize(a, m, o->loc);
 			irop *e = emit_op(o->op, -1, m, o->loc);
 			e->s[0] = a;
@@ -7404,11 +7559,12 @@ static void flush_segment(sbuf *s, const char *leader, pline *L, int n)
 	/* nosched on an instruction keeps the thread from being descheduled
 	 * after the instruction that follows it (Sony's code only makes sense
 	 * that way), and internal registers don't survive a deschedule
-	 * (hardware run 6: test 12 showed values from other pixels). phas and
-	 * spec can't carry the flag, so when the first instruction leaves a value
+	 * (hardware run 6: test 12 showed values from other pixels). spec has the
+	 * flag in our form of it, as Sony's before a write to i0-i3. phas can't
+	 * carry it, so when the first instruction leaves a value
 	 * in i0-i3 for the next one, a nop nosched goes in front of it, as Sony's
 	 * compiler does (vita2d texture_tint_f, SDL texture_f, FXAA). */
-	if (n >= 2 && L[0].writes_i)
+	if (n >= 2 && L[0].writes_i && !(leader && !strncmp(leader, "spec", 4)))
 		sb(s, "\tnop nosched\n");
 	for (int i = 0; i < n; i++) {
 		/* Sony: skipinv on every instruction, nosched on all but the last
@@ -7866,6 +8022,8 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 	fold_ops();
 	dead_code();
 	fold_floors();
+	dead_code();
+	fold_dots();
 	dead_code();
 
 	/* return tex2D(...) of the first fetch, nothing else: fetch as f16

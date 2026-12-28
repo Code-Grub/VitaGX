@@ -90,7 +90,6 @@
 	mad2.f32 r10.xy, i0.xyzw, i1.xxxx, r6.xyzw skipinv
 	mad2.f32 r12.x, i0.zzzz, i1.xxxx, r8.xxxx skipinv
 	nop nosched
-	mad2.f32 i0.x, r0.xxxx, _k7.xxxx, r4.xxxx skipinv nosched
-	pack.f32.f32 i1.xyz, (r10, r12).xyzz skipinv nosched
-	pack.f32.f32 i1.w, (i0, #0).xxxx skipinv
-	pack.f16.f32 out.xyzw, (i1, #0).xyzw skipinv
+	mad2.f32 i0.w, r0.xxxx, _k7.xxxx, r4.xxxx skipinv nosched
+	pack.f32.f32 i0.xyz, (r10, r12).xyzz skipinv
+	pack.f16.f32 out.xyzw, (i0, #0).xyzw skipinv
