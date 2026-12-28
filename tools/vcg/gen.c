@@ -3755,6 +3755,13 @@ static int same_for_draw(int h)
 	return same_for_draw(c->a) && same_for_draw(c->b);
 }
 
+/* the tests it takes */
+static int leaves(int h)
+{
+	const cond *c = &G.cn[h];
+	return c->kind == C_AND || c->kind == C_OR ? leaves(c->a) + leaves(c->b) : 1;
+}
+
 static void cond_reads(int h, char *read)
 {
 	const cond *c = &G.cn[h];
@@ -3798,7 +3805,7 @@ static int jump_block(int h, int side, int at, char *in, char *read, int *first,
 	for (int i = 0; i < G.nops; i++) {
 		const irop *o = &G.ops[i];
 		in[i] = o->live && !o->jump && o->dst >= 0 && o->op != O_SMP && o->op != O_LDR && o->op != O_IDX &&
-		        o->op != O_DSX && o->op != O_DSY && !(o->op == O_SEL && one_cond(o) == h);
+		        o->op != O_DSX && o->op != O_DSY && !(o->op == O_SEL && (o->form || one_cond(o) == h));
 		if (o->live && o->dst >= 0) {
 			if (first[o->dst] < 0)
 				first[o->dst] = i;
@@ -3858,7 +3865,7 @@ static int jump_block(int h, int side, int at, char *in, char *read, int *first,
 			n += ok;
 		}
 	}
-	if (n < (same_for_draw(h) ? JUMP_MIN : JUMP_MIN_PIXEL))
+	if (n < (same_for_draw(h) ? JUMP_MIN : JUMP_MIN_PIXEL + 2 * leaves(h)))
 		return 0;
 	int w = 0;
 	for (int i = 0; i < at; i++)
@@ -3895,23 +3902,28 @@ static void find_jumps(void)
 	char *in = vcg_alloc((size_t)G.nops), *read = vcg_alloc(2 * (size_t)G.nb);
 	int *first = vcg_alloc(sizeof(int) * (size_t)G.nb), *last = vcg_alloc(sizeof(int) * (size_t)G.nb);
 	irop *tmp = vcg_alloc(sizeof(irop) * (size_t)G.nops);
-	for (int i = 0; i < G.nops; i++) {
-		const irop *o = &G.ops[i];
-		int h = o->live && o->op == O_SEL && !o->jump ? one_cond(o) : -1, seen = 0;
-		if (h < 0)
-			continue;
-		for (int k = 0; k < nt; k++)
-			seen |= tried[k] == h;
-		if (seen || nt == 64)
-			continue;
-		tried[nt++] = h;
-		for (int side = 0; side < 2 && G.njumps < 32; side++) {
-			int at = 0;
-			while (!(G.ops[at].live && G.ops[at].op == O_SEL && !G.ops[at].jump && one_cond(&G.ops[at]) == h))
-				at++;
-			(void)jump_block(h, side, at, in, read, first, last, tmp);
+	/* conditions that are the same for the whole draw first, as those jumps
+	 * always pay; of nested ifs the outer one first (its O_SEL is the last),
+	 * which leaves out the most. A block doesn't hold another. */
+	for (int pixel = 0; pixel < 2; pixel++)
+		for (int i = G.nops - 1; i >= 0; i--) {
+			const irop *o = &G.ops[i];
+			int h = o->live && o->op == O_SEL && !o->jump ? one_cond(o) : -1, seen = 0;
+			if (h < 0 || same_for_draw(h) == pixel)
+				continue;
+			for (int k = 0; k < nt; k++)
+				seen |= tried[k] == h;
+			if (seen || nt == 64)
+				continue;
+			tried[nt++] = h;
+			for (int side = 0; side < 2 && G.njumps < 32; side++) {
+				int at = 0;
+				while (!(G.ops[at].live && G.ops[at].op == O_SEL && !G.ops[at].jump && one_cond(&G.ops[at]) == h))
+					at++;
+				(void)jump_block(h, side, at, in, read, first, last, tmp);
+			}
+			i = G.nops; /* they moved */
 		}
-	}
 }
 
 static void fuse_mad(void)
