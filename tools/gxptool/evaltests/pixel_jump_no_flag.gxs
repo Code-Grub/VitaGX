@@ -1,0 +1,14 @@
+; syncstart without .pixel_jumps: crashed the GPU in hardware run 102.
+.shader fragment
+.sampler uTex dependent
+.input iterate=texcoord0 comps=4 name=p
+.literal two 2
+.primary
+	phas imm wait_cond=7
+	tst.sub.f32 p0, p, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1
+	!p0 br +2
+	mul.f32 p.x, p.xxxx, two.xxxx
+	add.f32 r0.xy, p.xyzw, p.xyzw syncstart
+	smp2d.f32 r0, r0, uTex, #0
+	spec u58_55=2 category=2 u51_0=0x80000000000
+	pack.f16.f32 out.xyzw, (r0, r2).xyzw

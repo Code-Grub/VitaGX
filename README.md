@@ -185,14 +185,14 @@ limit it is not faster, and was 1% to 3% slower. All the numbers are in
 
 ## Testing
 
-A feature counts as done when it passes on a real Vita. There have been 102
+A feature counts as done when it passes on a real Vita. There have been 104
 hardware runs so far, on firmware 3.65. These suites run on your PC, with no
 Vita needed:
 
 | Suite | Tests | Checks |
 |---|---:|---|
 | `tools/vcg` | 481 | compiling, running shaders, comparing with Sony's output |
-| `tools/gxptool` | 70 | assembling, disassembling and evaluating |
+| `tools/gxptool` | 74 | assembling, disassembling and evaluating |
 | `tests/host` | 18 | drawing, batching and vgx2d on a stand-in GXM |
 
 How to run them: [testing guide](docs/testing.md) and

@@ -126,6 +126,14 @@ set_tests_properties(asm_sched_refused PROPERTIES PASS_REGULAR_EXPRESSION "put \
 # a phase entry that is not a phas crashed the GPU in hardware run 21
 add_test(NAME asm_phase_entry_refused COMMAND gxptool asm ${ET}/bad_phase_entry.gxasm ${CMAKE_CURRENT_BINARY_DIR}/bad_phase_entry.gxp)
 set_tests_properties(asm_phase_entry_refused PROPERTIES PASS_REGULAR_EXPRESSION "which is not a phas")
+# a jump per pixel before a texture read: .pixel_jumps and syncstart together,
+# as one without the other crashed the GPU in hardware runs 102 and 103
+add_test(NAME pixel_jump COMMAND gxptool eval ${ET}/pixel_jump.gxs)
+add_test(NAME asm_pixel_jump COMMAND gxptool asm ${ET}/pixel_jump.gxs ${CMAKE_CURRENT_BINARY_DIR}/pixel_jump.gxp)
+add_test(NAME asm_pixel_jump_no_flag_refused COMMAND gxptool asm ${ET}/pixel_jump_no_flag.gxs ${CMAKE_CURRENT_BINARY_DIR}/no_flag.gxp)
+add_test(NAME asm_pixel_jump_no_sync_refused COMMAND gxptool asm ${ET}/pixel_jump_no_sync.gxs ${CMAKE_CURRENT_BINARY_DIR}/no_sync.gxp)
+set_tests_properties(asm_pixel_jump_no_flag_refused PROPERTIES PASS_REGULAR_EXPRESSION "bit 1 of program_flags is not set")
+set_tests_properties(asm_pixel_jump_no_sync_refused PROPERTIES PASS_REGULAR_EXPRESSION "needs syncstart")
 # a kill without 0x0000e000 in its control register lost every kept pixel in run 21
 add_test(NAME kill_control_build COMMAND gxptool asm ${ET}/kill_no_control.gxasm ${CMAKE_CURRENT_BINARY_DIR}/kill_no_control.gxp)
 add_test(NAME kill_control_refused COMMAND gxptool eval ${CMAKE_CURRENT_BINARY_DIR}/kill_no_control.gxp)

@@ -1,6 +1,7 @@
-// No jump that only some pixels take before a texture read, ddx or ddy: they
-// compare a pixel with its neighbors, which must be at the same place. One on
-// a uniform is fine there, and one after the last read.
+// Texture reads, ddx and ddy compare a pixel with its neighbors, which can be
+// elsewhere after a jump that only some pixels take: .pixel_jumps, and
+// syncstart on the instruction before each of them. A jump on a uniform needs
+// neither.
 uniform sampler2D uTex;
 uniform float uOn;
 float4 heavy(float4 v, float4 p)
@@ -18,12 +19,12 @@ float4 main(float4 p : TEXCOORD0, float4 q : TEXCOORD1) : COLOR
 {
 	float4 a = p.wzyx * 0.5;
 	if (dot(p.xy, p.xy) < 0.5)
-		a += heavy(q, p);
+		a += heavy(heavy(heavy(q, p), q.yzwx), p);
 	if (uOn > 0.5)
 		a = heavy(a, q);
 	float4 t = tex2D(uTex, q.xy * 1.01 + a.x * 0.01);
 	t += abs(ddx(a.y)) + abs(ddy(a.z));
 	if (p.z > q.z)
-		t = heavy(t, q) + heavy(a, p);
+		t = heavy(heavy(t, q), p) + heavy(heavy(a, p), q);
 	return t;
 }

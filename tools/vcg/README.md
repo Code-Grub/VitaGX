@@ -282,14 +282,17 @@ Most branches are decided at compile time or turned into straight-line code,
 as Sony's compiler does for small shaders. A pixel shader jumps when one side
 of an `if` or `?:` has enough operations that nothing else needs: 6 when the
 condition depends on uniforms alone, so is the same for the whole draw, and 30
-when it differs from pixel to pixel. The pixels that don't skip then take
-longer, so such a shader is compiled without those jumps too, and keeps them
-when they skip ten times what they add. There is no such jump before a
-texture read, `ddx` or `ddy`: those compare a pixel with its three neighbors,
-which must not be elsewhere in the program (hardware run 101). Those go in a block with a
-jump over it (`!p0 br +22`); of nested ifs the outer one jumps. Texture reads
-stay outside, and shaders that discard, run short of registers or keep
-uniforms in memory have no jumps. Hardware runs 90 and 96 to 97 checked both.
+when it differs from pixel to pixel. That side goes in a block with a jump
+over it (`!p0 br +22`); of nested ifs the outer one jumps. Texture reads stay
+outside, and shaders that discard, run short of registers or keep uniforms in
+memory have no jumps.
+
+After a jump that only some pixels take, neighbors can be at different places
+in the program. The GPU has a mode for that (`.pixel_jumps`), and what
+compares neighbors, a texture read, `ddx` or `ddy`, waits for them
+(`syncstart`), as in Sony's shaders. In that mode the whole program takes 15%
+to 35% longer. So such a shader is compiled without those jumps too, and keeps
+them when they pay if one pixel in three skips (hardware run 104).
 
 - **Conditions.** A comparison of two values whose result is known only
   when the shader runs becomes a condition: a test of `a - b` with a sign

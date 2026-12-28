@@ -9,6 +9,7 @@
 .literal _k6 0.5 0
 .input iterate=texcoord0 comps=4 name=p fetch=texcoord0 sampler=uTex format=f32 texel=_texel0
 .input iterate=texcoord1 comps=4 name=q
+.pixel_jumps
 
 .primary
 	phas imm wait_cond=7
