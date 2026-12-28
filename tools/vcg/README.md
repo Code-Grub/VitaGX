@@ -472,6 +472,7 @@ compiler writes:
 | `s1mod=2` and `3`, `s0abs` | `abs(x)` and `-abs(x)` |
 | `c1.yyyy` (1.0) and `c4.xxxx` (2.0) as src2 | `1 - x`, `x * 2` |
 | `mad3.f32 d, i0.111, sa0.xyz, i0.xyz g1neg` | `b - a` on three lanes with `b` a uniform or input |
+| `frc.f32 d, a, b`, which is `a - floor(b)` | `floor`, palette lookups |
 | `cmov.f32 ... test_hi`, up to four lanes | `step`, `x < y ? 1 : 0`, `a < b ? a : b` with both in internal registers |
 | Results written to `r` registers, two lanes at a time | texture coordinates, values kept across a texture read |
 

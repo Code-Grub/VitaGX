@@ -1665,7 +1665,7 @@ static int step(run *R)
 			float a, b = 0.0f;
 			if (rd_src(R, &I->s[0], I->s[0].swz[l], I->f16, 1, l, &a))
 				return -1;
-			if (I->op < OP_FRC && rd_src(R, &I->s[1], I->s[1].swz[l], I->f16, 2, l, &b))
+			if (I->op <= OP_FRC && rd_src(R, &I->s[1], I->s[1].swz[l], I->f16, 2, l, &b))
 				return -1;
 			a = I->smod[1] ? smod(a, I->smod[1]) : I->s1neg ? -a : a;
 			switch (I->op) {
@@ -1683,7 +1683,10 @@ static int step(run *R)
 				res[l] = R->pixel ? 0.0f : R->seen[I->op - OP_DSX][R->j][l] - a;
 				break;
 			case OP_MAX: res[l] = fmaxf(a, b); break;
-			default: res[l] = a - floorf(a); break;
+			/* frc of two values (Sony: frc.f32 i0.x, c0.xxxx, i0.xxxx is
+			 * -floor(i0.x), and its palette lookups subtract one floor from
+			 * another's) */
+			default: res[l] = a - floorf(b); break;
 			}
 		}
 		break;

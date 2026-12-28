@@ -131,6 +131,7 @@ typedef struct {
 /* O_SEL: lanes of s[0] where the lane's condition holds, else s[1];
  * O_RSQ, O_EXP, O_LOG: like O_RCP (one lane each, base 2 for exp and log);
  * O_LOGA: log2 of the absolute value.
+ * O_FRC: s[0] - floor(s[0]); with an s[1], s[0] - floor(s[1]) (pixel shaders).
  * O_DP: the dot product of s[0] and s[1], 2 to 4 lanes, in one lane (pixel
  * shaders).
  * O_SMP: a texture read at a computed coordinate (dst a B_DTEX base).
@@ -3698,6 +3699,122 @@ static void fold_ops(void)
 	}
 }
 
+/* floor(x) is x - frac(x), two instructions. The GPU's frc takes two values
+ * and gives a - floor(b): one for b - floor(x), and one for -floor(x), which
+ * the instructions that use it can take with the other sign. */
+static void fold_floors(void)
+{
+	int *uses = table(26), *by = table(27);
+	CLEAR(uses);
+	CLEAR(by);
+	for (int i = 0; i < G.nops; i++) {
+		const irop *o = &G.ops[i];
+		if (!o->live)
+			continue;
+		by[o->dst] = i + 1;
+		for (int k = 0; k < 3; k++)
+			for (int j = 0; j < o->s[k].n && o->s[k].ty != TY_BOOL; j++)
+				if (o->s[k].c[j].base >= 0)
+					uses[o->s[k].c[j].base]++;
+	}
+	for (int i = 0; i < G.ncn; i++)
+		if (G.cn[i].kind == C_LEAF && G.cn[i].d.base >= 0)
+			uses[G.cn[i].d.base] += 1000;
+	for (int r = 0; r < G.nroots; r++)
+		for (int j = 0; j < G.roots[r].n; j++)
+			if (G.roots[r].c[j].base >= 0)
+				uses[G.roots[r].c[j].base] += 1000;
+	for (int i = 0; i < G.nops; i++) {
+		irop *a = &G.ops[i];
+		if (!a->live || a->op != O_ADD || !a->neg || a->abs[0] || G.b[a->dst].kind != B_TEMP)
+			continue;
+		int t = one_base(&a->s[0], a->mask);
+		if (t < 0 || G.b[t].kind != B_TEMP || !by[t] || uses[t] != a->s[0].n)
+			continue;
+		irop *f = &G.ops[by[t] - 1];
+		if (f->op != O_FRC || f->s[1].n || !f->live)
+			continue;
+		/* the same x in both, lane by lane */
+		int ok = 1;
+		for (int l = 0; l < 4; l++)
+			if (a->mask >> l & 1)
+				ok &= same_comp(&f->s[0].c[a->s[0].c[l].ch], &a->s[1].c[l]);
+		/* everything that reads the floor can take it negated */
+		int d = a->dst, left = uses[d];
+		for (int k = i + 1; k < G.nops && ok && left > 0; k++) {
+			const irop *u = &G.ops[k];
+			if (!u->live)
+				continue;
+			int in = 0, n = 0;
+			for (int q = 0; q < 3; q++)
+				for (int j = 0; j < u->s[q].n && u->s[q].ty != TY_BOOL; j++)
+					if (u->s[q].c[j].base == d) {
+						in |= 1 << q;
+						n++;
+					}
+			if (!in)
+				continue;
+			left -= n;
+			for (int q = 0; q < 3; q++)
+				if (in >> q & 1)
+					ok &= one_base(&u->s[q], u->mask) == d && !u->abs[q] && n == u->s[q].n;
+			/* not -b - floor(x); of one source only */
+			ok &= (in & (in - 1)) == 0 && (u->op == O_MUL || u->op == O_MAD || (u->op == O_ADD && !(u->neg && in == 2)));
+			if (u->op == O_MUL && in == 2)
+				ok &= !u->abs[0];
+			if (u->op == O_ADD && !u->neg)
+				ok &= !u->abs[0] && !u->abs[1];
+		}
+		if (!ok || left)
+			continue;
+		val x = f->s[0], lanes = a->s[0];
+		for (int k = i + 1; k < G.nops; k++) {
+			irop *u = &G.ops[k];
+			int q = -1;
+			for (int j = 0; j < 3 && u->live; j++)
+				if (u->s[j].n && u->s[j].ty != TY_BOOL && one_base(&u->s[j], u->mask) == d)
+					q = j;
+			if (q < 0)
+				continue;
+			if (u->op == O_MUL) {
+				/* only the first source has a sign */
+				if (q == 1) {
+					val s = u->s[0];
+					u->s[0] = u->s[1];
+					u->s[1] = s;
+				}
+				u->neg ^= 1;
+			} else if (u->op == O_MAD) {
+				if (q == 2)
+					u->neg2 ^= 1;
+				else
+					u->neg ^= 1;
+			} else if (u->neg) { /* b - floor(x): all in the frc */
+				val s = x;
+				s.n = u->s[1].n;
+				for (int l = 0; l < s.n; l++)
+					s.c[l] = u->mask >> l & 1 ? x.c[lanes.c[u->s[0].c[l].ch].ch] : (comp){ -1, 0, 0, 0 };
+				u->op = O_FRC;
+				u->neg = 0;
+				u->s[0] = u->s[1];
+				u->s[1] = s;
+			} else { /* b + floor(x) = b - (-floor(x)) */
+				if (q == 1) {
+					val s = u->s[0];
+					u->s[0] = u->s[1];
+					u->s[1] = s;
+				}
+				u->neg = 1;
+			}
+		}
+		/* the floor itself, negated; nothing may read it any more */
+		a->op = O_FRC;
+		a->neg = 0;
+		a->s[0] = vconst(0, a->s[1].n);
+		f->live = 0;
+	}
+}
+
 /* Pixel shaders: a vector put together from single values. Those used only
  * there are worked out in their lane of it, which saves moving them. */
 static void gather(void)
@@ -4764,6 +4881,18 @@ static void legal_rcp(const irop *o)
  * pa20.xyzw); src2 must be an internal register */
 static void legal_frc(const irop *o)
 {
+	if (o->s[1].n) {
+		val a = o->s[0], b = o->s[1];
+		if (!src2_ok(&b, o->mask))
+			b = materialize(b, o->mask, o->loc);
+		if (!src1_ok(&a, o->mask, o->loc))
+			a = materialize(a, o->mask, o->loc);
+		irop *e = emit_op(O_FRC, o->dst, o->mask, o->loc);
+		e->s[0] = a;
+		e->s[1] = b;
+		e->form = 1;
+		return;
+	}
 	val v = o->s[0];
 	char t[200];
 	if ((!is_temp_val(&v, o->mask) || table_swz(&v, o->mask, 16) < 0) &&
@@ -5627,7 +5756,7 @@ static void inst_text(char *o, size_t ol, const irop *e)
 		snprintf(o, ol, "%s.f32 %s.%s, %s, %s", e->op == O_DSX ? "dsx" : "dsy", d, m, s1, s1);
 		return;
 	}
-	if (e->op == O_FRC) {
+	if (e->op == O_FRC && !e->form) {
 		int b = one_base(&e->s[0], e->mask);
 		if (G.b[b].kind != B_TEMP) {
 			if (!pair_text(s1, sizeof(s1), &e->s[0], e->mask))
@@ -7668,6 +7797,8 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 	trim_lanes();
 	dead_code();
 	fold_ops();
+	dead_code();
+	fold_floors();
 	dead_code();
 
 	/* return tex2D(...) of the first fetch, nothing else: fetch as f16
