@@ -26,7 +26,7 @@ test means is in `docs/testing.md`.
 | Maths (vgx_math, NEON) | VGXM00001 | 18 of 18 | 23, 31, 33, 45 |
 | Speed features (batching, uniform skip) | VGXP00001 | 7 of 7 scenes | 25, 26, 31, 33, 46 |
 | Speed features with the profiler | VGXP00001 | 8 of 8 scenes | 25, 26, 31, 33 |
-| Start-up splash | VGXL00001 | 5 of 5 | 27, 31, 33, 45, 50 |
+| Start-up splash, also while loading | VGXL00001 | 9 of 9 | 27, 31, 33, 45, 50, 117 |
 | Stencil | VGXN00001 | 13 of 13 | 35, 36, 40, 44, 45, 50, 57 |
 | MSAA | VGXE00001 | 14 of 14 | 43, 44, 45, 48, 50, 57 |
 | DXT textures | VGXU00001 | 15 of 15 | 37 to 40, 44, 45, 48 |
@@ -247,3 +247,4 @@ up, each now handled in the code:
 | 114 | vcg with shorter `smoothstep` edges, divisions by a length, no moves into unread lanes, and `acos(1)` exactly 0: six Jazz2 shaders before and after, the best of four runs; two of them from before run 113 too, the best of three; the apps with vcg shaders | repeats within 4%. Before, after, Sony's, in ns a pixel: 35.5, 33.6, 36.5; 22.0, 20.8, 21.6; 99.2, 95.0, 104.8; 57.2, 55.9, 55.0; shields 31.1, 29.3, 29.0 and 34.2, 30.0, 29.4. All six together 279, 265, 276. The shields from before run 113: 35.3 to 29.4, and 37.4 to 30.1. Same apps as run 113, all pass |
 | 115 | Jazz2 with vsync off at 333, 222 and 166 MHz, once each: vcg before runs 113 and 114, vcg now, Sony's compiler | 18.7, 20.0, 18.3 ms a frame before; 18.8, 19.9, 18.2 now; Sony's 18.2, 20.1, 18.2. No change that one run can show, likely because the shortened shaders draw little in these scenes (not measured). The new vcg takes 3% more, 1% less and the same as Sony's |
 | 116 | the 0.5.1 build: every test app (21), the ports pack with the new shader forms | all pass, ports shaders 91 of 91 |
+| 117 | the splash with a load behind it (`vgxSplashLoad`): sums, file reads and 64 textures of 256x256, without a splash and with it; a quick load that fails; the splash as before; the cube demo | all pass. The load took 2.50 s without the splash and 3.04 with it, set-up and fade included; 175 frames, the slowest 16.8 ms; all textures right. The failed load's result came back |

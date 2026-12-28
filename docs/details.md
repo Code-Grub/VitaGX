@@ -455,8 +455,46 @@ vgxSplashRun(&sp);
 
 `vgxSplashParams` sets the length, the style (`VGX_SPLASH_SPIN`, the default,
 keeps turning; `VGX_SPLASH_SETTLE` spins in and stops facing you), the skip
-buttons, the background color and a per-frame callback for loading work. The
-mesh is made offline from the logo by `tools/splash/logo2mesh.py`.
+buttons, the background color and a per-frame callback. The mesh is made
+offline from the logo by `tools/splash/logo2mesh.py`.
+
+### In place of a black screen while loading
+
+`vgxSplashLoad` shows the logo for as long as your game takes to load. Your
+load function runs on a thread of its own, so the logo keeps moving, and it
+fades out a quarter of a second after the load is done.
+
+```c
+static int make_texture(void *arg)      /* runs on the main thread */
+{
+	Image *im = arg;
+	int err = vgxTextureInit(&im->tex, im->w, im->h,
+	                         SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, VGX_TEX_LINEAR, VGX_MEM_VRAM);
+	return err < 0 ? err : vgxTextureUpload(&im->tex, im->texels, 0);
+}
+
+static int load_game(void *user)        /* runs on its own thread */
+{
+	Game *g = user;
+	if (read_png("app0:title.png", &g->title) < 0)
+		return -1;
+	return vgxSplashCall(make_texture, &g->title);
+}
+
+int err = vgxSplashLoad(NULL, load_game, &game);
+```
+
+- **vgx is for one thread.** Read and unpack files in the load function, and
+  hand everything that calls vgx to `vgxSplashCall`. It runs between two
+  frames of the logo. One long call makes the logo stand still for that time.
+- **Your load always runs, once,** and `vgxSplashLoad` returns what it
+  returned. Without memory for the splash it runs without one.
+- `seconds` is the least time the logo is shown, 1.5 if you pass NULL. The
+  skip buttons only end what is left of it once the load is done.
+- The load function has 256 KiB of stack.
+
+On a real Vita a load of 2.5 seconds took 3.0 with the logo, fade included,
+and no frame of it took longer than 16.8 ms.
 
 ## Minimal use
 

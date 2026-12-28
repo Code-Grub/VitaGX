@@ -10,6 +10,7 @@
 #include <string.h>
 #include <psp2/ctrl.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
 
 #include "vgx_internal.h"
 #include "vgx_splash.h"
@@ -150,6 +151,114 @@ static void restore_state(void)
 	vgxSetBlendMode(VGX_BLEND_NONE);
 }
 
+/* ---- the game's load, on a thread of its own ----------------------------- */
+
+#define LOAD_STACK  0x40000
+#define LOAD_PRIO   (0x10000100 + 10) /* below a main thread */
+#define CALLS_US    10000 /* after each frame for vgxSplashCall */
+#define FADE_END    0.25f /* vgxSplashPoseLoading's */
+
+typedef struct Loader {
+	int (*load)(void *user);
+	void *user;
+	int result;
+	int started, done;
+	SceUID thread;     /* load's */
+	int home;          /* the splash's thread */
+	SceUID turn;       /* one asks at a time */
+	SceUID asked;      /* fn is set, or load is over when it is NULL */
+	SceUID answered;
+	int (*fn)(void *arg);
+	void *arg;
+	int answer;
+} Loader;
+
+static Loader *g_loader;
+
+/* the semaphores order all other reads and writes of a Loader */
+static int ask(Loader *l, int (*fn)(void *arg), void *arg)
+{
+	sceKernelWaitSema(l->turn, 1, NULL);
+	l->fn = fn;
+	l->arg = arg;
+	sceKernelSignalSema(l->asked, 1);
+	sceKernelWaitSema(l->answered, 1, NULL);
+	int r = l->answer;
+	sceKernelSignalSema(l->turn, 1);
+	return r;
+}
+
+int vgxSplashCall(int (*fn)(void *arg), void *arg)
+{
+	Loader *l = __atomic_load_n(&g_loader, __ATOMIC_ACQUIRE);
+	if (!l || sceKernelGetThreadId() == l->home)
+		return fn(arg);
+	return ask(l, fn, arg);
+}
+
+static int load_thread(SceSize len, void *arg)
+{
+	(void)len;
+	Loader *l = *(Loader **)arg;
+	l->result = l->load(l->user);
+	ask(l, NULL, NULL);
+	return 0;
+}
+
+static void loader_free(Loader *l)
+{
+	__atomic_store_n(&g_loader, NULL, __ATOMIC_RELEASE);
+	if (l->thread >= 0)
+		sceKernelDeleteThread(l->thread);
+	if (l->turn >= 0)
+		sceKernelDeleteSema(l->turn);
+	if (l->asked >= 0)
+		sceKernelDeleteSema(l->asked);
+	if (l->answered >= 0)
+		sceKernelDeleteSema(l->answered);
+}
+
+static int loader_start(Loader *l)
+{
+	l->home = sceKernelGetThreadId();
+	l->turn = sceKernelCreateSema("vgx_load_turn", 0, 1, 1, NULL);
+	l->asked = sceKernelCreateSema("vgx_load_asked", 0, 0, 1, NULL);
+	l->answered = sceKernelCreateSema("vgx_load_answered", 0, 0, 1, NULL);
+	l->thread = sceKernelCreateThread("vgx_load", load_thread, LOAD_PRIO, LOAD_STACK, 0, 0, NULL);
+	if (l->turn >= 0 && l->asked >= 0 && l->answered >= 0 && l->thread >= 0) {
+		__atomic_store_n(&g_loader, l, __ATOMIC_RELEASE);
+		if (sceKernelStartThread(l->thread, sizeof(l), &l) >= 0) {
+			l->started = 1;
+			return 0;
+		}
+	}
+	loader_free(l);
+	return -1;
+}
+
+/* Between two frames: do what the load asks for, for CALLS_US. Counted from
+ * here, not from the start of the frame: that may have waited for the screen
+ * for most of its time, and would leave none. */
+static void loader_serve(Loader *l)
+{
+	const SceUInt64 start = sceKernelGetProcessTimeWide();
+	while (!l->done) {
+		SceUInt64 used = sceKernelGetProcessTimeWide() - start;
+		if (used >= CALLS_US)
+			return;
+		SceUInt left = (SceUInt)(CALLS_US - used);
+		if (sceKernelWaitSema(l->asked, 1, &left) < 0)
+			return;
+		if (l->fn)
+			l->answer = l->fn(l->arg);
+		else
+			l->done = 1;
+		sceKernelSignalSema(l->answered, 1);
+	}
+}
+
+static int splash_run(const vgxSplashParams *params, Loader *load);
+
 int vgxSplashRun(const vgxSplashParams *params)
 {
 	vgxSplashParams p;
@@ -157,6 +266,31 @@ int vgxSplashRun(const vgxSplashParams *params)
 		p = *params;
 	else
 		vgxSplashParamsDefault(&p);
+	return splash_run(&p, NULL);
+}
+
+int vgxSplashLoad(const vgxSplashParams *params, int (*load)(void *user), void *user)
+{
+	if (g_loader) /* from within a load */
+		return load(user);
+	vgxSplashParams p;
+	if (params) {
+		p = *params;
+	} else {
+		vgxSplashParamsDefault(&p);
+		p.style = VGX_SPLASH_SETTLE;
+		p.seconds = 1.5f;
+	}
+	Loader l = { .load = load, .user = user, .thread = -1, .turn = -1, .asked = -1, .answered = -1 };
+	splash_run(&p, &l);
+	return l.started ? l.result : load(user);
+}
+
+/* The splash; with load, until that is done. A negative error means nothing
+ * was shown, and that the load has not run. */
+static int splash_run(const vgxSplashParams *params, Loader *load)
+{
+	vgxSplashParams p = *params;
 
 	vgxVertexLayout layout;
 	vgxVertexLayoutInit(&layout);
@@ -199,6 +333,12 @@ int vgxSplashRun(const vgxSplashParams *params)
 	};
 	vgxProgramSetUniformF(&prog, uBackground, 0, 4, bgf);
 
+	if (load && loader_start(load) < 0) {
+		vgxProgramFini(&prog);
+		vgxBufferFree(&mesh);
+		return -1;
+	}
+
 	vgxRenderTarget *screen = vgxGetScreen();
 	vgxRenderTargetSetClear(screen, VGX_CLEAR_ALL, bg | 0xFFu, 1.0f);
 
@@ -215,13 +355,13 @@ int vgxSplashRun(const vgxSplashParams *params)
 	uint32_t held = 0xFFFFFFFFu; /* a button already down does not skip */
 
 	const SceUInt64 start = sceKernelGetProcessTimeWide();
-	float skippedAt = -1.0f;
+	float skippedAt = -1.0f, endAt = -1.0f;
 	for (unsigned int frame = 0;; frame++) {
 		float t = p.frameStep > 0.0f
 		        ? (float)frame * p.frameStep
 		        : (float)(sceKernelGetProcessTimeWide() - start) * 1e-6f;
 
-		if (p.skipButtons && skippedAt < 0.0f) {
+		if (p.skipButtons && skippedAt < 0.0f && (!load || load->done)) {
 			SceCtrlData pad;
 			memset(&pad, 0, sizeof(pad));
 			sceCtrlPeekBufferPositive(0, &pad, 1);
@@ -231,7 +371,14 @@ int vgxSplashRun(const vgxSplashParams *params)
 		}
 
 		float mvp[16], mv[16], fade;
-		int over = vgxSplashPose(t, p.seconds, p.style, skippedAt, mvp, mv, &fade);
+		int over;
+		if (load) {
+			if (endAt < 0.0f && load->done && (skippedAt >= 0.0f || t >= p.seconds - FADE_END))
+				endAt = t;
+			over = vgxSplashPoseLoading(t, p.style, endAt, mvp, mv, &fade);
+		} else {
+			over = vgxSplashPose(t, p.seconds, p.style, skippedAt, mvp, mv, &fade);
+		}
 		for (int k = 0; k < 12; k++) {
 			mvp[k] *= VGXI_SPLASH_EXTENT;
 			mv[k] *= VGXI_SPLASH_EXTENT;
@@ -273,11 +420,17 @@ int vgxSplashRun(const vgxSplashParams *params)
 		vgxFrameEnd();
 		if (p.onFrame)
 			p.onFrame(p.user, t);
+		if (load)
+			loader_serve(load);
 
 		if (over)
 			break;
 	}
 
+	if (load) {
+		sceKernelWaitThreadEnd(load->thread, NULL, NULL);
+		loader_free(load);
+	}
 	vgxFinish();
 	if (ss.on)
 		vgxBindTexture((unsigned int)ss.unit, NULL);

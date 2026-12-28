@@ -62,6 +62,15 @@ target_compile_options(mem_test PRIVATE -std=gnu11 -Wall -Wextra -fsanitize=addr
 target_link_options(mem_test PRIVATE -fsanitize=address,undefined)
 add_test(NAME mem COMMAND mem_test)
 
+# The splash that hides loading times, with real threads.
+find_package(Threads REQUIRED)
+add_executable(splash_load_test splash_load_test.c ${ROOT}/src/vgx_splash.c ${ROOT}/src/vgx_splash_pose.c)
+target_include_directories(splash_load_test PRIVATE ${ROOT}/include ${ROOT}/src ${ROOT}/examples/common ${VITASDK}/arm-vita-eabi/include)
+target_compile_options(splash_load_test PRIVATE -std=gnu11 -Wall -Wextra -fsanitize=address,undefined)
+target_link_options(splash_load_test PRIVATE -fsanitize=address,undefined)
+target_link_libraries(splash_load_test Threads::Threads m)
+add_test(NAME splash_load COMMAND splash_load_test)
+
 # Draw batching and the uniform skip: batched and plain runs give the
 # same triangles; which draws upload uniforms.
 host_test(batch_test batch_test.c
