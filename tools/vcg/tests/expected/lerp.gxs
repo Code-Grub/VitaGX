@@ -7,8 +7,8 @@
 .primary
 	phas imm wait_cond=7
 	nop nosched
-	pack.f32.f32 i0.xyzw, (_texel0, _texel0+2).xyzw skipinv nosched
-	add.f32 i0.xyzw, vColor.xyzw, i0.xyzw s1mod=1 skipinv nosched
-	pack.f32.f32 i1.xyzw, (vColor, vColor+2).xyzw skipinv nosched
-	mad.f32 i0.xyzw, i0.xyzw, uMix.xyzw, i1.xyzw rpt_mode=3 skipinv
+	pack.f32.f32 i0.xyzw, (vColor, vColor+2).xyzw skipinv nosched
+	pack.f32.f32 i1.xyzw, (_texel0, _texel0+2).xyzw skipinv nosched
+	add.f32 i1.xyzw, i0.xyzw, i1.xyzw s1mod=1 skipinv nosched
+	mad.f32 i0.xyzw, i1.xyzw, uMix.xyzw, i0.xyzw rpt_mode=3 skipinv
 	pack.f16.f32 out.xyzw, (i0, #0).xyzw skipinv

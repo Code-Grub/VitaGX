@@ -11,10 +11,9 @@
 .primary
 	phas imm wait_cond=7
 	nop nosched
-	pack.f32.f32 i0.xyz, (env[0], env[0]+2).xyzz nosched
-	add.f32 i0.xyz, c.xyzz, i0.xyzw s1mod=1 nosched
-	pack.f32.f32 i1.xyz, (c, c+2).xyzz nosched
-	mad.f32 i0.xyz, i0.xyzw, _texel0.xyzw, i1.xyzw rpt_mode=3 nosched
+	pack.f32.f32 i0.xyz, (c, c+2).xyzz nosched
+	mad3.f32 i1.xyz, i0.111, env[0].xyz, i0.xyz rpt_mode=3 g1neg nosched
+	mad.f32 i0.xyz, i1.xyzw, _texel0.xyzw, i0.xyzw rpt_mode=3 nosched
 	mad3.f32 i1.xyz, i0.111, env[1].xyz, i0.xyz rpt_mode=3 g1neg nosched
 	mad2.f32 r0.xy, _texel1.xyzw, i1.xyzw, i0.xyzw nosched
 	mad2.f32 r2.x, _texel1+2.xxxx, i1.zzzz, i0.zzzz nosched

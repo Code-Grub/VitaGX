@@ -3817,6 +3817,9 @@ static void fold_floors(void)
 	}
 }
 
+static int defs_of(int b, int *at);
+static void insert_op(int at, int op, int dst, unsigned mask, const val *v, int jump, vcg_loc loc);
+
 /* (c.xyz, c.w * a): c * (1, 1, 1, a), one instruction that can write the
  * color itself (Sony: mul.f16 pa0.xyzw, i0.111x, i1.xyzw) */
 static void fold_alpha(void)
@@ -3850,6 +3853,25 @@ static void fold_alpha(void)
 			return;
 	irop *o = &G.ops[by];
 	int q = o->s[0].c[0].base == c && o->s[0].c[0].ch == j ? 0 : o->s[1].c[0].base == c && o->s[1].c[0].ch == j ? 1 : -1;
+	/* (c.w * a) * b: c.w * (a * b) */
+	for (int k = 0; k < 2 && q < 0; k++) {
+		int b = o->s[k].c[0].base, at = 0;
+		if (b < 0 || G.b[b].kind != B_TEMP || G.b[b].n != 1 || uses_of(b) != 1 || defs_of(b, &at) != 1)
+			continue;
+		irop *w = &G.ops[at];
+		if (w->op != O_MUL || w->neg || w->abs[0] || w->abs[1])
+			continue;
+		for (int e = 0; e < 2 && q < 0; e++)
+			if (w->s[e].c[0].base == c && w->s[e].c[0].ch == j) {
+				int def = 0, r = o->s[1 - k].c[0].base;
+				if (r >= 0 && defs_of(r, &def) && def > at)
+					break; /* not known yet at the first product */
+				comp t = w->s[e].c[0];
+				w->s[e].c[0] = o->s[1 - k].c[0];
+				o->s[1 - k].c[0] = t;
+				q = 1 - k;
+			}
+	}
 	if (q < 0)
 		return;
 	comp a = o->s[1 - q].c[0];
@@ -3900,7 +3922,7 @@ static void fold_signs(void)
 			if (!a->live || a->op != O_ADD || a->neg || a->abs[0] || a->s[q].n < 2)
 				continue;
 			val v = a->s[q], sign = vconst(1, a->s[q].n);
-			int minus = 0, plus = 0, zero = 0, n = v.n;
+			int minus = 0, plus = 0, zero = 0, times = 0, n = v.n;
 			for (int j = 0; j < n; j++) {
 				int b = v.c[j].base, at = 0;
 				if (b < 0) {
@@ -3909,6 +3931,15 @@ static void fold_signs(void)
 					continue;
 				}
 				const irop *d = G.b[b].kind == B_TEMP && defs_of(b, &at) == 1 ? &G.ops[at] : NULL;
+				int ch = v.c[j].ch, f = d && d->op == O_MUL && !d->abs[0] && !d->abs[1] && G.b[b].n == 1 ? 0 : -1;
+				f = f < 0 ? -1 : d->s[0].c[ch].base < 0 ? 0 : d->s[1].c[ch].base < 0 ? 1 : -1;
+				if (f >= 0 && d->s[1 - f].c[ch].base >= 0 && defs_of(d->s[1 - f].c[ch].base, &at) <= 1) {
+					/* a.x * k worked out on its own: k instead of 1 */
+					v.c[j] = d->s[1 - f].c[ch];
+					sign.c[j].k = d->neg ? -d->s[f].c[ch].k : d->s[f].c[ch].k;
+					times++;
+					continue;
+				}
 				if (d && d->op == O_ADD && d->neg && !d->abs[0] && d->s[1].c[v.c[j].ch].base < 0 && d->s[1].c[v.c[j].ch].k == 0.0f &&
 				    d->s[0].c[v.c[j].ch].base >= 0 && defs_of(d->s[0].c[v.c[j].ch].base, &at) <= 1) {
 					v.c[j] = d->s[0].c[v.c[j].ch];
@@ -3917,12 +3948,13 @@ static void fold_signs(void)
 				} else
 					plus++;
 			}
-			if (!minus || (plus && (zero || only_base(&v, (1u << n) - 1) < 0)))
+			if (times ? zero || only_base(&a->s[q], (1u << n) - 1) >= 0 || only_base(&v, (1u << n) - 1) < 0 :
+			            !minus || (plus && (zero || only_base(&v, (1u << n) - 1) < 0)))
 				continue;
 			val other = a->s[1 - q];
 			a->s[0] = v;
 			a->s[1] = other;
-			if (!plus) {
+			if (!plus && !times) {
 				a->neg = 1;
 				continue;
 			}
@@ -3930,6 +3962,47 @@ static void fold_signs(void)
 			a->s[1] = sign;
 			a->s[2] = other;
 		}
+}
+
+/* a + (b - a) * t with a in an input, a texel or a uniform: a is needed in an
+ * internal register for the sum, so it goes there first, and b - a reads it
+ * from there (Sony: pack, mad3 g1neg, mad). */
+static void share_base(void)
+{
+	for (int i = 0; i < G.nops && G.nops + 2 < G.maxops; i++) {
+		const irop *d = &G.ops[i];
+		if (!d->live || d->op != O_ADD || !d->neg || d->abs[0] || d->jump || d->dst < 0 || G.b[d->dst].kind != B_TEMP)
+			continue;
+		unsigned m = d->mask;
+		int a = one_base(&d->s[0], m), n = d->s[0].n, at = 0, use = -1;
+		if (n < 3 || a < 0 || G.b[a].kind == B_TEMP || uses_of(d->dst) != n || defs_of(d->dst, &at) != 1)
+			continue;
+		for (int k = i + 1; k < G.nops && k < i + 6; k++) {
+			const irop *u = &G.ops[k];
+			if (!u->live)
+				continue;
+			if (u->op == O_SMP || u->jump)
+				break;
+			if (u->op == O_MAD && !u->neg2 && !u->abs[2] && u->mask == m && (one_base(&u->s[0], m) == d->dst || one_base(&u->s[1], m) == d->dst)) {
+				int same = 1;
+				for (int l = 0; l < 4; l++)
+					same &= !(m >> l & 1) || same_comp(&u->s[2].c[l], &d->s[0].c[l]);
+				use = same ? k : -1;
+				break;
+			}
+		}
+		if (use < 0)
+			continue;
+		val v = d->s[0];
+		vcg_loc loc = d->loc;
+		int t = new_base(B_TEMP, n, NULL, loc);
+		G.b[t].used = 1;
+		insert_op(i, O_MOV, t, m, &v, 0, loc);
+		for (int l = 0; l < 4; l++)
+			if (m >> l & 1)
+				G.ops[i + 1].s[0].c[l] = G.ops[use + 1].s[2].c[l] = (comp){ t, l, 0, 0 };
+		i++;
+	}
 }
 
 /* v.x * k + v.y * l + v.z * m written out, with uniforms or constants from one
@@ -4032,7 +4105,7 @@ static void insert_op(int at, int op, int dst, unsigned mask, const val *v, int 
 static int any_lane(int op, int one)
 {
 	return op == O_MUL || op == O_ADD || op == O_MIN || op == O_MAX || op == O_MAD || op == O_FRC ||
-	       (one && (op == O_DP || op == O_RCP || op == O_RSQ || op == O_EXP || op == O_LOG || op == O_LOGA));
+	       (one && (op == O_DP || op == O_DSX || op == O_DSY || op == O_RCP || op == O_RSQ || op == O_EXP || op == O_LOG || op == O_LOGA));
 }
 
 /* which operand of a product is a constant, -1: none */
@@ -4152,6 +4225,8 @@ static void gather(void)
 			val *v = i < G.nops ? &G.ops[i].s[k] : &G.roots[k];
 			if ((i < G.nops && !G.ops[i].live) || v->ty == TY_BOOL || v->n < 2 || one_base(v, (1u << v->n) - 1) >= 0)
 				continue;
+			/* read twice, as in dot(v, v) */
+			int twin = i < G.nops && k == 0 && G.ops[i].s[1].n == v->n && G.ops[i].s[1].ty != TY_BOOL && same_val(v, &G.ops[i].s[1]);
 			int home[4], values = 0, others = 0, hard = 0, first = G.nops, last = 0; /* the lane that holds it, -1: moved in */
 			for (int j = 0; j < v->n; j++) {
 				int b = v->c[j].base, here = 0, straight = 1;
@@ -4161,13 +4236,14 @@ static void gather(void)
 						here++;
 						straight &= v->c[l].ch == l;
 					}
+				here *= 1 + twin;
 				int one = b >= 0 && G.b[b].n == 1;
 				/* read elsewhere too, but only before */
 				int more = one && uses[b] > here && uses[b] < here + 3 && i < G.nops;
 				for (int l = i; more && l < G.nops; l++)
 					for (int q = 0; q < 3; q++)
 						for (int e = 0; e < G.ops[l].s[q].n && G.ops[l].live && G.ops[l].s[q].ty != TY_BOOL; e++)
-							more &= G.ops[l].s[q].c[e].base != b || (l == i && q == k);
+							more &= G.ops[l].s[q].c[e].base != b || (l == i && (q == k || (twin && q == 1)));
 				if (b < 0 || G.b[b].kind != B_TEMP || (uses[b] != here && !more) || defs[b] != 1 || (!one && !straight) ||
 				    !any_lane(G.ops[by[b] - 1].op, one) || G.ops[by[b] - 1].jump) {
 					others++;
@@ -4188,7 +4264,7 @@ static void gather(void)
 				last = by[b] - 1 > last ? by[b] - 1 : last;
 			}
 			/* a copy, a choice or a coordinate gets them moved there at once */
-			int op = i < G.nops ? G.ops[i].op : -1, moves = op == O_MOV || op == O_SEL || op == O_SMP;
+			int op = i < G.nops ? G.ops[i].op : -1, moves = op == O_MOV || op == O_SEL;
 			if (!values || (values < 2 && (moves || !hard)) || G.nops + 5 > G.maxops)
 				continue;
 			/* not across a texture read, where it would be kept for long */
@@ -4207,6 +4283,8 @@ static void gather(void)
 			const val was = *v;
 			for (int j = 0; j < v->n; j++)
 				v->c[j] = (comp){ t, home[j] < 0 ? j : home[j], 0, 0 };
+			if (twin)
+				G.ops[i].s[1] = *v;
 			for (int j = 0; j < was.n; j++) {
 				int b = was.c[j].base, one = b >= 0 && G.b[b].n == 1;
 				if (home[j] != j)
@@ -5148,9 +5226,35 @@ static int mad_src1_ok(const val *v, unsigned m)
 	return (k && (same || differ)) || (one_base(v, m) >= 0 && table_swz(v, m, 32) >= 0);
 }
 
-static void legal_mad(const irop *o)
+static void legal_mad(const irop *o, int idx)
 {
 	unsigned m = o->mask;
+	/* the last one writes the color when all it reads is in internal registers,
+	 * or has to be moved there anyway (Sony: mad2.f16 pa0.xz, i0.xxxx, i1.xyzw,
+	 * i2.xyzw) */
+	for (int w = 0; w < 2 && idx == out_candidate && !o->abs[0] && !o->abs[1] && !o->abs[2]; w++) {
+		val s[3] = { o->s[w], o->s[1 - w], o->s[2] };
+		int ok = 1;
+		for (int k = 0; k < 3; k++) {
+			int b = only_base(&s[k], m);
+			if (is_temp_val(&s[k], m))
+				ok &= mad2_swz(&s[k], m, k, 0) >= 0;
+			else
+				ok &= b == -2 || (b >= 0 && f16_operand(&s[k], m) && !(k < 2 && mad_src1_ok(&s[k], m)));
+		}
+		if (!ok)
+			continue;
+		for (int k = 0; k < 3; k++)
+			if (!is_temp_val(&s[k], m))
+				s[k] = materialize(s[k], m, o->loc);
+		irop *e = emit_op(O_MAD, -1, m, o->loc);
+		for (int k = 0; k < 3; k++)
+			e->s[k] = s[k];
+		e->neg = o->neg;
+		e->neg2 = o->neg2;
+		e->form = 1;
+		return;
+	}
 	int best = 99, form = 0, swap = 0;
 	for (int f = 1; f >= 0; f--)
 		for (int w = 0; w < 2; w++) {
@@ -5269,8 +5373,10 @@ static void legal_deriv(const irop *o)
 {
 	val v = o->s[0];
 	int b = one_base(&v, o->mask), direct = b >= 0 && (G.b[b].kind == B_INPUT || in_r(b));
-	for (int l = 0; l < v.n && direct; l++)
-		direct = !(o->mask >> l & 1) || v.c[l].ch == l;
+	for (int p = 0; p < 2 && direct; p++) {
+		char t[200];
+		direct = !(o->mask >> (2 * p) & 3) || pair_text(t, sizeof(t), &v, o->mask & (3u << (2 * p)));
+	}
 	if (!direct) {
 		int t = b >= 0 && G.b[b].kind == B_TEMP && is_identity(&v, v.n) ? b : materialize(v, o->mask, o->loc).c[0].base;
 		b = new_base(B_SPILL, v.n, NULL, o->loc);
@@ -5352,6 +5458,42 @@ static void emit_store(int t, int r, unsigned m, vcg_loc loc)
 		e->s[0] = vbase(t);
 		e->off = p;
 	}
+}
+
+/* Lanes that all come from registers other than i0-i2, into r registers: one
+ * move for each pair or lane, not by way of an internal register (Sony:
+ * mov.f32 pa0.y, sa20.yyyy). 0 if that takes no less. */
+static int move_directly(const val *v, unsigned m, int r, vcg_loc loc)
+{
+	int moves = 0, packs = 0, pairs = 0;
+	unsigned whole = 0;
+	for (int l = 0; l < 4; l++) {
+		if (!(m >> l & 1))
+			continue;
+		int b = l < v->n ? v->c[l].base : -1, seen = 0;
+		if (b < 0 || !(G.b[b].kind == B_INPUT || G.b[b].kind == B_TEXEL || in_r(b) ||
+		               ((G.b[b].kind == B_UNIFORM || G.b[b].kind == B_LITERAL) && !G.far_mode)))
+			return 0;
+		for (int k = 0; k < l; k++)
+			seen |= (m >> k & 1) && v->c[k].base == b;
+		packs += !seen;
+		pairs += l % 2 == 0 || !(m >> (l - 1) & 1);
+		if (l % 2 && (m >> (l - 1) & 1) && v->c[l - 1].base == b && v->c[l - 1].ch % 2 == 0 && v->c[l].ch == v->c[l - 1].ch + 1)
+			whole |= 1u << (l / 2);
+	}
+	for (int l = 0; l < 4; l++)
+		moves += (m >> l & 1) && !(l % 2 && (whole >> (l / 2) & 1));
+	if (moves >= packs + pairs)
+		return 0;
+	for (int l = 0; l < 4; l++) {
+		unsigned lm = whole >> (l / 2) & 1 ? 3u << l : 1u << l;
+		if (!(m >> l & 1) || (l % 2 && (whole >> (l / 2) & 1)))
+			continue;
+		irop *e = emit_op(O_STORE, r, lm, loc);
+		e->s[0] = *v;
+		e->off = l / 2;
+	}
+	return 1;
 }
 
 static int emit_cond(int h, vcg_loc loc);
@@ -5594,8 +5736,10 @@ static void legal_smp(const irop *o)
 		direct &= c.c[l].ch == c.c[0].ch + l;
 	if (!direct) {
 		int cs = new_base(B_SPILL, c.n, NULL, o->loc);
-		int t = is_temp_val(&c, m) && is_identity(&c, c.n) ? one_base(&c, m) : materialize(c, m, o->loc).c[0].base;
-		emit_store(t, cs, m, o->loc);
+		if (!move_directly(&c, m, cs, o->loc)) {
+			int t = is_temp_val(&c, m) && is_identity(&c, c.n) ? one_base(&c, m) : materialize(c, m, o->loc).c[0].base;
+			emit_store(t, cs, m, o->loc);
+		}
 		c = vbase(cs);
 	}
 	if (o->off) {
@@ -5715,7 +5859,7 @@ static void legal_op(const irop *o, int idx)
 		return;
 	case O_MAD: {
 		if (!G.is_vertex) {
-			legal_mad(o);
+			legal_mad(o, idx);
 			return;
 		}
 		/* the first and third sources must be internal registers; a temporary
@@ -5812,6 +5956,8 @@ static void legal_top(const irop *o, int idx)
 	                o->op == O_FRC || o->op == O_RCP || o->op == O_RSQ || o->op == O_EXP || o->op == O_LOG || o->op == O_LOGA);
 	int kept = o->dst >= 0 && (G.b[o->dst].kind == B_SPILL || G.b[o->dst].once);
 	if (kept && !straight && legal_halves(o))
+		return;
+	if (!G.is_vertex && o->op == O_MOV && in_r(o->dst) && move_directly(&o->s[0], o->mask, o->dst, o->loc))
 		return;
 	if (kept && !straight) {
 		irop c = *o;
@@ -6038,6 +6184,16 @@ static void inst_text(char *o, size_t ol, const irop *e)
 		unsigned pm = e->mask >> (2 * p) & 3;
 		char rr[64];
 		reg_off(rr, sizeof(rr), e->dst, 2 * p);
+		if (b < 0 || G.b[b].kind != B_TEMP) { /* see move_directly */
+			comp c = e->s[0].c[2 * p + (pm == 2)];
+			char from[96];
+			reg_off(from, sizeof(from), c.base, c.ch & ~1);
+			if (pm == 3)
+				snprintf(o, ol, "mov.f32 %s.xy, %s.xyzw", rr, from);
+			else
+				snprintf(o, ol, "mov.f32 %s.%c, %s.%s", rr, "xy"[pm == 2], from, c.ch & 1 ? "yyyy" : "xxxx");
+			return;
+		}
 		if (pm == 3) {
 			/* lanes x and y of the move read the value's two channels */
 			val v = e->s[0];
@@ -6166,7 +6322,10 @@ static void inst_text(char *o, size_t ol, const irop *e)
 			}
 			snprintf(t[k], sizeof(t[k]), "%s.%s", r, kMad2[k][mad2_swz(&e->s[k], e->mask, k, at)]);
 		}
-		snprintf(o, ol, "mad2.f32 %s.%s, %s, %s, %s", d, m, t[0], t[1], t[2]);
+		if (e->dst == -1)
+			snprintf(o, ol, "mad2.f16 out.xz, %s, %s, %s", t[0], t[1], t[2]);
+		else
+			snprintf(o, ol, "mad2.f32 %s.%s, %s, %s, %s", d, m, t[0], t[1], t[2]);
 		if (e->abs[0])
 			snprintf(o + strlen(o), ol - strlen(o), " s0abs");
 		if (e->neg || e->abs[1])
@@ -8228,6 +8387,7 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 	dead_code();
 	fold_alpha();
 	out = G.roots[0];
+	share_base();
 
 	/* return tex2D(...) of the first fetch, nothing else: fetch as f16
 	 * straight into the output register (Sony: vita2d texture_f) */
@@ -8296,7 +8456,7 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 				last = i;
 		int op = last >= 0 ? G.ops[last].op : -1;
 		if (b >= 0 && G.b[b].kind == B_TEMP && last >= 0 && G.ops[last].dst == b && G.ops[last].mask == 0xf && !G.ops[last].jump &&
-		    !G.ops[last].neg && (op == O_MUL || op == O_ADD || op == O_MIN || op == O_MAX) && uses_of(b) == 4) {
+		    (op == O_MAD || (!G.ops[last].neg && (op == O_MUL || op == O_ADD || op == O_MIN || op == O_MAX))) && uses_of(b) == 4) {
 			int ident = 1;
 			for (int i = 0; i < 4; i++)
 				ident &= out.c[i].ch == i;
@@ -8320,6 +8480,10 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 		const val *c = &G.ops[i].s[0];
 		int b = c->n == 2 && G.ops[i].live && G.ops[i].op == O_SMP ? one_base(c, 3) : -1;
 		if (b >= 0 && G.b[b].kind == B_TEMP && c->c[0].ch == 0 && c->c[1].ch == 1 && G.b[b].n == 2 && uses_of(b) == 2)
+			spilled[b] = 1;
+		/* and so does what dsx and dsy read */
+		b = c->n && G.ops[i].live && (G.ops[i].op == O_DSX || G.ops[i].op == O_DSY) ? c->c[0].base : -1;
+		if (b >= 0 && G.b[b].kind == B_TEMP && G.b[b].n == 1)
 			spilled[b] = 1;
 	}
 	val out0 = out, outsrc = out;
