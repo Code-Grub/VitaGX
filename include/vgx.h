@@ -34,7 +34,7 @@ extern "C" {
 #endif
 
 #define VGX_VERSION_MAJOR 0
-#define VGX_VERSION_MINOR 4
+#define VGX_VERSION_MINOR 5
 #define VGX_VERSION_PATCH 0
 
 /* Screen geometry. */

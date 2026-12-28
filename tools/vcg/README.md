@@ -467,7 +467,7 @@ first (or comes from the built-in constant table).
 
 How fast a pixel shader runs is mostly how many instructions it has. A full
 game (Jazz2, hardware run 86) ran a third slower than on Sony's compiler, and
-1% to 3% slower since vcg uses these (run 106), nearly all of them forms
+1% to 3% slower since vcg uses these (runs 106 and 107), nearly all of them forms
 Sony's compiler writes:
 
 | Form | Used for |
@@ -476,9 +476,9 @@ Sony's compiler writes:
 | `dp3.f32`, `dp4.f32` | `dot`, `length`, `normalize`, `v.x * a + v.y * b + v.z * c`; two lanes as `iN.xy1` and `.xy00` |
 | `s1mod=2` and `3`, `s0abs` | `abs(x)` and `-abs(x)` |
 | `c1.yyyy` (1.0) and `c4.xxxx` (2.0) as src2 | `1 - x`, `x * 2` |
-| `mad3.f32 d, i0.111, sa0.xyz, i0.xyz g1neg` | `b - a` on three lanes with `b` a uniform or input |
-| `mul.f16 out, i0.xxxw, i1.xyzw`, also `add`, `min`, `max` | the last operation, which writes the color itself; `(c.xyz, c.w * a)` is `c * (1, 1, 1, a)` |
-| `mad2.f32 r0.xy, r1.xyzw, sa0.xyzw, pa0.xyzw` with (-1, 1) | `uv + float2(-s.x, s.y)`, the places around a pixel |
+| `mad3.f32 d, i0.111, sa0.xyz, i0.xyz g1neg` | `b - a` on three lanes with `b` a uniform or input, and `lerp`, which keeps `a` for its sum |
+| `mul.f16 out, i0.xxxw, i1.xyzw`, also `add`, `min`, `max` | the last operation, which writes the color itself; `(c.xyz, c.w * a)` is `c * (1, 1, 1, a)`; after a blend `mad2.f16 out.xz` |
+| `mad2.f32 r0.xy, r1.xyzw, sa0.xyzw, pa0.xyzw` with (-1, 1) | `uv + float2(-s.x, s.y)`, or other factors: the places around a pixel |
 | `frc.f32 d, a, b`, which is `a - floor(b)` | `floor`, palette lookups |
 | `cmov.f32 ... test_hi`, up to four lanes | `step`, `x < y ? 1 : 0`, `a < b ? a : b` with both in internal registers |
 | Results written to `r` registers, two lanes at a time | texture coordinates, values kept across a texture read |
