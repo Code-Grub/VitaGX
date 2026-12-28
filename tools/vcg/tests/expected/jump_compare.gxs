@@ -17,9 +17,8 @@
 	mul.f32 r2.xy, p.yxxx, c12.xxxx nosched
 	pack.f32.f32 i0.xy, (p, p+2).xyyy nosched
 	dp3.f32 i0.x, i0.xy1, i0.xy00 rpt_mode=3 nosched
-	pack.f32.f32 i1.xyzw, (r0, r2).xyzw nosched
-	mov.f32 r4.xy, i1.xyzw nosched
-	mov.f32 r6.xy, i1.zwzw
+	mov.f32 r4.xy, r0.xyzw nosched
+	mov.f32 r6.xy, r2.xyzw
 	tst.sub.f32 p0, i0, c12 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1
 	!p0 br +151
 	nop nosched
@@ -204,9 +203,8 @@
 	mul.f32 i0.xyzw, _k2.yyyy, i0.xyzw nosched
 	mov.f32 r20.xy, i0.xyzw nosched
 	mov.f32 r22.xy, i0.zwzw nosched
-	pack.f32.f32 i0.xyzw, (r4, r6).xyzw nosched
-	mov.f32 r24.xy, i0.xyzw nosched
-	mov.f32 r26.xy, i0.zwzw
+	mov.f32 r24.xy, r4.xyzw nosched
+	mov.f32 r26.xy, r6.xyzw
 	tst.sub.f32 p1, uOn, c12 dest_ext sign_test=2 zero_test=2 crcomb_and dest_bank=1
 	!p1 br +36
 	nop nosched
@@ -249,23 +247,18 @@
 	mad2.f32 r4.xy, q.xyzw, _k8.xxxx, i0.xxxx syncstart
 	smp2d.f32 r4, r4, uTex, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
-	pack.f32.f32 i0.x, (r24, r26).yyyy nosched
+	mov.f32 r24.x, r24.xxxx nosched syncstart
+	dsx.f32 i0.x, r24.yyyy, r24.yyyy nosched
 	mov.f32 r28.x, i0.xxxx nosched
-	mov.f32 r28.x, r28.xxxx nosched syncstart
-	dsx.f32 i0.x, r28.xxxx, r28.xxxx nosched
-	mov.f32 r28.x, i0.xxxx nosched
-	pack.f32.f32 i0.x, (r24, r26).zzzz nosched
-	mov.f32 r30.x, i0.xxxx nosched
-	mov.f32 r30.x, r30.xxxx nosched syncstart
-	dsy.f32 i0.x, r30.xxxx, r30.xxxx nosched
+	mov.f32 r24.x, r24.xxxx nosched syncstart
+	dsy.f32 i0.x, r26.xxxx, r26.xxxx nosched
 	max.f32 i0.x, i0.xxxx, i0.xxxx s1mod=1 skipinv nosched
 	add.f32 i0.x, r28.xxxx, i0.xxxx s1mod=2 skipinv nosched
 	add.f32 r28.xy, r4.xyyy, i0.xxxx skipinv nosched
 	add.f32 r30.xy, r4.zwww, i0.xxxx skipinv nosched
 	add.f32 i0.x, p.zzzz, q+2.xxxx s1mod=1 skipinv nosched
-	pack.f32.f32 i1.xyzw, (r28, r30).xyzw skipinv nosched
-	mov.f32 r4.xy, i1.xyzw skipinv nosched
-	mov.f32 r6.xy, i1.zwzw skipinv
+	mov.f32 r4.xy, r28.xyzw skipinv nosched
+	mov.f32 r6.xy, r30.xyzw skipinv
 	tst.sub.f32 p0, i0, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 skipinv
 	!p0 br +185
 	nop nosched

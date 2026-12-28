@@ -14,11 +14,10 @@
 	mov.f32 r0.x, i1.xxxx nosched
 	dsx.f32 i0.x, r0.xxxx, r0.xxxx nosched
 	add.f32 i0.xyzw, v.xyzw, i0.xxxx nosched
-	add.f32 i2.x, v.wwww, _k0.xxxx s1mod=1 nosched
-	mul.f32 i1.x, i1.xxxx, c4.xxxx nosched
-	mov.f32 r0.x, i1.xxxx nosched
-	dsy.f32 i1.x, r0.xxxx, r0.xxxx nosched
-	add.f32 i1.x, i1.xxxx, i0.xxxx s1mod=1 skipinv nosched
-	cmov.f32 i1.x, i1.xxxx test_hi s0_n=62 s2_n=60 skipinv nosched
+	add.f32 i1.x, v.wwww, _k0.xxxx s1mod=1 nosched
+	mul.f32 r2.x, r0.xxxx, c4.xxxx nosched
+	dsy.f32 i2.x, r2.xxxx, r2.xxxx nosched
+	add.f32 i2.x, i2.xxxx, i0.xxxx s1mod=1 skipinv nosched
+	cmov.f32 i1.x, i2.xxxx test_hi s0_n=61 s2_n=60 skipinv nosched
 	pack.f32.f32 i1.yzw, (i0, #0).yyzw skipinv
 	pack.f16.f32 out.xyzw, (i1, #0).xyzw skipinv

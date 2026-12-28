@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - vcg: an `if` whose condition differs from pixel to pixel also jumps over
   the side a pixel doesn't need, when that saves enough. Shaders with much to
@@ -17,9 +17,9 @@
 - vcg: fewer instructions after a jump.
 - vcg: shorter pixel shaders. The last operation writes the color, vectors are
   put together in place, brightness sums are dot products, `uv + (-s.x, s.y)`
-  is one instruction, and a `nop` after every texture read is gone. Palette
-  lookups are as fast as with Sony's compiler, and outlines take 3% to 22%
-  less time than before.
+  is one instruction, blends load their first color once, slopes and
+  coordinates take fewer moves, and a `nop` after every texture read is gone.
+  Palette lookups are as fast as with Sony's compiler.
 - `tools/vcg/tests/fuzz_ifs.py`: random shaders full of ifs, compared with
   their source.
 

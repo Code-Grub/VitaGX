@@ -25,11 +25,9 @@
 	dp4.f32 i0.x, i0.xyzw, q.xyzw rpt_mode=3 skipinv nosched
 	add.f32 r0.x, i0.xxxx, _texel0+2.yyyy skipinv nosched
 	add.f32 r2.x, _texel0.xxxx, c1.yyyy s1mod=1 skipinv nosched
-	pack.f32.f32 i0.x, (r2, r2).xxxx skipinv nosched
-	mov.f32 r4.x, i0.xxxx skipinv nosched
-	pack.f32.f32 i0.xyz, (_texel0, _texel0+2).xyzz skipinv nosched
-	mov.f32 r6.xy, i0.xyzw skipinv nosched
-	mov.f32 r8.x, i0.zzzz skipinv
+	mov.f32 r4.x, r2.xxxx skipinv nosched
+	mov.f32 r6.xy, _texel0.xyzw skipinv nosched
+	mov.f32 r8.x, _texel0+2.xxxx skipinv
 	tst.sub.f32 p0, _u0, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 skipinv
 	!p0 br +20
 	nop nosched

@@ -14,6 +14,5 @@
 	mul.f32 i0.xyzw, uTint.xyzw, i0.xyzw skipinv nosched
 	mul.f32 i1.x, _input_vFog.hhhh, _input_vFog.xxxx skipinv nosched
 	mul.f32 i0.xyzw, _texel0.xyzw, i0.xyzw skipinv nosched
-	mul.f32 i2.x, _k0.xxxx, _input__fragCoord.xxxx skipinv nosched
-	mad.f32 i0.xyzw, i0.xyzw, i1.xxxx, i2.xxxx rpt_mode=3 skipinv
-	pack.f16.f32 out.xyzw, (i0, #0).xyzw skipinv
+	mul.f32 i2.x, _k0.xxxx, _input__fragCoord.xxxx skipinv
+	mad2.f16 out.xz, i0.xyzw, i1.xxxx, i2.xxxx skipinv
