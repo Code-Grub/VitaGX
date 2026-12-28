@@ -5,7 +5,9 @@ compared with its Cg source.
 
 About 50 shaders a second. Those that are not the same stay in fuzz/ in the
 current directory. "Don't fit" errors are normal for a few; a wrong result
-("vcg's shader gives") or a refused program is a bug in vcg.
+("vcg's shader gives") or a refused program is a bug in vcg, but for a few
+where the last bit decides: frac() of a smoothstep, acos or asin that is 1 in
+one and just below 1 in the other. Those agree with 0.97 * in front of it.
 
 Copyright (c) 2026 the vgx contributors. zlib license, see LICENSE.
 """
@@ -20,7 +22,11 @@ def shader(seed):
         if k<.7: return "(%s %s %s)"%(sc(d+1),R.choice("+-*"),sc(d+1))
         if k<.8: return "%s(%s, %s)"%(R.choice(["min","max","step"]),sc(d+1),sc(d+1))
         if k<.9: return "%s(%s)"%(R.choice(["abs","frac","saturate","floor"]),sc(d+1))
-        return "dot(%s, %s)"%(ve(d+1),ve(d+1))
+        if k<.94: return "dot(%s, %s)"%(ve(d+1),ve(d+1))
+        w=R.choice(["length(%s) * %.2f"%(ve(d+1),R.uniform(.1,3)),"sqrt(abs(%s) + 0.1)"%sc(d+1),"(abs(%s) + 0.1)"%sc(d+1)])
+        if k<.96: return "smoothstep({0} - {1}, {0} + {1}, {2})".format(sc(d+2),w,sc(d+1))
+        if k<.98: return "(%s / (%s + 0.0))"%(sc(d+1),w) if R.random()<.3 else "(%s / (%s))"%(sc(d+1),w)
+        return R.choice(["acos","asin"])+"(%s)"%sc(d+1) if R.random()<.5 else "dot(%s, float4(0.0, %.1f, 0.0, 0.0))"%(ve(d+1),R.choice([1,2,-1]))
     def ve(d=0):
         k=R.random()
         if d>2 or k<.35: return R.choice(vs+["p","q","uA","uB","tx"])
