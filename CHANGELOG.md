@@ -14,6 +14,9 @@
   and are right to 0.000006. A `dot` with an axis, such as
   `dot(n, float3(0, 0, 1))`, takes none. Two shield shaders of Jazz2 take
   20% and 12% less time.
+- vcg: `smoothstep(t - w, t + w, x)`, the usual smooth edge, takes up to five
+  instructions fewer, and a division by a `length` or `sqrt` times a constant
+  two fewer. Nothing is moved into lanes of a vector that are never read.
 - gxptool: `asm` and `eval` refuse a `br` that lands outside the program, also
   just behind the last instruction. A hand-written shader with one crashed
   the GPU. vcg never makes such a jump.

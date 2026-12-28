@@ -1,0 +1,15 @@
+// smoothstep(t - w, t + w, x) is (x - t) / 2w + 0.5 before the curve; with w
+// from a length or a sqrt, the reciprocal root is all it takes
+float edge(float t, float w, float x)
+{
+	return smoothstep(t - w, t + w, x);
+}
+
+float4 main(float4 v : TEXCOORD0, float4 q : TEXCOORD1, uniform float u) : COLOR
+{
+	float a = edge(0.5, length(v.xy) * 0.7, v.z);
+	float b = edge(u, abs(q.x) + 0.1, v.w);
+	float c = q.y / (length(q.zw) * 3.0);
+	float d = smoothstep(0.2 - q.z, q.w + 0.2, v.x);
+	return float4(a, b, c, d);
+}

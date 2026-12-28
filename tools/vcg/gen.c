@@ -758,6 +758,39 @@ static val vunary(int op, val v, vcg_loc loc)
 	return r;
 }
 
+/* Pixel shaders: the operation that worked out all of v, its lanes in order,
+ * or NULL */
+static const irop *made_by(const val *v)
+{
+	if (G.is_vertex || v->n < 1 || v->ty == TY_BOOL || v->c[0].base < 0)
+		return NULL;
+	for (int l = 0; l < v->n; l++)
+		if (v->c[l].base != v->c[0].base || v->c[l].ch != l)
+			return NULL;
+	for (int i = G.nops - 1; i >= 0 && i > G.nops - 128; i--)
+		if (G.ops[i].dst == v->c[0].base)
+			return G.ops[i].mask == (1u << v->n) - 1 ? &G.ops[i] : NULL;
+	return NULL;
+}
+
+/* 1 / (k * v) in *r where v is constants times 1 / x, as a length or a sqrt
+ * is: x times a constant, and no reciprocal at all */
+static int scaled_rcp(val v, float k, val *r, vcg_loc loc)
+{
+	const irop *o;
+	while ((o = made_by(&v)) && o->op == O_MUL && !o->neg) {
+		int c = all_const(&o->s[0]) ? 0 : 1;
+		if (!all_const(&o->s[c]) || !all_equal_const(&o->s[c], o->s[c].c[0].k))
+			return 0;
+		k *= o->s[c].c[0].k;
+		v = o->s[1 - c];
+	}
+	if (!o || o->op != O_RCP || !isfinite(1.0f / k) || 1.0f / k == 0.0f)
+		return 0;
+	*r = binop(O_MUL, o->s[0], vconst(1.0f / k, v.n), 0, loc);
+	return 1;
+}
+
 /* clamp: max(min(v, high), low), as Cg defines it and Sony's compiler does.
  * The order decides what becomes of a v that is not a number: the upper
  * limit. vitaGL's lighting gives that for a shininess of 0 (run 81). */
@@ -782,6 +815,9 @@ static val vdiv(val a, val b, vcg_loc loc)
 	}
 	if (a.n != b.n && a.n != 1 && b.n != 1)
 		vcg_error(loc, "mixing %d- and %d-component values; use a swizzle to pick components", a.n, b.n);
+	val r;
+	if (scaled_rcp(b, 1, &r, loc))
+		return binop(O_MUL, a, r, 0, loc);
 	return binop(O_MUL, a, vunary(O_RCP, b, loc), 0, loc);
 }
 
@@ -2297,9 +2333,10 @@ static val vacos_pixel(val v, int want_asin, vcg_loc loc)
 	val p = vconst(c[4], k);
 	for (int i = 3; i >= 0; i--)
 		p = binop(O_ADD, binop(O_MUL, p, a, 0, loc), vconst(c[i], k), 0, loc);
-	/* sqrt, with something above 0 to take the reciprocal of */
-	val d = binop(O_MAX, binop(O_ADD, a, vconst(1, k), 1, loc), vconst(1e-30f, k), 0, loc);
-	d = binop(O_MUL, d, vunary(O_RSQ, d, loc), 0, loc);
+	/* as sqrt() does it: exactly 0 for 0, so that acos(1) is 0 and frac() of
+	 * its negative isn't almost 1 */
+	val d = binop(O_MAX, binop(O_ADD, a, vconst(1, k), 1, loc), vconst(0, k), 0, loc);
+	d = vunary(O_RCP, vunary(O_RSQ, d, loc), loc);
 	val r = binop(O_MUL, p, d, 0, loc);
 	if (want_asin)
 		r = binop(O_ADD, r, vconst(c[0], k), 1, loc);
@@ -2939,8 +2976,27 @@ static val call(const vcg_node *n)
 		/* t = saturate((x - a) / (b - a)); t * t * (3 - 2t) */
 		nargs(n, 3);
 		val a = arg(n, 0), b = arg(n, 1), x = arg(n, 2);
-		val range = binop(O_ADD, a, b, 1, n->loc);
-		val t = vdiv(binop(O_ADD, a, x, 1, n->loc), range, n->loc);
+		const irop *lo = made_by(&a), *hi = made_by(&b);
+		val t;
+		int c = -1; /* the operand of hi that is the middle */
+		if (lo && hi && a.n == b.n && lo->op == O_ADD && lo->neg && hi->op == O_ADD && !hi->neg)
+			for (int j = 0; j < 2 && c < 0; j++)
+				if (same_val(&lo->s[1], &hi->s[j]) && same_val(&lo->s[0], &hi->s[1 - j]))
+					c = j;
+		if (c >= 0) {
+			/* from m - w to m + w: (x - m) / 2w + 0.5. An infinite w gives
+			 * the middle, where the long way has inf / inf and ends at 1 */
+			val w = lo->s[0], m = lo->s[1], r;
+			val d = binop(O_ADD, m, x, 1, n->loc);
+			if (scaled_rcp(w, 2, &r, n->loc))
+				d = binop(O_MUL, d, r, 0, n->loc);
+			else
+				d = binop(O_MUL, vdiv(d, w, n->loc), vconst(0.5f, w.n), 0, n->loc);
+			t = binop(O_ADD, d, vconst(0.5f, d.n), 0, n->loc);
+		} else {
+			val range = binop(O_ADD, a, b, 1, n->loc);
+			t = vdiv(binop(O_ADD, a, x, 1, n->loc), range, n->loc);
+		}
 		t = limit(t, vconst(0, t.n), vconst(1, t.n), n->loc);
 		val k = binop(O_ADD, binop(O_MUL, t, vconst(-2, t.n), 0, n->loc), vconst(3, t.n), 0, n->loc);
 		return binop(O_MUL, binop(O_MUL, t, t, 0, n->loc), k, 0, n->loc);
@@ -4254,12 +4310,20 @@ static void gather(void)
 			val *v = i < G.nops ? &G.ops[i].s[k] : &G.roots[k];
 			if ((i < G.nops && !G.ops[i].live) || v->ty == TY_BOOL || v->n < 2 || one_base(v, (1u << v->n) - 1) >= 0)
 				continue;
+			/* the lanes that are read; nothing is moved into the others */
+			unsigned rd = (1u << v->n) - 1;
+			if (i < G.nops && any_lane(G.ops[i].op, 0))
+				rd &= G.ops[i].mask;
+			if (!rd || one_base(v, rd) >= 0)
+				continue;
 			/* read twice, as in dot(v, v) */
 			int twin = i < G.nops && k == 0 && G.ops[i].s[1].n == v->n && G.ops[i].s[1].ty != TY_BOOL && same_val(v, &G.ops[i].s[1]);
 			int home[4], values = 0, others = 0, hard = 0, first = G.nops, last = 0; /* the lane that holds it, -1: moved in */
 			for (int j = 0; j < v->n; j++) {
 				int b = v->c[j].base, here = 0, straight = 1;
 				home[j] = -1;
+				if (!(rd >> j & 1) && b < 0)
+					continue;
 				for (int l = 0; l < v->n; l++)
 					if (v->c[l].base == b) {
 						here++;
@@ -4339,7 +4403,7 @@ static void gather(void)
 			for (int j = 0; j < was.n; j++) {
 				unsigned m = 0;
 				for (int l = 0; l < was.n; l++)
-					if (home[l] < 0 && was.c[l].base == was.c[j].base) {
+					if (home[l] < 0 && (rd >> l & 1 || was.c[l].base >= 0) && was.c[l].base == was.c[j].base) {
 						if (l < j)
 							break;
 						m |= 1u << l;

@@ -1,0 +1,8 @@
+// n.y is never read: nothing is moved into its lane
+uniform sampler2D t;
+float4 main(float2 p : TEXCOORD0, float4 q : TEXCOORD1) : COLOR
+{
+	float3 n = normalize(float3(p.x, p.y, sqrt(1.0 - p.x * p.x)));
+	float a = tex2D(t, n.xz * q.xy).x;
+	return float4(a * n.x, n.z, a, 1.0);
+}
