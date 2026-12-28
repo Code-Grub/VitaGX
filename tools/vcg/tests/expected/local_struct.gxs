@@ -14,8 +14,7 @@
 	pack.f32.f32 i2.xyz, (uB, uB+2).xyzz skipinv nosched
 	tst.sub.f32 p0, v, c12 dest_ext s2vscomp sign_test=2 zero_test=2 crcomb_and chan_cc=1 dest_bank=1 skipinv u54=1
 	p0 mov.f32 i1.xyz, i2.xyzw skipinv nosched
-	pack.f32.f32 i0.y, (_k0, _k0).xxxx skipinv nosched
-	p0 mov.f32 i0.x, i0.yyyy skipinv nosched
+	p0 mov.f32 i0.x, _k0.xxxx skipinv nosched
 	mul.f32 i0.y, v.xxxx, v+2.xxxx skipinv nosched
 	mul.f32 i0.z, i0.xxxx, c4.xxxx skipinv nosched
 	mul.f32 i1.xyz, i1.xyzz, i0.zzzz skipinv nosched

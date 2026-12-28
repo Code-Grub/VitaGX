@@ -14,8 +14,7 @@
 	mov.f32 r0.x, i0.xxxx nosched
 	dsx.f32 i1.x, r0.xxxx, r0.xxxx nosched
 	add.f32 i1.xyzw, v.xyzw, i1.xxxx nosched
-	pack.f32.f32 i2.x, (_k0, _k0).xxxx nosched
-	add.f32 i2.x, v.wwww, i2.xxxx s1mod=1 nosched
+	add.f32 i2.x, v.wwww, _k0.xxxx s1mod=1 nosched
 	mul.f32 i0.x, i0.xxxx, c4.xxxx nosched
 	mov.f32 r0.x, i0.xxxx nosched
 	dsy.f32 i0.x, r0.xxxx, r0.xxxx nosched

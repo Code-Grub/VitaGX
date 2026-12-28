@@ -2240,9 +2240,48 @@ static val fold_returns(int first, vcg_type ty, vcg_loc loc, const char *fname);
 /* atan2(y, x). The smaller of |x| and |y| over the larger is from 0 to 1,
  * where a polynomial gives the angle; which was larger and the signs then
  * place it in the circle. */
+/* a + b, or a - b with neg, of values without their signs: one mad2 when both
+ * are worked out by the shader (fold_ops puts the signs' removal in it) */
+static val abs_sum(val a, val b, int neg, vcg_loc loc)
+{
+	if (all_const(&a) || all_const(&b) || G.is_vertex)
+		return neg ? binop(O_ADD, b, a, 1, loc) : binop(O_ADD, a, b, 0, loc);
+	val r = vbase(new_base(B_TEMP, a.n, NULL, loc));
+	irop *o = add_op(O_MAD, r.c[0].base, (1u << a.n) - 1, loc);
+	o->s[0] = a;
+	o->s[1] = vconst(1, a.n);
+	o->s[2] = b;
+	o->neg2 = neg;
+	return r;
+}
+
+/* Pixel shaders. With t = (|x| - |y|) / (|x| + |y|), from -1 to 1, the angle in
+ * the first quarter is pi/4 - atan(t); the signs of x and y move it to its
+ * own. (Sony's compiler does the same with two constants for atan, to 0.01.
+ * These five are right to 0.00002.) The polynomial gives a millionth less than
+ * pi/4 at 1: an angle just above 0 must not come out below it, or a shader
+ * that takes frac() of it gets almost 1. */
+static val vatan2_pixel(val y, val x, vcg_loc loc)
+{
+	int k = y.n;
+	/* never 0, so that atan2(0, 0) is 0 */
+	val zero = vconst(0, 1), ax = binop(O_MAX, binop(O_MAX, x, x, 1, loc), vconst(1e-30f, k), 0, loc);
+	val ay = binop(O_MAX, y, y, 1, loc);
+	val t = vdiv(abs_sum(ax, ay, 1, loc), abs_sum(ax, ay, 0, loc), loc), t2 = binop(O_MUL, t, t, 0, loc);
+	static const float c[] = { 0.999854326f, -0.33010596f, 0.179306746f, -0.0838418454f, 0.0201838966f };
+	val p = vconst(c[4], k);
+	for (int i = 3; i >= 0; i--)
+		p = binop(O_ADD, binop(O_MUL, p, t2, 0, loc), vconst(c[i], k), 0, loc);
+	val a = binop(O_ADD, binop(O_MUL, p, t, 0, loc), vconst(0.785398163f, k), 1, loc);
+	a = vsel(vcmp(CMP_LT, x, zero, loc), binop(O_ADD, a, vconst(3.14159265f, k), 1, loc), a, loc);
+	return vsel(vcmp(CMP_LT, y, zero, loc), binop(O_ADD, a, vconst(0, k), 1, loc), a, loc);
+}
+
 static val vatan2(val y, val x, vcg_loc loc)
 {
 	int k = y.n;
+	if (!G.is_vertex && !(all_const(&y) && all_const(&x)))
+		return vatan2_pixel(y, x, loc);
 	val zero = vconst(0, 1), ax = binop(O_MAX, x, x, 1, loc), ay = binop(O_MAX, y, y, 1, loc);
 	val big = binop(O_MAX, binop(O_MAX, ax, ay, 0, loc), vconst(1e-30f, k), 0, loc), small = binop(O_MIN, ax, ay, 0, loc);
 	val q = vdiv(small, big, loc), q2 = binop(O_MUL, q, q, 0, loc);
@@ -4294,6 +4333,11 @@ static irop *emit_op(int op, int dst, unsigned mask, vcg_loc loc)
 	return o;
 }
 
+/* Pixel shaders: the same constant in every lane of m is read straight from
+ * the constant block (Sony: min.f32 i0.x, i0.xyzw, sa40.xxxx), not moved into
+ * an internal register first. */
+static void one_constant(val *v, unsigned m, vcg_loc loc);
+
 /* Point the constant lanes in m at a literal holding each distinct value
  * once (a broadcast 0.125 is one word read as .xxxx). */
 static void literalize(val *v, unsigned m, vcg_loc loc)
@@ -4403,6 +4447,19 @@ static int src1_ok(val *v, unsigned m, vcg_loc loc)
 /* Broadcast constant src2 from the built-in table: c0.xxxx is 0.0,
  * c12.xxxx 0.5, c1.yyyy 1.0 and c4.xxxx 2.0 (Sony uses all four); -1 if v is
  * not one of those. */
+static void one_constant(val *v, unsigned m, vcg_loc loc)
+{
+	int first = -1;
+	for (int l = 0; l < 4; l++)
+		if (m >> l & 1) {
+			if (l >= v->n || v->c[l].base >= 0 || (first >= 0 && v->c[l].k != v->c[first].k))
+				return;
+			first = first < 0 ? l : first;
+		}
+	if (first >= 0 && !G.is_vertex)
+		literalize(v, m, loc);
+}
+
 static const char *const_name(int k) { return k == 1 ? "c1.yyyy" : k == 4 ? "c4.xxxx" : k == 12 ? "c12.xxxx" : "c0.xxxx"; }
 static int const_src2(const val *v, unsigned m)
 {
@@ -4481,6 +4538,8 @@ static void legal_bin(const irop *o, int idx)
 		return;
 	}
 	if (o->neg || o->abs[0]) {
+		if (!src2_ok(&b, m))
+			one_constant(&b, m, o->loc);
 		if (!src2_ok(&b, m))
 			b = materialize(b, m, o->loc);
 		if (!src1_ok(&a, m, o->loc))
@@ -4998,6 +5057,8 @@ static void legal_sel(const irop *o)
 				continue;
 			while (!(m >> l & 1))
 				l++;
+			if (!movsrc_text(t, sizeof(t), &v, m))
+				one_constant(&v, m, o->loc);
 			int p = emit_cond(o->lc[l], o->loc), from = nF;
 			if ((!is_temp_val(&v, m) || table_swz(&v, m, 16) < 0) && !movsrc_text(t, sizeof(t), &v, m))
 				v = materialize(v, m, o->loc);
@@ -5022,6 +5083,8 @@ static void legal_sel(const irop *o)
 		val tv = o->s[0];
 		int p = G.tight ? emit_cond(o->lc[l], o->loc) : 0;
 		char t[200];
+		if (!G.is_vertex && !movsrc_text(t, sizeof(t), &tv, mh))
+			one_constant(&tv, mh, o->loc);
 		if ((!is_temp_val(&tv, mh) || table_swz(&tv, mh, 16) < 0) && (G.is_vertex || !movsrc_text(t, sizeof(t), &tv, mh)))
 			tv = materialize(tv, mh, o->loc);
 		if (!G.tight)

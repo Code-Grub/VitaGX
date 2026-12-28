@@ -17,8 +17,7 @@
 
 .secondary
 	add.f32 _u0.x, _k2.xxxx, uLevel.xxxx s1mod=1 skipinv nosched
-	pack.f32.f32 i0.x, (_k2, _k2).xxxx skipinv nosched
-	add.f32 _u1.x, uLevel.xxxx, i0.xxxx s1mod=1 skipinv
+	add.f32 _u1.x, uLevel.xxxx, _k2.xxxx s1mod=1 skipinv
 	nop u51_44=0x40
 
 .primary

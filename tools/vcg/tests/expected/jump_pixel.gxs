@@ -28,7 +28,7 @@
 	mov.f32 r6.xy, i1.xyzw skipinv nosched
 	mov.f32 r8.xy, i1.zwzw skipinv
 	tst.sub.f32 p0, i0, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 skipinv
-	p0 br +123
+	p0 br +120
 	nop nosched
 	pack.f32.f32 i0.xyzw, (p, p+2).xyzw skipinv nosched
 	pack.f32.f32 i1.xyzw, (_k0, _k0).xxxx skipinv nosched
@@ -43,8 +43,7 @@
 	mul.f32 r16.xy, i0.zwww, i1.zwzw skipinv nosched
 	pack.f32.f32 i0.xyzw, (r14, r16).xyzw skipinv nosched
 	mad2.f32 i0.xyzw, i0.xyzw, _k2.xxxx, _k3.xxxx s0abs skipinv nosched
-	pack.f32.f32 i1.xyzw, (_k4, _k4).xxxx skipinv nosched
-	add.f32 i1.xyzw, r10.wzyx, i1.xyzw s1mod=2 skipinv nosched
+	add.f32 i1.xyzw, r10.wzyx, _k4.xxxx s1mod=2 skipinv nosched
 	rsq.f32.f32 i2.x, i1.x skipinv nosched
 	rsq.f32.f32 i2.y, i1.y skipinv nosched
 	rsq.f32.f32 i2.z, i1.z skipinv nosched
@@ -80,8 +79,7 @@
 	mul.f32 r20.xy, i0.zwww, i1.zwzw skipinv nosched
 	pack.f32.f32 i0.xyzw, (r18, r20).xyzw skipinv nosched
 	mad2.f32 i0.xyzw, i0.xyzw, _k2.xxxx, _k3.xxxx s0abs skipinv nosched
-	pack.f32.f32 i1.xyzw, (_k4, _k4).xxxx skipinv nosched
-	add.f32 i1.xyzw, r14.wzyx, i1.xyzw s1mod=2 skipinv nosched
+	add.f32 i1.xyzw, r14.wzyx, _k4.xxxx s1mod=2 skipinv nosched
 	rsq.f32.f32 i2.x, i1.x skipinv nosched
 	rsq.f32.f32 i2.y, i1.y skipinv nosched
 	rsq.f32.f32 i2.z, i1.z skipinv nosched
@@ -118,8 +116,7 @@
 	mul.f32 r20.xy, i0.zwww, i1.zwzw skipinv nosched
 	pack.f32.f32 i0.xyzw, (r18, r20).xyzw skipinv nosched
 	mad2.f32 i0.xyzw, i0.xyzw, _k2.xxxx, _k3.xxxx s0abs skipinv nosched
-	pack.f32.f32 i1.xyzw, (_k4, _k4).xxxx skipinv nosched
-	add.f32 i1.xyzw, r10.wzyx, i1.xyzw s1mod=2 skipinv nosched
+	add.f32 i1.xyzw, r10.wzyx, _k4.xxxx s1mod=2 skipinv nosched
 	rsq.f32.f32 i2.x, i1.x skipinv nosched
 	rsq.f32.f32 i2.y, i1.y skipinv nosched
 	rsq.f32.f32 i2.z, i1.z skipinv nosched
@@ -166,8 +163,7 @@
 	mul.f32 r16.xy, i0.zwww, i1.zwzw skipinv nosched
 	pack.f32.f32 i0.xyzw, (r14, r16).xyzw skipinv nosched
 	mad2.f32 i0.xyzw, i0.xyzw, _k2.xxxx, _k3.xxxx s0abs skipinv nosched
-	pack.f32.f32 i1.xyzw, (_k4, _k4).xxxx skipinv nosched
-	add.f32 i1.xyzw, r10.wzyx, i1.xyzw s1mod=2 skipinv nosched
+	add.f32 i1.xyzw, r10.wzyx, _k4.xxxx s1mod=2 skipinv nosched
 	rsq.f32.f32 i2.x, i1.x skipinv nosched
 	rsq.f32.f32 i2.y, i1.y skipinv nosched
 	rsq.f32.f32 i2.z, i1.z skipinv nosched
@@ -193,7 +189,7 @@
 	mov.f32 r10.xy, i0.xyzw skipinv nosched
 	mov.f32 r12.xy, i0.zwzw skipinv
 	tst.sub.f32 p0, r0, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 skipinv
-	!p0 br +76
+	!p0 br +74
 	nop nosched
 	pack.f32.f32 i0.xyzw, (uB, uB+2).yxwz skipinv nosched
 	pack.f32.f32 i1.xyzw, (_k0, _k0).xxxx skipinv nosched
@@ -208,8 +204,7 @@
 	mul.f32 r16.xy, i0.zwww, i1.zwzw skipinv nosched
 	pack.f32.f32 i0.xyzw, (r14, r16).xyzw skipinv nosched
 	mad2.f32 i0.xyzw, i0.xyzw, _k2.xxxx, _k3.xxxx s0abs skipinv nosched
-	pack.f32.f32 i1.xyzw, (_k4, _k4).xxxx skipinv nosched
-	add.f32 i1.xyzw, r6.wzyx, i1.xyzw s1mod=2 skipinv nosched
+	add.f32 i1.xyzw, r6.wzyx, _k4.xxxx s1mod=2 skipinv nosched
 	rsq.f32.f32 i2.x, i1.x skipinv nosched
 	rsq.f32.f32 i2.y, i1.y skipinv nosched
 	rsq.f32.f32 i2.z, i1.z skipinv nosched
@@ -245,8 +240,7 @@
 	mul.f32 r20.xy, i0.zwww, i1.zwzw skipinv nosched
 	pack.f32.f32 i0.xyzw, (r18, r20).xyzw skipinv nosched
 	mad2.f32 i0.xyzw, i0.xyzw, _k2.xxxx, _k3.xxxx s0abs skipinv nosched
-	pack.f32.f32 i1.xyzw, (_k4, _k4).xxxx skipinv nosched
-	add.f32 i1.xyzw, r14.wzyx, i1.xyzw s1mod=2 skipinv nosched
+	add.f32 i1.xyzw, r14.wzyx, _k4.xxxx s1mod=2 skipinv nosched
 	rsq.f32.f32 i2.x, i1.x skipinv nosched
 	rsq.f32.f32 i2.y, i1.y skipinv nosched
 	rsq.f32.f32 i2.z, i1.z skipinv nosched

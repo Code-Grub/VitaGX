@@ -281,12 +281,13 @@ drops the fraction; `floor` first, and `(int)floor(f)` still does it.
 Most branches are decided at compile time or turned into straight-line code,
 as Sony's compiler does for small shaders. A pixel shader jumps when one side
 of an `if` or `?:` has enough operations that nothing else needs: 6 when the
-condition depends on uniforms alone, so is the same for the whole draw, and
-about 100 when it differs from pixel to pixel, since the pixels that don't
-skip take longer. Those go in a block with a
+condition depends on uniforms alone, so is the same for the whole draw, and 30
+when it differs from pixel to pixel. The pixels that don't skip then take
+longer, so such a shader is compiled without those jumps too, and keeps them
+when they skip ten times what they add. Those go in a block with a
 jump over it (`!p0 br +22`); of nested ifs the outer one jumps. Texture reads
 stay outside, and shaders that discard, run short of registers or keep
-uniforms in memory have no jumps. Hardware runs 90 and 96 checked both.
+uniforms in memory have no jumps. Hardware runs 90 and 96 to 97 checked both.
 
 - **Conditions.** A comparison of two values whose result is known only
   when the shader runs becomes a condition: a test of `a - b` with a sign

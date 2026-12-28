@@ -21,8 +21,7 @@
 	mad2.f32 i0.xy, i0.xyzw, _k1.xxxx, _k2.xxxx skipinv nosched
 	frc.f32 i0.xy, i0.xyyy, i0.xyzw skipinv nosched
 	add.f32 i0.xy, _k3.xxxx, i0.xyzw skipinv nosched
-	pack.f32.f32 i1.xy, (_k2, _k2).xxxx skipinv nosched
-	add.f32 i0.xy, i0.xyyy, i1.xyzw s1mod=2 skipinv nosched
+	add.f32 i0.xy, i0.xyyy, _k2.xxxx s1mod=2 skipinv nosched
 	mul.f32 i1.xy, i0.xyyy, i0.xyzw skipinv nosched
 	mad2.f32 i2.xy, i1.xyzw, _k4.xxxx, _k5.xxxx skipinv nosched
 	mad2.f32 i2.xy, i2.xyzw, i1.xyzw, _k6.xxxx skipinv nosched
@@ -37,8 +36,7 @@
 	mul.f32 i0.xyz, _k1.xxxx, i1.xyzw skipinv nosched
 	frc.f32 i0.xyz, i0.xyzz, i0.xyzw skipinv nosched
 	add.f32 i0.xyz, _k3.xxxx, i0.xyzw skipinv nosched
-	pack.f32.f32 i1.xyz, (_k2, _k2).xxxx skipinv nosched
-	add.f32 i0.xyz, i0.xyzz, i1.xyzw s1mod=2 skipinv nosched
+	add.f32 i0.xyz, i0.xyzz, _k2.xxxx s1mod=2 skipinv nosched
 	mul.f32 i1.xyz, i0.xyzz, i0.xyzw skipinv nosched
 	mad2.f32 i2.xyz, i1.xyzw, _k4.xxxx, _k5.xxxx skipinv nosched
 	mad2.f32 i2.xyz, i2.xyzw, i1.xyzw, _k6.xxxx skipinv nosched
@@ -50,8 +48,7 @@
 	add.f32 i1.y, _k2.xxxx, i1.xxxx skipinv nosched
 	frc.f32 i1.y, i1.yyyy, i1.yyyy skipinv nosched
 	add.f32 i1.y, _k3.xxxx, i1.yyyy skipinv nosched
-	pack.f32.f32 i1.z, (_k2, _k2).xxxx skipinv nosched
-	add.f32 i1.y, i1.yyyy, i1.zzzz s1mod=2 skipinv nosched
+	add.f32 i1.y, i1.yyyy, _k2.xxxx s1mod=2 skipinv nosched
 	mul.f32 i1.z, i1.yyyy, i1.yyyy skipinv nosched
 	mad2.f32 i1.w, i1.zzzz, _k4.xxxx, _k5.xxxx skipinv nosched
 	mad2.f32 i1.w, i1.wwww, i1.zzzz, _k6.xxxx skipinv nosched
@@ -60,8 +57,7 @@
 	mul.f32 i1.y, i1.zzzz, i1.yyyy skipinv nosched
 	frc.f32 i1.x, i1.xxxx, i1.xxxx skipinv nosched
 	add.f32 i1.x, _k3.xxxx, i1.xxxx skipinv nosched
-	pack.f32.f32 i1.z, (_k2, _k2).xxxx skipinv nosched
-	add.f32 i1.x, i1.xxxx, i1.zzzz s1mod=2 skipinv nosched
+	add.f32 i1.x, i1.xxxx, _k2.xxxx s1mod=2 skipinv nosched
 	mul.f32 i1.z, i1.xxxx, i1.xxxx skipinv nosched
 	mad2.f32 i1.w, i1.zzzz, _k4.xxxx, _k5.xxxx skipinv nosched
 	mad2.f32 i1.w, i1.wwww, i1.zzzz, _k6.xxxx skipinv nosched
