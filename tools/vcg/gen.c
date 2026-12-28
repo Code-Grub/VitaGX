@@ -3469,6 +3469,7 @@ static int is_temp_val(const val *v, unsigned m)
  * and which leaves its results next to the uniforms (Sony's compiler does the
  * same). Only while there is plenty of room there. */
 static int g_no_jumps; /* they make more values live at once */
+static int g_no_pixel_jumps, g_pixel_jumps; /* without those per pixel; how many there are */
 static int g_no_once; /* it didn't fit */
 static void once_per_draw(void)
 {
@@ -3742,10 +3743,8 @@ static void gather(void)
  * over it (Sony's compiler: Jazz2's lighting without water). Whatever is left
  * in the registers of a block that was jumped over is never read. */
 #define JUMP_MIN 6 /* a jump and what it needs take about four */
-/* and when the condition differs from pixel to pixel: only some skip it, and
- * the others take longer. Jazz2's shaders with 28 to 61 instructions to skip
- * were 2% to 7% slower with the jump (hardware run 96). */
-#define JUMP_MIN_PIXEL 100
+/* and when the condition differs from pixel to pixel: see worth_it */
+#define JUMP_MIN_PIXEL 30
 
 /* every value the condition tests is a uniform or worked out from them */
 static int same_for_draw(int h)
@@ -4038,7 +4037,7 @@ static void find_jumps(void)
 	/* conditions that are the same for the whole draw first, as those jumps
 	 * always pay; of nested ifs the outer one first (its O_SEL is the last),
 	 * which leaves out the most. A block doesn't hold another. */
-	for (int pixel = 0; pixel < 2; pixel++)
+	for (int pixel = 0; pixel < 2 - g_no_pixel_jumps; pixel++)
 		for (int i = G.nops - 1; i >= 0; i--) {
 			const irop *o = &G.ops[i];
 			int h = o->live && o->op == O_SEL && !o->jump ? one_cond(o) : -1, seen = 0;
@@ -4053,7 +4052,8 @@ static void find_jumps(void)
 				int at = 0;
 				while (!(G.ops[at].live && G.ops[at].op == O_SEL && !G.ops[at].jump && one_cond(&G.ops[at]) == h))
 					at++;
-				(void)jump_block(h, side, at, in, read, first, last, tmp);
+				if (jump_block(h, side, at, in, read, first, last, tmp))
+					g_pixel_jumps += pixel;
 			}
 			i = G.nops; /* they moved */
 		}
@@ -7968,6 +7968,7 @@ static void try_generate(void *ctx)
 {
 	attempt *a = ctx;
 	void *mark = vcg_mark();
+	g_pixel_jumps = 0;
 	g_no_once = 0;
 	char *s = generate(a->u, a->t, a->opt, -1, a->more, a->tight);
 	int once = 0;
@@ -7991,7 +7992,57 @@ static void try_generate(void *ctx)
 	a->s = s;
 }
 
+/* the instructions of a program, and in *skipped those its jumps leave out */
+static int code_size(const char *s, int *skipped)
+{
+	int n = 0;
+	*skipped = 0;
+	for (s = strstr(s, "\n.primary"); s && *s; s = strchr(s + 1, '\n')) {
+		const char *br = s[1] == '\t' ? strstr(s, " br +") : NULL, *end = strchr(s + 1, '\n');
+		n += s[1] == '\t';
+		if (br && end && br < end)
+			*skipped += atoi(br + 5) - 1;
+	}
+	return n;
+}
+
+/* A jump that only some pixels take makes all the others take longer: what it
+ * skips must be worth it when one pixel in ten does (hardware runs 96, 97). */
+static int worth_it(const char *with, const char *without)
+{
+	int skip, skip0, n = code_size(with, &skip), n0 = code_size(without, &skip0);
+	return skip - skip0 >= 10 * (n - n0);
+}
+
+static char *best_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *opt);
+
+static void plain_generate(void *ctx)
+{
+	attempt *a = ctx;
+	a->s = best_generate(a->u, a->t, a->opt);
+}
+
 char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *opt)
+{
+	g_no_pixel_jumps = 0;
+	char *s = best_generate(u, t, opt);
+	if (!g_pixel_jumps)
+		return s;
+	vcg_warn_mute(1); /* they were given */
+	g_no_pixel_jumps = 1;
+	attempt a = { u, t, opt, 0, 0, NULL };
+	int failed = vcg_try(plain_generate, &a);
+	vcg_warn_mute(0);
+	if (failed || worth_it(s, a.s)) {
+		if (!failed)
+			free(a.s);
+		return s;
+	}
+	free(s);
+	return a.s;
+}
+
+static char *best_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *opt)
 {
 	attempt a = { u, t, opt, 0, 0, NULL };
 	g_no_jumps = 0;
