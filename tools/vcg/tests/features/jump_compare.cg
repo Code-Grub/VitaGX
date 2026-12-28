@@ -1,0 +1,29 @@
+// No jump that only some pixels take before a texture read, ddx or ddy: they
+// compare a pixel with its neighbors, which must be at the same place. One on
+// a uniform is fine there, and one after the last read.
+uniform sampler2D uTex;
+uniform float uOn;
+float4 heavy(float4 v, float4 p)
+{
+	v = v * 0.3 + p.zwxy * 0.2;
+	v = v * v * (3.0 - 2.0 * v) + sqrt(abs(p.wzyx) + 0.1);
+	v = saturate(v * 0.4 + v.yzwx * p.zwxy * 0.1);
+	v = v * v * (3.0 - 2.0 * v) + exp2(-abs(p));
+	v = v * 0.5 + abs(v.yzwx - p.zwxy) * 0.1;
+	v = v * v * 0.2 + normalize(abs(p) + 3.0);
+	v = max(v * 0.3 + v.yzwx * 0.2, p.zwxy * 0.1);
+	return v * (1.5 - 0.5 * v) + dot(v, p) * 0.1;
+}
+float4 main(float4 p : TEXCOORD0, float4 q : TEXCOORD1) : COLOR
+{
+	float4 a = p.wzyx * 0.5;
+	if (dot(p.xy, p.xy) < 0.5)
+		a += heavy(q, p);
+	if (uOn > 0.5)
+		a = heavy(a, q);
+	float4 t = tex2D(uTex, q.xy * 1.01 + a.x * 0.01);
+	t += abs(ddx(a.y)) + abs(ddy(a.z));
+	if (p.z > q.z)
+		t = heavy(t, q) + heavy(a, p);
+	return t;
+}

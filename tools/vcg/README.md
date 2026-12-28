@@ -284,7 +284,9 @@ of an `if` or `?:` has enough operations that nothing else needs: 6 when the
 condition depends on uniforms alone, so is the same for the whole draw, and 30
 when it differs from pixel to pixel. The pixels that don't skip then take
 longer, so such a shader is compiled without those jumps too, and keeps them
-when they skip ten times what they add. Those go in a block with a
+when they skip ten times what they add. There is no such jump before a
+texture read, `ddx` or `ddy`: those compare a pixel with its three neighbors,
+which must not be elsewhere in the program (hardware run 101). Those go in a block with a
 jump over it (`!p0 br +22`); of nested ifs the outer one jumps. Texture reads
 stay outside, and shaders that discard, run short of registers or keep
 uniforms in memory have no jumps. Hardware runs 90 and 96 to 97 checked both.
