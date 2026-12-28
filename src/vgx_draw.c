@@ -55,47 +55,41 @@ typedef struct {
 	unsigned char ref, compareMask, writeMask;
 } StencilFace;
 
+/* In the order of use: what every draw reads comes first and together, so
+ * that it takes few lines of the CPU's cache (32 bytes each); what only state
+ * calls read comes last. Moving fields around here has cost up to 8% of a
+ * draw call before (hardware runs 79 and 94). */
 static struct {
 	vgxRenderTarget *target;     /* open scene, or NULL */
-
 	vgxProgram *program;
 	const void *streams[VGX_MAX_STREAMS];
-	const vgxTexture *textures[VGX_MAX_TEXTURE_UNITS];
-
-	int blended;
-	SceGxmBlendInfo blend;
-
-	int depthTest;
-	SceGxmDepthFunc depthFunc;
-	int depthWrite;
-	int stencilTest;
-	StencilFace stencil[2];      /* front, back */
-	vgxCullMode cull;
-
-	int vpX, vpY;
-	unsigned int vpW, vpH;
-
 	int scissor;
-	unsigned int scX, scY, scW, scH;
+	int blended;
 
-	uint16_t *seqIndices;
-
+	vgxProgram *fpProg;          /* last fragment variant lookup: program, */
+	unsigned int fpSerial;       /* blend serial */
+	SceGxmFragmentProgram *fp;   /* and its result */
 	/* Bumped by every vgxSetBlendInfo, so the fragment variant lookup can
 	 * be skipped while program and blend stay the same. */
 	unsigned int blendSerial;
-	vgxProgram *fpProg;          /* last lookup: program, */
-	unsigned int fpSerial;       /* blend serial */
-	SceGxmFragmentProgram *fp;   /* and its result */
 
 	/* What the last draw wrote to the context. NULL / sentTexValid 0 =
 	 * unknown, write at the next draw. */
 	const SceGxmVertexProgram *sentVertex;
 	const SceGxmFragmentProgram *sentFragment;
 	const void *sentStreams[VGX_MAX_STREAMS];
-	SceGxmTexture sentTex[VGX_MAX_TEXTURE_UNITS];
 	unsigned int sentTexValid;   /* bit per unit */
 	unsigned int texMask;        /* bit per unit with a texture bound */
 	int rawTextures;             /* the program may set textures itself */
+	/* Lines (1), points (2) or triangles (0): what the polygon mode was set
+	 * for, or -1. */
+	int sentShape;
+
+	int uniformSkip;
+	/* Per stage: the program whose uniforms GXM holds since the last
+	 * draw that uploaded them, or NULL. */
+	const vgxProgram *uniformProg[2];
+	uint16_t *seqIndices;
 
 	void (*pending)(void);       /* deferred work (vgx2d batch), or NULL */
 	unsigned int serial;         /* bumped by every public state call */
@@ -113,14 +107,22 @@ static struct {
 	unsigned int batchProbe;
 	unsigned int batchMax;       /* largest draw (indices) that is held */
 	unsigned int batchMaxCopy;   /* same, for vgxDrawElements */
-	int uniformSkip;
-	/* Per stage: the program whose uniforms GXM holds since the last
-	 * draw that uploaded them, or NULL. */
-	const vgxProgram *uniformProg[2];
-	/* Lines (1), points (2) or triangles (0): what the polygon mode was set
-	 * for, or -1. At the end, so that what every draw reads stays together. */
-	int sentShape;
-} d;
+
+	/* long, and most draws use the first one or two */
+	SceGxmTexture sentTex[VGX_MAX_TEXTURE_UNITS];
+	const vgxTexture *textures[VGX_MAX_TEXTURE_UNITS];
+
+	SceGxmBlendInfo blend;
+	int depthTest;
+	SceGxmDepthFunc depthFunc;
+	int depthWrite;
+	int stencilTest;
+	StencilFace stencil[2];      /* front, back */
+	vgxCullMode cull;
+	int vpX, vpY;
+	unsigned int vpW, vpH;
+	unsigned int scX, scY, scW, scH;
+} d __attribute__((aligned(32)));
 
 /* The held draw (see the top of the file). Active while d.pending is
  * batch_flush. */
@@ -666,8 +668,8 @@ static int prepare_draw(SceGxmContext *ctx)
 	/* Sampling the texture the scene is drawing into is undefined. */
 	if (d.target->texture && (texMask & prog->samplerMask)) {
 		const void *self = d.target->texture->data;
-		for (unsigned int i = 0; i < VGX_MAX_TEXTURE_UNITS; i++)
-			if ((texMask & prog->samplerMask & (1u << i)) && d.textures[i]->data == self)
+		for (unsigned int i = 0, m = texMask & prog->samplerMask; m; i++, m >>= 1)
+			if ((m & 1) && d.textures[i]->data == self)
 				return -1;
 	}
 
