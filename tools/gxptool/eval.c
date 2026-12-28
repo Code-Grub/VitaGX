@@ -1234,7 +1234,7 @@ uniforms:;
 		if (e->in[k].kind == K_LDR && e->is_vertex && !strstr(e->in[k].text, " skipinv"))
 			BAD("%s needs skipinv: in a vertex program a load without it crashed the GPU (hardware run 70)",
 			    e->in[k].text);
-		if (e->in[k].kind == K_BR && k + e->in[k].op > e->ninst)
+		if (e->in[k].kind == K_BR && k + e->in[k].op >= e->ninst)
 			BAD("%s jumps past the end of the program", e->in[k].text);
 		if (e->in[k].kind == K_LDR && !e->hasmem)
 			BAD("%s: the program has no uniform buffer", e->in[k].text);

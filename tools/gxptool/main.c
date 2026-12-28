@@ -231,6 +231,12 @@ static int sched_ok(const char *in, const uint8_t *bin, size_t len)
 			}
 		}
 	}
+	if (usse_jump_check(p.primary, p.primary_count, err, sizeof(err)) ||
+	    usse_jump_check(p.secondary, p.secondary_count, err, sizeof(err))) {
+		fprintf(stderr, "%s: %s\n", in, err); /* never waived */
+		gxp_free(&p);
+		return 0;
+	}
 	if (p.is_fragment && usse_sync_check(p.primary, p.primary_count, p.hdr[H_PROGRAM_FLAGS], err, sizeof(err))) {
 		fprintf(stderr, "%s: %s\n", in, err); /* never waived either */
 		gxp_free(&p);

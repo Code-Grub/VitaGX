@@ -134,6 +134,10 @@ add_test(NAME asm_pixel_jump_no_flag_refused COMMAND gxptool asm ${ET}/pixel_jum
 add_test(NAME asm_pixel_jump_no_sync_refused COMMAND gxptool asm ${ET}/pixel_jump_no_sync.gxs ${CMAKE_CURRENT_BINARY_DIR}/no_sync.gxp)
 set_tests_properties(asm_pixel_jump_no_flag_refused PROPERTIES PASS_REGULAR_EXPRESSION "bit 1 of program_flags is not set")
 set_tests_properties(asm_pixel_jump_no_sync_refused PROPERTIES PASS_REGULAR_EXPRESSION "needs syncstart")
+# a jump to just behind the last instruction runs whatever is in memory there
+add_test(NAME asm_jump_to_end_refused COMMAND gxptool asm ${ET}/jump_to_end.gxs ${CMAKE_CURRENT_BINARY_DIR}/jump_to_end.gxp)
+add_test(NAME eval_jump_to_end_refused COMMAND gxptool eval ${ET}/jump_to_end.gxs)
+set_tests_properties(asm_jump_to_end_refused eval_jump_to_end_refused PROPERTIES PASS_REGULAR_EXPRESSION "past the end of the program")
 # a kill without 0x0000e000 in its control register lost every kept pixel in run 21
 add_test(NAME kill_control_build COMMAND gxptool asm ${ET}/kill_no_control.gxasm ${CMAKE_CURRENT_BINARY_DIR}/kill_no_control.gxp)
 add_test(NAME kill_control_refused COMMAND gxptool eval ${CMAKE_CURRENT_BINARY_DIR}/kill_no_control.gxp)

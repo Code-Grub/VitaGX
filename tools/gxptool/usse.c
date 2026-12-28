@@ -1925,6 +1925,29 @@ int usse_sched_check(const uint64_t *code, size_t n, char *msg, size_t msglen)
 	return -1;
 }
 
+/* ---- jumps out of the program ---- */
+
+int usse_jump_check(const uint64_t *code, size_t n, char *msg, size_t msglen)
+{
+	for (size_t i = 0; i < n; i++) {
+		const form *fm = find_form(code[i]);
+		if (!fm || fm->f != F_br || !(code[i] >> 38 & 1))
+			continue;
+		long off = (long)(code[i] & 0xfffffu);
+		if (off & 0x80000)
+			off -= 0x100000;
+		long to = (long)i + off;
+		if (to >= 0 && to < (long)n)
+			continue;
+		snprintf(msg, msglen,
+		         "instruction %d (br %+ld) jumps %s of the program, and the GPU would run whatever is in memory there: "
+		         "every way through has to reach the last instruction",
+		         (int)i, off, to < 0 ? "to before the start" : "past the end");
+		return -1;
+	}
+	return 0;
+}
+
 /* ---- pixels that take different ways (hardware runs 101 to 104) ---- */
 
 int usse_sync_check(const uint64_t *code, size_t n, uint32_t program_flags, char *msg, size_t msglen)

@@ -10,6 +10,9 @@
 - Fixed: the profiler's GPU wait left out the display queue, where a game
   that shows every frame waits, and counted that time as CPU time.
 - A vgx built with `VGX_PROFILE` needs `ScePower_stub`.
+- gxptool: `asm` and `eval` refuse a `br` that lands outside the program, also
+  just behind the last instruction. A hand-written shader with one crashed
+  the GPU. vcg never makes such a jump.
 
 ## 0.5.0
 

@@ -38,6 +38,12 @@ int usse_sched_check(const uint64_t *code, size_t n, char *msg, size_t msglen);
  * and a message for such a program. */
 int usse_sync_check(const uint64_t *code, size_t n, uint32_t program_flags, char *msg, size_t msglen);
 
+/* A br whose target isn't an instruction of the program. One landing just
+ * behind the last instruction counts: what is in memory there runs next. No
+ * compiler's shader we have does it, and a hand-written one that did crashed
+ * the GPU after three good runs. Returns -1 and a message if there is one. */
+int usse_jump_check(const uint64_t *code, size_t n, char *msg, size_t msglen);
+
 /* Print every instruction form we know with its fields and how well each
  * is understood (used for the README table). */
 void usse_list_forms(FILE *f);

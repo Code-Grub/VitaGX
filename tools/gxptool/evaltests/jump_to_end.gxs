@@ -1,0 +1,12 @@
+; A jump that lands just behind the last instruction: the GPU goes on into
+; whatever is in memory there. The last instruction must be on every way.
+.shader fragment
+.input iterate=texcoord0 comps=4 name=p
+.pixel_jumps
+.primary
+	phas imm wait_cond=7
+	tst.sub.f32 p0, p, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1
+	p0 br +3
+	pack.f16.f32 out.xyzw, (p, p+2).xyzw
+	br +2
+	pack.f16.f32 out.xyzw, (p, p+2).wzyx
