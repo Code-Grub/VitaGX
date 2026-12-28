@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.1
 
 - The profiler shows the real CPU, bus, GPU and crossbar clocks.
   `vgxProfileExpectClocks` tells it what the game set, and the overlay warns
