@@ -251,6 +251,24 @@ not compile yet. If your port needs one of these, please open an issue.
   uploads on screen.
 - **Use vgx2d for 2D.** It batches sprites, shapes and text into few draws.
 
+**Check the clocks first.** Homebrew starts with the GPU at half speed or
+less. Ask for the speeds games run at, then read them back:
+
+```c
+scePowerSetArmClockFrequency(444);
+scePowerSetBusClockFrequency(222);
+scePowerSetGpuClockFrequency(222);
+scePowerSetGpuXbarClockFrequency(166);
+/* the calls return 0 even when a plugin changed the values */
+int gpu = scePowerGetGpuClockFrequency(); /* 222? */
+```
+
+Overclocking plugins can replace what a game asks for. VSH Menu 3.40
+(`vsh.suprx`) without saved settings gave 333 MHz CPU and 111 MHz GPU
+whatever the game set, and once more while it ran: Jazz² took 29.5 ms a frame
+instead of 18.5. Log the clocks next to every time you measure, and read them
+again now and then.
+
 ## A worked example
 
 `examples/bench/backend_vgl.c` and `examples/bench/backend_vgx.c` draw the
