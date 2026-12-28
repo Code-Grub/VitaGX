@@ -2,16 +2,11 @@
 .shader fragment
 .uniform uA 4
 .uniform uSize 2
-.literal _k0 255 0
-.literal _k1 0.00390625 0
-.literal _k2 256 0
-.literal _k3 0.001953125 0
-.literal _k4 3 0
-.literal _k5 5 0
-.literal _k6 4 0
-.literal _k7 7 0
-.literal _k8 0.100000001 0
-.literal _k9 0.0500000007 0
+.literal _k0 255 0.00390625
+.literal _k2 256 0.001953125
+.literal _k4 3 5
+.literal _k6 4 7
+.literal _k8 0.100000001 0.0500000007
 .literal _k10 0.00999999978 0
 .input iterate=texcoord0 comps=4 name=p
 .input iterate=texcoord1 comps=4 name=q
@@ -25,11 +20,11 @@
 	frc.f32 i2.x, i1.xxxx, i1.xxxx skipinv nosched
 	add.f32 i1.x, i2.xxxx, i1.xxxx s1mod=1 skipinv nosched
 	add.f32 i0.x, i0.xxxx, i1.xxxx s1mod=1 skipinv nosched
-	mul.f32 i1.x, _k1.xxxx, i0.xxxx skipinv nosched
+	mul.f32 i1.x, _k0.yyyy, i0.xxxx skipinv nosched
 	frc.f32 i1.x, i1.0000, i1.xxxx skipinv nosched
 	mad2.f32 i0.x, i1.xxxx, _k2.xxxx, i0.xxxx skipinv nosched
-	mad2.f32 r0.x, i0.xxxx, _k1.xxxx, _k3.xxxx skipinv nosched
-	mad2.f32 r2.x, i1.xxxx, _k1.xxxx, _k3.xxxx s1mod=1 skipinv nosched
+	mad2.f32 r0.x, i0.xxxx, _k0.yyyy, _k2.yyyy skipinv nosched
+	mad2.f32 r2.x, i1.xxxx, _k0.yyyy, _k2.yyyy s1mod=1 skipinv nosched
 	mul.f32 i0.xy, p.yzzz, uSize.xyzw skipinv nosched
 	frc.f32 r4.xy, i0.0000, i0.xyzw skipinv nosched
 	frc.f32 r6.xy, i0.xyyy, i0.xyzw skipinv nosched
@@ -42,14 +37,14 @@
 	frc.f32 i0.xyzw, uA.xyzw, i0.xyzw skipinv nosched
 	mov.f32 r12.xy, i0.xyzw skipinv nosched
 	mov.f32 r14.xy, i0.zwzw skipinv nosched
-	mul.f32 i0.x, _k5.xxxx, p+2.yyyy skipinv nosched
+	mul.f32 i0.x, _k4.yyyy, p+2.yyyy skipinv nosched
 	frc.f32 i1.x, i0.xxxx, i0.xxxx skipinv nosched
 	add.f32 i0.x, i1.xxxx, i0.xxxx s1mod=1 skipinv nosched
 	mul.f32 i1.x, _k6.xxxx, q.yyyy skipinv nosched
 	frc.f32 i2.x, i1.xxxx, i1.xxxx skipinv nosched
 	add.f32 i1.x, i2.xxxx, i1.xxxx s1mod=1 skipinv nosched
 	min.f32 r16.x, i1.xxxx, c1.yyyy skipinv nosched
-	mul.f32 r18.x, _k7.xxxx, q+2.xxxx skipinv nosched
+	mul.f32 r18.x, _k6.yyyy, q+2.xxxx skipinv nosched
 	frc.f32 r20.x, r18.0000, r18.xxxx skipinv nosched
 	add.f32 i1.x, i0.xxxx, c1.yyyy s1mod=1 skipinv nosched
 	add.f32 i2.x, i0.xxxx, c0.xxxx s1mod=1 skipinv nosched
@@ -62,7 +57,7 @@
 	pack.f32.f32 i1.zw, (r6, r6).xxxy skipinv nosched
 	mad.f32 i0.xyzw, i0.xyzw, _k8.xxxx, i1.xyzw rpt_mode=3 skipinv nosched
 	pack.f32.f32 i1.xyzw, (r12, r14).xyzw skipinv nosched
-	mad.f32 i0.xyzw, i1.xyzw, _k9.xxxx, i0.xyzw rpt_mode=3 skipinv nosched
+	mad.f32 i0.xyzw, i1.xyzw, _k8.yyyy, i0.xyzw rpt_mode=3 skipinv nosched
 	mov.f32 r0.xy, i0.xyzw skipinv nosched
 	mov.f32 r2.xy, i0.zwzw skipinv nosched
 	mul.f32 i0.x, r20.xxxx, p.xxxx s1mod=1 skipinv nosched

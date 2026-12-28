@@ -3,8 +3,7 @@
 .uniform uMaterial 4
 .uniform uShininess 1 align=2
 .uniform uLow 1 align=2
-.literal _k0 -2 0
-.literal _k1 3 0
+.literal _k0 -2 3
 .input iterate=texcoord0 comps=4 name=a
 
 .primary
@@ -28,7 +27,7 @@
 	mul.f32 i0.x, uMaterial.zzzz, i0.xxxx skipinv nosched
 	min.f32 i0.x, i0.xxxx, c1.yyyy skipinv nosched
 	max.f32 i0.x, i0.xxxx, c0.xxxx skipinv nosched
-	mad2.f32 i2.x, i0.xxxx, _k0.xxxx, _k1.xxxx skipinv nosched
+	mad2.f32 i2.x, i0.xxxx, _k0.xxxx, _k0.yyyy skipinv nosched
 	mul.f32 i0.x, i0.xxxx, i0.xxxx skipinv nosched
 	mul.f32 i1.w, i0.xxxx, i2.xxxx skipinv
 	pack.f16.f32 out.xyzw, (i1, #0).xyzw skipinv

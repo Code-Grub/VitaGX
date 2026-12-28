@@ -3,14 +3,13 @@
 .gxp 1.4
 .sampler base
 .sampler over dependent
-.literal _k0 0.699999988 0
-.literal _k1 0.100000001 0
+.literal _k0 0.699999988 0.100000001
 .literal _k2 0.5 0
 .input fetch=texcoord0 sampler=base format=f32 texel=_texel0
 
 .primary
 	phas imm wait_cond=7
-	mad2.f32 r0.xy, _texel0.xyzw, _k0.xxxx, _k1.xxxx
+	mad2.f32 r0.xy, _texel0.xyzw, _k0.xxxx, _k0.yyyy
 	smp2d.f32 r0, r0, over, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched

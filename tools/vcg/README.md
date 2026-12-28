@@ -481,7 +481,7 @@ uniforms and constants alone goes into the secondary program, which runs once
 per draw, as with Sony's compiler (`_u0`, `_u1`, ... in the short form); not
 when the shader is large or keeps uniforms in memory. Single values that make
 up a vector are worked out in their lane of it, and lanes nothing reads are
-left out. Registers are used again as
+left out. Two single constants share a pair of registers. Registers are used again as
 soon as they are free. A shader that only adds texture colors and
 scales them by constants, such as a blur, runs at half precision as with
 Sony's compiler, `float4` or not: about 0.001 off at most for colors up to 1.

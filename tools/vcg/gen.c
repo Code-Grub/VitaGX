@@ -115,6 +115,7 @@ typedef struct {
 	int mem;    /* B_DTEX: the base + 1 of the uniform (or element) it is loaded from */
 	int loaded; /* it has been, in the code so far */
 	int once;   /* a B_LITERAL the once-per-draw program works out */
+	int named;  /* a B_LITERAL that program's text names already */
 } base;
 
 typedef struct {
@@ -3541,7 +3542,7 @@ static void once_per_draw(void)
 		}
 	}
 	/* the constants the code needs are not counted yet */
-	if (!any || words > 88)
+	if (!any || words > 100)
 		return;
 	for (int b = 0, n = 0; b < G.nb; b++)
 		if (once[b]) {
@@ -7497,6 +7498,37 @@ static void print_code(sbuf *s, const val *out, int direct, int out_written)
 	flush_segment(s, leader, L, n);
 }
 
+/* Two single constants share a pair of registers: .xxxx and .yyyy. */
+static void pair_constants(val *out)
+{
+	int *to = table(33), first = -1, any = 0;
+	for (int b = 0; b < G.nb; b++) {
+		base *l = &G.b[b];
+		to[b] = -1;
+		if (l->kind != B_LITERAL || !l->used || l->once || l->named || l->n != 1)
+			continue;
+		if (first < 0) {
+			first = b;
+			continue;
+		}
+		G.b[first].lit[1] = l->lit[0];
+		G.b[first].n = 2;
+		l->used = 0;
+		to[b] = first;
+		first = -1;
+		any = 1;
+	}
+	for (int i = 0; i <= nF && any; i++)
+		for (int k = 0; k < (i < nF ? 3 : 1); k++) {
+			val *v = i < nF ? &F[i].s[k] : out;
+			for (int j = 0; j < 4; j++)
+				if (j < v->n && v->ty != TY_BOOL && v->c[j].base >= 0 && to[v->c[j].base] >= 0) {
+					v->c[j].base = to[v->c[j].base];
+					v->c[j].ch = 1;
+				}
+		}
+}
+
 /* ---- half precision ----------------------------------------------------------
  * A shader that only adds texture colors and multiplies them by constants, a
  * blur, runs at half precision as with Sony's compiler: texels take 2
@@ -7850,6 +7882,8 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 	}
 
 	char *once = print_once();
+	for (int i = 0; i < G.nb; i++)
+		G.b[i].named = once && G.b[i].kind == B_LITERAL;
 	if (!G.tight && !G.has_kill) {
 		gather();
 		out = G.roots[0];
@@ -8005,6 +8039,8 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 		}
 		nF = w;
 	}
+
+	pair_constants(&out);
 
 	/* ---- print ---- */
 	sbuf s = { 0 };

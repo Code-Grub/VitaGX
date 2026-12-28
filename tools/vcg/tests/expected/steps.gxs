@@ -2,12 +2,9 @@
 .shader fragment
 .uniform uA 4
 .uniform uB 4
-.literal _k0 2 0
-.literal _k1 4 0
-.literal _k2 8 0
-.literal _k3 0.03125 0
-.literal _k4 0.0625 0
-.literal _k5 0.125 0
+.literal _k0 2 4
+.literal _k2 8 0.03125
+.literal _k4 0.0625 0.125
 .literal _k6 0.5 0
 .input iterate=texcoord0 comps=4 name=p
 .input iterate=texcoord1 comps=4 name=q
@@ -75,16 +72,16 @@
 	add.f32 i1.xyzw, i1.2222, c0.xxxx skipinv nosched
 	pack.f32.f32 i2.xyzw, (r4, r6).xyzw skipinv nosched
 	mad.f32 i1.xyzw, i1.xyzw, r8.xyzw, i2.xyzw rpt_mode=3 skipinv nosched
-	pack.f32.f32 i2.xyzw, (_k1, _k1).xxxx skipinv nosched
+	pack.f32.f32 i2.xyzw, (_k0, _k0).yyyy skipinv nosched
 	mad.f32 i1.xyzw, i2.xyzw, r12.xyzw, i1.xyzw rpt_mode=3 skipinv nosched
 	pack.f32.f32 i2.xyzw, (_k2, _k2).xxxx skipinv nosched
 	mad.f32 i1.xyzw, i2.xyzw, r16.xyzw, i1.xyzw rpt_mode=3 skipinv nosched
-	mul.f32 i1.xyzw, _k3.xxxx, i1.xyzw skipinv nosched
+	mul.f32 i1.xyzw, _k2.yyyy, i1.xyzw skipinv nosched
 	pack.f32.f32 i2.xyzw, (r0, r2).xyzw skipinv nosched
 	mad.f32 i1.xyzw, i2.xyzw, _k4.xxxx, i1.xyzw rpt_mode=3 skipinv nosched
 	pack.f32.f32 i2.xyzw, (r20, r22).xyzw skipinv nosched
 	mul.f32 i2.xyzw, r24.xyzw, i2.xyzw skipinv nosched
-	mad.f32 i1.xyzw, i2.xyzw, _k5.xxxx, i1.xyzw rpt_mode=3 skipinv nosched
+	mad.f32 i1.xyzw, i2.xyzw, _k4.yyyy, i1.xyzw rpt_mode=3 skipinv nosched
 	pack.f32.f32 i0.w, (r28, r28).xxxx skipinv nosched
 	mad.f32 i0.xyzw, i0.xyzw, _k6.xxxx, i1.xyzw rpt_mode=3 skipinv
 	pack.f16.f32 out.xyzw, (i0, #0).xyzw skipinv

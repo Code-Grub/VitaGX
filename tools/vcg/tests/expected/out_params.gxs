@@ -2,8 +2,7 @@
 .shader fragment
 .uniform uLimit 1
 .scratch _u0 2
-.literal _k1 3 0
-.literal _k2 0.125 0
+.literal _k1 3 0.125
 .input iterate=texcoord0 comps=4 name=c
 
 .secondary
@@ -27,7 +26,7 @@
 	mov.f32 r2.x, i2.xxxx skipinv nosched
 	add.f32 i2.x, i0.xxxx, c4.xxxx skipinv nosched
 	cmov.f32 i0.x, i0.xxxx test_hi s0_n=61 s2_n=62 skipinv nosched
-	mad2.f32 i0.x, i0.xxxx, _k2.xxxx, _k2.xxxx skipinv nosched
+	mad2.f32 i0.x, i0.xxxx, _k1.yyyy, _k1.yyyy skipinv nosched
 	pack.f32.f32 i1.x, (r0, r0).xxxx skipinv nosched
 	pack.f32.f32 i1.yz, (c, c+2).yyzz skipinv nosched
 	pack.f32.f32 i1.w, (r2, r2).xxxx skipinv nosched

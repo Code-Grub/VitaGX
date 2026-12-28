@@ -3,8 +3,7 @@
 .shader fragment
 .uniform uPick 1
 .structs lights 5 power:1 color:4 at:3 kind:1 range:2x2 turn:3x3 soft:1x3
-.literal _k0 3 0
-.literal _k1 4 0
+.literal _k0 3 4
 .literal _k2 30 0
 .input iterate=texcoord0 comps=4 name=v
 
@@ -19,7 +18,7 @@
 	add.f32 i2.x, i2.xxxx, i0.xxxx s1mod=1 skipinv nosched
 	cmov.f32 i0.x, i1.xxxx test_hi s0_n=60 s2_n=62 skipinv nosched
 	mov.f32 r0.x, i0.xxxx skipinv nosched
-	min.f32 i0.x, _k1.xxxx, r0.xxxx skipinv nosched
+	min.f32 i0.x, _k0.yyyy, r0.xxxx skipinv nosched
 	max.f32 i0.x, i0.xxxx, c0.xxxx skipinv nosched
 	mul.f32 i0.x, _k2.xxxx, i0.xxxx skipinv nosched
 	pack.u16.f32 r2.x, (i0, #0).xxxx skipinv nosched
@@ -63,7 +62,7 @@
 	add.f32 r2.xy, r6.xyyy, i0.xyzw skipinv nosched
 	add.f32 r4.x, r6.zzzz, i0.zzzz skipinv nosched
 	add.f32 i0.x, r0.xxxx, c1.yyyy skipinv nosched
-	min.f32 i0.x, _k1.xxxx, i0.xxxx skipinv nosched
+	min.f32 i0.x, _k0.yyyy, i0.xxxx skipinv nosched
 	max.f32 i0.x, i0.xxxx, c0.xxxx skipinv nosched
 	mul.f32 i0.x, _k2.xxxx, i0.xxxx skipinv nosched
 	pack.u16.f32 r0.x, (i0, #0).xxxx skipinv nosched

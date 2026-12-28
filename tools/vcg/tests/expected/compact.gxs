@@ -15,12 +15,9 @@
 .scratch _u9 2
 .literal _k10 0.100000001 0
 .literal _k11 7.30999994 0
-.literal _k12 0.25 0
-.literal _k13 1.5 0
-.literal _k14 0.300000012 0
-.literal _k15 0.125 0
-.literal _k16 0.0625 0
-.literal _k17 0.03125 0
+.literal _k12 0.25 1.5
+.literal _k14 0.300000012 0.125
+.literal _k16 0.0625 0.03125
 .literal _k18 0.25 0.5 0.125 0
 .input iterate=texcoord0 comps=4 name=p
 .input iterate=texcoord1 comps=4 name=q
@@ -61,7 +58,7 @@
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched
 	pack.f32.f32 i0.xyz, (q, q+2).xyzz skipinv nosched
-	add.f32 i0.xyz, _k13.xxxx, i0.xyzw skipinv nosched
+	add.f32 i0.xyz, _k12.yyyy, i0.xyzw skipinv nosched
 	dp3.f32 i1.x, i0.xyz, i0.xyzz rpt_mode=3 skipinv nosched
 	rsq.f32.f32 i1.x, i1.x skipinv nosched
 	mul.f32 i0.xyz, i0.xyzz, i1.xxxx skipinv nosched
@@ -73,9 +70,9 @@
 	pack.f32.f32 i1.x, (r0, r0).xxxx skipinv nosched
 	pack.f32.f32 i1.y, (r2, r2).xxxx skipinv nosched
 	pack.f32.f32 i1.z, (r4, r4).xxxx skipinv nosched
-	mad.f32 i0.xyz, i1.xyzw, _k15.xxxx, i0.xyzw rpt_mode=3 skipinv nosched
+	mad.f32 i0.xyz, i1.xyzw, _k14.yyyy, i0.xyzw rpt_mode=3 skipinv nosched
 	pack.f32.f32 i1.xyz, (r8, r10).xyzz skipinv nosched
-	mad2.f32 i1.xyz, i1.xyzw, _k16.xxxx, _k17.xxxx skipinv nosched
+	mad2.f32 i1.xyz, i1.xyzw, _k16.xxxx, _k16.yyyy skipinv nosched
 	add.f32 i0.xyz, i0.xyzz, i1.xyzw skipinv nosched
 	min.f32 i1.x, i0.xxxx, _u9.xxxx s1mod=2 skipinv nosched
 	pack.f32.f32 i2.xyz, (r12, r14).xyzz skipinv nosched

@@ -3,8 +3,7 @@
 .uniform u 4
 .scratch _u0 2
 .scratch _u1 2
-.literal _k2 3 0
-.literal _k3 -1 0
+.literal _k2 3 -1
 .input iterate=texcoord0 comps=4 name=a
 .input iterate=color0 comps=4 name=c
 
@@ -40,7 +39,7 @@
 	add.f32 i0.z, a.hhhh, a+2.yyyy s1mod=1 skipinv nosched
 	add.f32 i0.w, i0.0000, c0.xxxx skipinv nosched
 	tst.sub.f32 p1, i0, c0 dest_ext s2vscomp sign_test=1 zero_test=2 crcomb_and chan_cc=2 dest_bank=1 skipinv u54=1
-	p1 mov.f32 i0.w, _k3.xxxx skipinv nosched
+	p1 mov.f32 i0.w, _k2.yyyy skipinv nosched
 	tst.sub.f32 p0, i0, c0 dest_ext s2vscomp sign_test=2 zero_test=2 crcomb_and chan_cc=2 dest_bank=1 skipinv u54=1
 	p0 mov.f32 i0.w, c1.yyyy skipinv nosched
 	pack.f32.f32 i1.xyzw, (c, c+2).xyzw skipinv nosched

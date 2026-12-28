@@ -7,7 +7,9 @@
 - vcg: `atan2`, `atan`, `asin` and `acos` take about a third fewer
   instructions in pixel shaders, right to 0.00002.
 - vcg: `floor` takes one instruction in pixel shaders, not two.
-- vcg: a constant that is an instruction's second operand is read in place.
+- vcg: a constant that is an instruction's second operand is read in place,
+  and two constants share a pair of registers. Pixel shaders with many
+  settings and constants that didn't fit before now compile.
 - vcg: fewer instructions after a jump.
 - `tools/vcg/tests/fuzz_ifs.py`: random shaders full of ifs, compared with
   their source.
