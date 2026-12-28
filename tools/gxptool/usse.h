@@ -32,6 +32,12 @@ int usse_asm(const char *line, uint64_t *inst, char *err, size_t errlen);
  * don't start with phas are not checked. */
 int usse_sched_check(const uint64_t *code, size_t n, char *msg, size_t msglen);
 
+/* Fragment programs whose pixels take different ways: bit 1 of program_flags
+ * and syncstart in front of what compares neighbors belong together. One
+ * without the other crashed the GPU (hardware runs 102 and 103). Returns -1
+ * and a message for such a program. */
+int usse_sync_check(const uint64_t *code, size_t n, uint32_t program_flags, char *msg, size_t msglen);
+
 /* Print every instruction form we know with its fields and how well each
  * is understood (used for the README table). */
 void usse_list_forms(FILE *f);

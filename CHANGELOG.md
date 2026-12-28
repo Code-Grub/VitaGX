@@ -3,7 +3,11 @@
 ## Unreleased
 
 - vcg: an `if` whose condition differs from pixel to pixel also jumps over
-  the side a pixel doesn't need, when that saves enough.
+  the side a pixel doesn't need, when that saves enough. Shaders with much to
+  skip take down to a fifth of the time.
+- gxptool: `.pixel_jumps` for programs whose pixels take different ways.
+  `asm` refuses `syncstart` without it, and a texture read, `dsx` or `dsy`
+  after a jump without `syncstart`: both crashed the GPU.
 - vcg: `atan2`, `atan`, `asin` and `acos` take about a third fewer
   instructions in pixel shaders, right to 0.00002.
 - vcg: `floor` takes one instruction in pixel shaders, not two.

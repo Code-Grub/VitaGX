@@ -263,6 +263,7 @@ typedef struct {
 		int c, side; /* the condition, and its value when the block is needed */
 	} jumps[32];
 	int njumps;
+	int apart; /* a jump per pixel: neighbors can be at different places */
 	struct place *outs; /* arguments of out parameters: 24 for each depth */
 } state;
 static state *g_state;
@@ -4026,12 +4027,6 @@ static int jump_block(int h, int side, int at, char *in, char *read, int *first,
 	}
 	if (n < (same_for_draw(h) ? JUMP_MIN : JUMP_MIN_PIXEL + 2 * leaves(h)))
 		return 0;
-	/* Texture reads, dsx and dsy compare a pixel with its three neighbors.
-	 * After a jump that only some of the four took they are at different
-	 * places, and get other mip levels and slopes (hardware run 101). */
-	for (int i = at; i < G.nops && !same_for_draw(h); i++)
-		if (G.ops[i].live && (G.ops[i].op == O_SMP || G.ops[i].op == O_DSX || G.ops[i].op == O_DSY))
-			return 0;
 	int w = 0;
 	for (int i = 0; i < at; i++)
 		if (!in[i])
@@ -4050,6 +4045,7 @@ static int jump_block(int h, int side, int at, char *in, char *read, int *first,
 		}
 	memcpy(G.ops, tmp, sizeof(irop) * (size_t)G.nops);
 	G.jumps[G.njumps].c = h;
+	G.apart |= !same_for_draw(h);
 	G.jumps[G.njumps++].side = !side;
 	return n;
 }
@@ -6371,6 +6367,12 @@ static void vinst_text(char *o, size_t ol, const irop *e)
  * used i3 were the only ones that failed. */
 #define NIREG 3
 
+/* dsx and dsy that wait for the neighbors: the thread stops before them */
+static int waits(int i)
+{
+	return G.apart && (F[i].op == O_DSX || F[i].op == O_DSY);
+}
+
 static int alloc_try(const val *out, int pack, int *lane)
 {
 	int *last = table(7);
@@ -6413,7 +6415,7 @@ static int alloc_try(const val *out, int pack, int *lane)
 					owner[r][l] = -1;
 		/* a texture read deschedules the thread: nothing may be held in
 		 * i0-i2 across it (Sony keeps such values in r registers) */
-		if (F[i].op == O_SMP || F[i].op == O_LDR || F[i].op == O_BR || F[i].op == O_LAB)
+		if (F[i].op == O_SMP || F[i].op == O_LDR || F[i].op == O_BR || F[i].op == O_LAB || waits(i))
 			for (int r = 0; r < 4; r++)
 				for (int l = 0; l < 4; l++)
 					if (owner[r][l] >= 0 && last[owner[r][l]] > i)
@@ -6670,7 +6672,7 @@ static void spill(int v, int *spilled, int nb0, const val *out, int attempt)
 		if (out->c[j].base >= 0)
 			last[out->c[j].base] = use[out->c[j].base] = nF;
 	for (int i = 0, n = 1; i < nF; i++) {
-		int t = F[i].dst, read = F[i].op == O_SMP || F[i].op == O_LDR || F[i].op == O_BR || F[i].op == O_LAB;
+		int t = F[i].dst, read = F[i].op == O_SMP || F[i].op == O_LDR || F[i].op == O_BR || F[i].op == O_LAB || waits(i);
 		for (int r = 0; r < NIREG; r++)
 			if (own[r] >= 0 && last[own[r]] <= i && own[r] != t)
 				own[r] = -1;
@@ -7392,6 +7394,7 @@ static char *gen_vertex(const vcg_func *f, const char **extra, int nextra, const
 typedef struct {
 	char text[300];
 	int skipinv, can_nosched, tst, writes_i;
+	int can_sync, sync; /* syncstart: the next instruction waits for the pixel's neighbors */
 } pline;
 
 static void flush_segment(sbuf *s, const char *leader, pline *L, int n)
@@ -7416,13 +7419,30 @@ static void flush_segment(sbuf *s, const char *leader, pline *L, int n)
 		const char *ns = "";
 		if (i < n - 2 && L[i].can_nosched)
 			ns = L[i].tst ? " u54=1" : " nosched";
-		sb(s, "\t%s%s%s\n", L[i].text, L[i].skipinv ? " skipinv" : "", ns);
+		sb(s, "\t%s%s%s%s\n", L[i].text, L[i].skipinv ? " skipinv" : "", ns, L[i].sync ? " syncstart" : "");
 	}
+}
+
+/* When a jump can take a pixel elsewhere than its three neighbors, what
+ * compares them has to wait for all four: syncstart on the instruction before
+ * it, and bit 1 of program_flags (.pixel_jumps). Sony's compiler has both.
+ * With one but not the other the GPU crashed (hardware runs 102, 103), with
+ * neither the pixels are wrong (101, 104). This is an instruction that does
+ * nothing, for when the one before can't carry the flag. */
+static void sync_carrier(pline *l, const irop *e)
+{
+	char r[90] = "r0";
+	int b = e->s[0].c[0].base;
+	if (b >= 0 && (G.b[b].kind == B_INPUT || in_r(b)))
+		reg_off(r, sizeof(r), b, 0);
+	memset(l, 0, sizeof(*l));
+	snprintf(l->text, sizeof(l->text), "mov.f32 %s.x, %s.xxxx", r, r);
+	l->can_nosched = 1;
 }
 
 static void print_code(sbuf *s, const val *out, int direct, int out_written)
 {
-	pline *L = vcg_alloc(sizeof(pline) * (size_t)(nF + 8));
+	pline *L = vcg_alloc(sizeof(pline) * (size_t)(2 * nF + 8));
 	int n = 0;
 	const char *leader = G.has_kill ? "phas imm wait_cond=1" : "phas imm wait_cond=7";
 	/* skipinv leaves out the pixels around a triangle's edge that are only
@@ -7438,6 +7458,11 @@ static void print_code(sbuf *s, const val *out, int direct, int out_written)
 	int guard = 0;
 	for (int i = 0; i < nF; i++) {
 		const irop *e = &F[i];
+		if (G.apart && (e->op == O_SMP || e->op == O_DSX || e->op == O_DSY)) {
+			if (!n || !L[n - 1].can_sync)
+				sync_carrier(&L[n++], e);
+			L[n - 1].sync = 1;
+		}
 		if (e->op == O_BR || e->op == O_LAB) {
 			flush_segment(s, leader, L, n);
 			n = 0;
@@ -7475,6 +7500,10 @@ static void print_code(sbuf *s, const val *out, int direct, int out_written)
 		l->can_nosched = e->op != O_SMP && e->op != O_LDR && e->op != O_KILL;
 		l->tst = e->op == O_TST || e->op == O_KTST;
 		l->writes_i = e->dst >= 0 && G.b[e->dst].kind == B_TEMP;
+		/* the instructions Sony's compiler puts it on */
+		static const char *const carry[] = { "mad2.f32 ", "mul.f32 ", "add.f32 ", "min.f32 ", "max.f32 ", "frc.f32 ", "dsx.f32 ", "dsy.f32 " };
+		for (size_t k = 0; k < sizeof(carry) / sizeof(carry[0]); k++)
+			l->can_sync |= !strncmp(l->text, carry[k], strlen(carry[k]));
 	}
 	if (G.has_kill) {
 		pline *l = &L[n++];
@@ -8171,6 +8200,8 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 		}
 		sb(&s, "\n");
 	}
+	if (G.apart)
+		sb(&s, ".pixel_jumps\n");
 	for (int i = 0; i < G.nb; i++)
 		if (G.b[i].kind == B_PAKEEP)
 			sb(&s, ".pa_scratch %s %d\n", G.b[i].name, G.b[i].n <= 2 ? 2 : 4);
@@ -8228,26 +8259,39 @@ static void try_generate(void *ctx)
 	a->s = s;
 }
 
-/* the instructions of a program, and in *skipped those its jumps leave out */
-static int code_size(const char *s, int *skipped)
+/* The instructions of the primary program. saved: three times what its jumps
+ * leave out for a pixel, when one in three jumps. With a jump over each side
+ * of an if every pixel takes one of the two. */
+static int code_size(const char *s, int *saved)
 {
-	int n = 0;
-	*skipped = 0;
+	int n = 0, skip[2] = { 0, 0 }; /* by the predicate's value, for the if so far */
+	char pred = 0;
+	*saved = 0;
 	for (s = strstr(s, "\n.primary"); s && *s; s = strchr(s + 1, '\n')) {
 		const char *br = s[1] == '\t' ? strstr(s, " br +") : NULL, *end = strchr(s + 1, '\n');
 		n += s[1] == '\t';
-		if (br && end && br < end)
-			*skipped += atoi(br + 5) - 1;
+		if (!br || !end || br > end)
+			continue;
+		int side = s[2] == '!', k = atoi(br + 5) - 1;
+		if (br[-1] != pred || skip[side]) {
+			*saved += 2 * (skip[0] < skip[1] ? skip[0] : skip[1]) + (skip[0] > skip[1] ? skip[0] : skip[1]);
+			skip[0] = skip[1] = 0;
+		}
+		pred = br[-1];
+		skip[side] = k;
 	}
+	*saved += 2 * (skip[0] < skip[1] ? skip[0] : skip[1]) + (skip[0] > skip[1] ? skip[0] : skip[1]);
 	return n;
 }
 
-/* A jump that only some pixels take makes all the others take longer: what it
- * skips must be worth it when one pixel in ten does (hardware runs 96, 97). */
+/* Jumps that only some pixels take need a mode of the GPU in which the whole
+ * program takes about a fifth longer (hardware run 104: 15% to 35%), besides
+ * the instructions they add. What they leave out must be worth that when one
+ * pixel in three jumps. */
 static int worth_it(const char *with, const char *without)
 {
-	int skip, skip0, n = code_size(with, &skip), n0 = code_size(without, &skip0);
-	return skip - skip0 >= 10 * (n - n0);
+	int saved, saved0, n = code_size(with, &saved), n0 = code_size(without, &saved0);
+	return 5 * (saved - saved0) >= 15 * (n - n0) + 3 * n0;
 }
 
 static char *best_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *opt);

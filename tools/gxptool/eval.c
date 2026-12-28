@@ -677,6 +677,8 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 		char pat[80];
 		if (!strcmp(f, "skipinv"))
 			continue; /* skip invalid pixels: one valid fragment here */
+		if (!strcmp(f, "syncstart"))
+			continue; /* the next instruction waits for the pixel's three neighbors */
 		if (!strcmp(f, "nosched")) {
 			I->nosched = 1;
 			continue;

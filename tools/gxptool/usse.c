@@ -1924,3 +1924,39 @@ int usse_sched_check(const uint64_t *code, size_t n, char *msg, size_t msglen)
 	         line);
 	return -1;
 }
+
+/* ---- pixels that take different ways (hardware runs 101 to 104) ---- */
+
+int usse_sync_check(const uint64_t *code, size_t n, uint32_t program_flags, char *msg, size_t msglen)
+{
+	int jumped = 0, synced = 0;
+	for (size_t i = 0; i < n; i++) {
+		char t[512];
+		usse_disasm(code[i], t, sizeof(t));
+		t[strcspn(t, ";")] = 0;
+		const char *s = t + strspn(t, " \t");
+		int guarded = *s == '!' || (s[0] == 'p' && isdigit((unsigned char)s[1]) && s[2] == ' ');
+		if (guarded)
+			s += strcspn(s, " "), s += strspn(s, " ");
+		int slope = !strncmp(s, "dsx.", 4) || !strncmp(s, "dsy.", 4);
+		int compares = slope || (!strncmp(s, "smp", 3) && !strstr(s, "lod_mode"));
+		if ((program_flags & 2) && jumped && compares && !synced) {
+			snprintf(msg, msglen,
+			         "instruction %d (%.60s) compares a pixel with its neighbors after a jump, and bit 1 of program_flags "
+			         "says they can be elsewhere: the instruction before it needs syncstart (this crashed the GPU in "
+			         "hardware run 103)", (int)i, s);
+			return -1;
+		}
+		int starts = strstr(s, " syncstart") != NULL;
+		if (starts && !(program_flags & 2)) {
+			snprintf(msg, msglen,
+			         "instruction %d has syncstart, but bit 1 of program_flags is not set (.pixel_jumps in the short form): "
+			         "this crashed the GPU in hardware run 102", (int)i);
+			return -1;
+		}
+		/* Sony: one syncstart is enough for a dsx and the dsy after it */
+		synced = starts || (synced && slope);
+		jumped |= guarded && !strncmp(s, "br ", 3);
+	}
+	return 0;
+}

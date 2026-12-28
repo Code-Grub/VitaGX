@@ -61,6 +61,7 @@ typedef struct {
 	literal l[MAXN]; int nl;
 	literal sc[MAXN]; int nsc;  /* scratch SA words the secondary program writes */
 	literal ps[MAXN]; int nps;  /* PA words after the inputs (values kept across a phase change) */
+	int pixel_jumps;            /* pixels may take different ways: bit 1 of program_flags */
 	voutput vo[MAXN]; int nvo;
 	finput fi[MAXN]; int nfi;
 	int out_f32;               /* fragment output format */
@@ -483,6 +484,10 @@ static int parse(const char *text, decl *d, char *err, size_t errlen)
 				BAD(".scratch NAME WORDS (SA words the secondary program computes for the primary)");
 			snprintf(l->name, NAMEL, "%s", w.w[0]);
 			d->nsc++;
+		} else if (strcmp(dir, "pixel_jumps") == 0 && d->fragment) {
+			if (w.n)
+				BAD(".pixel_jumps (pixels may take different ways through the code)");
+			d->pixel_jumps = 1;
 		} else if (strcmp(dir, "pa_scratch") == 0 && d->fragment) {
 			literal *l = &d->ps[d->nps];
 			if (d->nps == MAXN || w.n != 2 || num(w.w[1], &l->n) || l->n < 2 || l->n > 16 || l->n % 2)
@@ -1236,7 +1241,8 @@ static int emit(decl *d, layout *L, uint32_t bguid, uint32_t sguid, sbuf *b, cha
 			fetch |= d->fi[i].fetch_tc >= 0;
 			iter |= d->fi[i].iter >= 0;
 		}
-		flags = (v15 ? 0x180001u : 0x1u) | (fetch ? 0x800u : 0) | (iter ? 0x1000u : 0) | (use.kill ? 0x8u : 0);
+		flags = (v15 ? 0x180001u : 0x1u) | (fetch ? 0x800u : 0) | (iter ? 0x1000u : 0) | (use.kill ? 0x8u : 0) |
+		        (d->pixel_jumps ? 0x2u : 0);
 	} else
 		flags = v15 ? 0x190000u : 0x10000u;
 
@@ -1248,7 +1254,7 @@ static int emit(decl *d, layout *L, uint32_t bguid, uint32_t sguid, sbuf *b, cha
 	hdr_line(b, d, "binary_guid", bguid, "our choice: FNV-1a of this file with both GUIDs 0 (Sony's method unknown)");
 	hdr_line(b, d, "source_guid", sguid, "our choice: FNV-1a of the short-form source");
 	hdr_line(b, d, "program_flags", flags, d->fragment ?
-	         "bit 0 fragment; bit 11 an input fetches a texture; bit 12 an input is iterated; bit 3 kill; 0x180000 on every 1.5 sample. Bits 1 and 2 unknown, left 0" :
+	         "bit 0 fragment; bit 11 an input fetches a texture; bit 12 an input is iterated; bit 3 kill; 0x180000 on every 1.5 sample; bit 1 .pixel_jumps. Bit 2 unknown, left 0" :
 	         "bit 16 on every vertex sample, 0x180000 on every 1.5 one. Bit 2 unknown, left 0");
 	hdr_line(b, d, "buffer_flags", (L->size_u ? 0x10000000u : 0) | (L->umem >= 0 ? 0x20000000u : 0),
 	         "0x10000000 default uniforms in registers, 0x20000000 in memory (hardware run 66)");
