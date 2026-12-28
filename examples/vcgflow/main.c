@@ -68,6 +68,7 @@ SHADER(vcgtest_v) SHADER(texture_f) SHADER(textured_alpha_none_f)
 SHADER(f_compare) SHADER(f_logic) SHADER(f_ifelse) SHADER(f_loop) SHADER(f_discard)
 SHADER(f_discard2) SHADER(cc_alpha_f) SHADER(f_expolog) SHADER(f_vector) SHADER(f_deptex)
 SHADER(f_spill) SHADER(f_lit) SHADER(f_lanes) SHADER(f_trig) SHADER(f_trigfine) SHADER(f_units)
+SHADER(f_acos)
 SHADER(p_discard_cfirst_f) SHADER(p_sony_ctl2_f) SHADER(p_sony_ctl6_f)
 
 /* ---- results file (every launch) ---------------------------------- */
@@ -206,6 +207,10 @@ struct Test {
 
 #define TILE_W 128
 #define TILE_H 96
+#define TILE_COLS 7
+#define TILE_ROWS 4
+#define TILE_DX 134
+#define TILE_DY 128
 
 /* Texture A, 4x4 RGBA8, point sampled, clamped: texel colors as bytes. */
 static vgxTexture g_texA;
@@ -367,6 +372,12 @@ static void ex_trigfine(const Test *t, float u, float v, float o[4])
 	set4(o, 0.5f, 0.5f, 0.5f, 0.5f);
 }
 
+static void ex_acos(const Test *t, float u, float v, float o[4])
+{
+	float x = clampf((u - 0.5f) * t->uni[0].v[0], -1, 1), k = t->uni[0].v[2];
+	set4(o, acosf(x) * k, asinf(x) * k + 0.5f, 0.5f, v);
+}
+
 static void ex_units(const Test *t, float u, float v, float o[4])
 {
 	(void)v;
@@ -485,10 +496,14 @@ static Test kTests[] = {
 	  f_trig_gxp, { 1, 1, 1, 1 }, { { "u", 4, { 20.0f, 0.0f, 0.0f, 0.0f } } }, NULL, ex_trig },
 	{ "TRIG ERROR", "vcg: sin2 + cos2 - 1 and both double angle formulas, times 2000 (one step is 0.000002)",
 	  f_trigfine_gxp, { 1, 1, 1, 1 }, { { "u", 4, { 12.0f, 2000.0f, 0.0f, 0.0f } } }, NULL, ex_trigfine },
+	{ "ACOS ASIN", "vcg: acos and asin from -1.2 to 1.2; cos(acos(x)) - x times 200 (one step is 0.00002); dot with an axis",
+	  f_acos_gxp, { 1, 1, 1, 1 }, { { "u", 4, { 2.4f, 200.0f, 0.318309886f, 0.0f } } }, NULL, ex_acos },
 	{ "16 TEXTURES", "vcg: 16 textures read by one shader; vgx refuses the draw while one is missing",
 	  f_units_gxp, { 1, 1, 1, 1 }, { { NULL } }, "t0", ex_units },
 };
 #define TEST_COUNT ((int)(sizeof(kTests) / sizeof(kTests[0])))
+/* a tile below the screen would be checked outside the picture's memory */
+_Static_assert(sizeof(kTests) / sizeof(kTests[0]) <= TILE_COLS * TILE_ROWS, "more tests than tiles on the screen");
 
 /* ---- setup -------------------------------------------------------------- */
 
@@ -716,7 +731,7 @@ static void run_test(Test *t, vgxRenderTarget *screen)
 		sceClibSnprintf(t->note, sizeof(t->note), "BAD IN %d OF %d", t->badFrames, repeats);
 }
 
-/* Result screen: 6 tiles across, 4 rows. Under each tile: the number and
+/* Result screen: TILE_COLS tiles across, TILE_ROWS rows. Under each tile: the number and
  * name (2x), then PASS/FAIL (2x) and a note (1x) on one line. */
 static void draw_labels(void)
 {
@@ -733,7 +748,7 @@ static void draw_labels(void)
 		Test *t = &kTests[i];
 		int ly = t->y + TILE_H + 2;
 		sceClibSnprintf(line, sizeof(line), "%d %s", i + 1, t->name);
-		if (strlen(line) * 12 <= 150)
+		if (strlen(line) * 12 <= TILE_DX - 4)
 			draw_text(t->x, ly, TEXT_WHITE, line);
 		else
 			draw_text_k(t->x, ly + 4, 1, TEXT_WHITE, line);
@@ -767,8 +782,8 @@ int main(void)
 		goto exit;
 
 	for (int i = 0; i < TEST_COUNT; i++) {
-		kTests[i].x = 16 + (i % 6) * 157;
-		kTests[i].y = 32 + (i / 6) * 128;
+		kTests[i].x = 16 + (i % TILE_COLS) * TILE_DX;
+		kTests[i].y = 32 + (i / TILE_COLS) * TILE_DY;
 	}
 	if (setup_texture() < 0) {
 		results_line("setup failed, no tests run");

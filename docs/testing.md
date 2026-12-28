@@ -21,7 +21,7 @@ unsafe homebrew turned on, and nothing else.
 | `vgx_vcgtest.vpk` | VGXV00001 | The vcg shader compiler: 18 self-checking tests and a run 6 replay probe in one app |
 | `vgx_vcgvert.vpk` | VGXW00001 | vcg vertex shaders (milestone 3): 24 self-checking tests and 7 probes in one app |
 | `vgx_sprite2d.vpk` | VGXD00001 | The 2D API (vgx2d): 20 self-checking tests in one app |
-| `vgx_vcgflow.vpk` | VGXF00001 | vcg milestone 4 (comparisons, branches, loops, discard, lighting maths, computed texture reads, sin and cos): 20 self-checking tests and 3 probes in one app |
+| `vgx_vcgflow.vpk` | VGXF00001 | vcg milestone 4 (comparisons, branches, loops, discard, lighting maths, computed texture reads, sin and cos): 22 self-checking tests and 3 probes in one app |
 | `vgx_mathtest.vpk` | VGXM00001 | NEON maths (vgx_math.h): 18 self-checking tests of the C and NEON versions, then C against NEON timings |
 | `vgx_stencil.vpk` | VGXN00001 | Stencil: 13 self-checking tests in one app |
 | `vgx_dxt.vpk` | VGXU00001 | DXT1, DXT3 and DXT5 textures: 15 self-checking tests in one app |

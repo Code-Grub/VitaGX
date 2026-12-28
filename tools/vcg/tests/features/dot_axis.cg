@@ -1,0 +1,6 @@
+// a dot product with an axis is one component, without any arithmetic
+float4 main(float4 v : TEXCOORD0, uniform float4 u) : COLOR
+{
+	float3 n = normalize(v.xyz);
+	return float4(dot(n, float3(0.0, 0.0, 1.0)), dot(float3(0.0, 2.0, 0.0), n), dot(v, float4(0.0, 0.0, 0.0, u.x)), dot(v.xyz, float3(0.0, 0.0, 0.0)));
+}

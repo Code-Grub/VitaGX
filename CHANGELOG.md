@@ -10,6 +10,10 @@
 - Fixed: the profiler's GPU wait left out the display queue, where a game
   that shows every frame waits, and counted that time as CPU time.
 - A vgx built with `VGX_PROFILE` needs `ScePower_stub`.
+- vcg: `acos` and `asin` in pixel shaders take about half the instructions
+  and are right to 0.000006. A `dot` with an axis, such as
+  `dot(n, float3(0, 0, 1))`, takes none. Two shield shaders of Jazz2 take
+  20% and 12% less time.
 - gxptool: `asm` and `eval` refuse a `br` that lands outside the program, also
   just behind the last instruction. A hand-written shader with one crashed
   the GPU. vcg never makes such a jump.

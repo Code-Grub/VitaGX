@@ -196,7 +196,7 @@ add_test(NAME simflow_vcgflow COMMAND simflow_vcgflow)
 # Every counted test must pass; the evaluator refuses probes 20 and 21 (kill
 # u27_0 values not confirmed on hardware), which then show as not run.
 set_tests_properties(simflow_vcgflow PROPERTIES
-  PASS_REGULAR_EXPRESSION "DONE: 21 of 21 passed"
+  PASS_REGULAR_EXPRESSION "DONE: 22 of 22 passed"
   FAIL_REGULAR_EXPRESSION "pixels wrong|FAIL on the result frame")
 
 # The maths test pack's checks (examples/mathtest/mathcheck.c) on this PC:

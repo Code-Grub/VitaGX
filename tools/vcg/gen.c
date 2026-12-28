@@ -1812,7 +1812,8 @@ static val vdot(val a, val b, vcg_loc loc)
 {
 	int n = a.n > b.n ? a.n : b.n;
 	if (!G.is_vertex && n > 1 && !(all_const(&a) && all_const(&b))) {
-		/* one instruction; lanes times a constant 0 are left out */
+		/* one instruction; lanes times a constant 0 are left out, and a
+		 * single lane left is a multiply, or nothing at all by 1 */
 		a = bcast(to_float(a, loc), n, loc);
 		b = bcast(to_float(b, loc), n, loc);
 		val x = a, y = b;
@@ -1834,6 +1835,10 @@ static val vdot(val a, val b, vcg_loc loc)
 			}
 			return vbase(t);
 		}
+		if (!k)
+			return vconst(0, 1);
+		a = x;
+		b = y;
 	}
 	val p = binop(O_MUL, a, b, 0, loc), r = p;
 	r.n = 1;
@@ -2278,6 +2283,28 @@ static val vatan2_pixel(val y, val x, vcg_loc loc)
 	val a = binop(O_ADD, binop(O_MUL, p, t, 0, loc), vconst(0.785398163f, k), 1, loc);
 	a = vsel(vcmp(CMP_LT, x, zero, loc), binop(O_ADD, a, vconst(3.14159265f, k), 1, loc), a, loc);
 	return vsel(vcmp(CMP_LT, y, zero, loc), binop(O_ADD, a, vconst(0, k), 1, loc), a, loc);
+}
+
+/* Pixel shaders: acos(v), or asin(v). acos(a) is sqrt(1 - a) times a
+ * polynomial for a from 0 to 1, and pi minus that on the other side of 0.
+ * Right to 0.000006. The first constant is pi/2 to the bit, so that asin(0)
+ * is 0. Values outside -1 to 1 count as the nearest one inside. */
+static val vacos_pixel(val v, int want_asin, vcg_loc loc)
+{
+	int k = v.n;
+	static const float c[] = { 1.57079637f, -0.21436654f, 0.0860212669f, -0.0382241458f, 0.0100441407f };
+	val a = binop(O_MAX, v, v, 1, loc);
+	val p = vconst(c[4], k);
+	for (int i = 3; i >= 0; i--)
+		p = binop(O_ADD, binop(O_MUL, p, a, 0, loc), vconst(c[i], k), 0, loc);
+	/* sqrt, with something above 0 to take the reciprocal of */
+	val d = binop(O_MAX, binop(O_ADD, a, vconst(1, k), 1, loc), vconst(1e-30f, k), 0, loc);
+	d = binop(O_MUL, d, vunary(O_RSQ, d, loc), 0, loc);
+	val r = binop(O_MUL, p, d, 0, loc);
+	if (want_asin)
+		r = binop(O_ADD, r, vconst(c[0], k), 1, loc);
+	val other = binop(O_ADD, r, vconst(want_asin ? 0 : 3.14159265f, k), 1, loc);
+	return vsel(vcmp(CMP_LT, v, vconst(0, 1), loc), other, r, loc);
 }
 
 static val vatan2(val y, val x, vcg_loc loc)
@@ -2996,6 +3023,8 @@ static val call(const vcg_node *n)
 		}
 		if (f[1] == 't')
 			return vatan2(y, vconst(1, k), n->loc);
+		if (!G.is_vertex && !all_const(&y))
+			return vacos_pixel(y, f[1] == 's', n->loc);
 		/* the other side of a triangle with a long side of 1 */
 		val c = binop(O_MAX, binop(O_ADD, binop(O_MUL, y, y, 0, n->loc), vconst(1, k), 1, n->loc), vconst(0, k), 0,
 		              n->loc);
