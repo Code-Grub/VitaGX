@@ -38,6 +38,11 @@ host_test(stencil_prof_test stencil_test.c
 target_compile_definitions(stencil_prof_test PRIVATE VGX_PROFILE=1)
 add_test(NAME stencil_prof COMMAND stencil_prof_test)
 
+# The profiler's warnings: low clocks, and a GPU shared with something else.
+host_test(profile_test profile_test.c ${ROOT}/src/vgx_profile.c)
+target_compile_definitions(profile_test PRIVATE VGX_PROFILE=1)
+add_test(NAME profile COMMAND profile_test)
+
 # The real frame code: the stencil clear, and that the clear quad is not
 # drawn through the last scene's stencil state.
 host_test(core_clear_test core_clear_test.c

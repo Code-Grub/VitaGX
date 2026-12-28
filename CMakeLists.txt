@@ -59,6 +59,9 @@ target_compile_options(vgx PRIVATE "$<$<COMPILE_LANGUAGE:C>:-O2;-Wall;-Wextra;-s
 # What games linking vgx need: GXM, the display, the controller (for the
 # optional splash's skip buttons) and the maths library.
 target_link_libraries(vgx INTERFACE SceGxm_stub SceDisplay_stub SceCtrl_stub m)
+if(VGX_PROFILE) # it reads the clocks
+  target_link_libraries(vgx INTERFACE ScePower_stub)
+endif()
 
 # vgx with the profiler built in, for test packs that read its numbers.
 if(VGX_BUILD_EXAMPLES)
@@ -69,7 +72,7 @@ if(VGX_BUILD_EXAMPLES)
   )
   target_compile_definitions(vgx_prof PRIVATE VGX_PROFILE=1)
   target_compile_options(vgx_prof PRIVATE "$<$<COMPILE_LANGUAGE:C>:-O2;-Wall;-Wextra;-std=gnu11>")
-  target_link_libraries(vgx_prof INTERFACE SceGxm_stub SceDisplay_stub SceCtrl_stub m)
+  target_link_libraries(vgx_prof INTERFACE SceGxm_stub SceDisplay_stub SceCtrl_stub ScePower_stub m)
 
   # What the example apps log and save screenshots with. Not part of vgx and
   # not installed. Link it before vgx or vgx_prof.
