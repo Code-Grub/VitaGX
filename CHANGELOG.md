@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - vcg: arrays of structs as uniforms, `instances[i].color`, up to 64 KB,
   with the parameter names and layout of Sony's compiler. Jazz2's batched
-  shaders compile. The one with 585 instances takes 0.31 s on the Vita, Sony's compiler 1.6 s.
+  shaders compile. The one with 585 instances takes 0.31 s on the Vita,
+  Sony's compiler 1.6 s.
 - vcg: large shaders, such as pixel art scalers and ambient occlusion. One
   that doesn't fit is compiled again with more room, and in an order that
   keeps fewer values at once. Programs of up to 3,400 instructions were right
@@ -16,8 +17,8 @@
   does.)
 - vcg: pixel shaders take about a third fewer instructions: one for a dot
   product or for `a * b + c`, none for a minus, an `abs` or reading a uniform.
-  A full game with its own shaders, Jazz2, needed about half as much time again for
-  a frame than on Sony's compiler, and now 4 to 9% more.
+  A full game with its own shaders, Jazz2, now needs 5 to 7% more time for a
+  frame than on Sony's compiler.
 - vcg: an `if` on uniforms jumps over the side that isn't needed.
 - vcg: up to four comparisons in one instruction (`cmov`).
 - vcg: blurs run at half precision.

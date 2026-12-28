@@ -143,8 +143,8 @@ if (vcgCompile(source, NULL, &gxp, NULL, log, sizeof(log)) < 0)
 vcg covers most of the Cg that ports use. Of 281 shaders taken from public
 Vita ports and vitaGL's samples, 279 compile and give the same results as
 their source. A full game with its own shaders, Jazz² Resurrection, runs on it
-with frames 4 to 9% longer than with Sony's compiler. Anything vcg doesn't know gives a clear error with a line
-number. See [the language it accepts](tools/vcg/README.md#the-language).
+with frames 5 to 7% longer than with Sony's compiler. Anything vcg doesn't know
+gives a clear error with a line number. See [the language it accepts](tools/vcg/README.md#the-language).
 
 ## Features
 
@@ -185,13 +185,13 @@ limit it is not faster, and was 1% to 3% slower. All the numbers are in
 
 ## Testing
 
-A feature counts as done when it passes on a real Vita. There have been 86
+A feature counts as done when it passes on a real Vita. There have been 95
 hardware runs so far, on firmware 3.65. These suites run on your PC, with no
 Vita needed:
 
 | Suite | Tests | Checks |
 |---|---:|---|
-| `tools/vcg` | 455 | compiling, running shaders, comparing with Sony's output |
+| `tools/vcg` | 472 | compiling, running shaders, comparing with Sony's output |
 | `tools/gxptool` | 70 | assembling, disassembling and evaluating |
 | `tests/host` | 18 | drawing, batching and vgx2d on a stand-in GXM |
 
@@ -200,7 +200,7 @@ How to run them: [testing guide](docs/testing.md) and
 
 ## Known limits
 
-- **vcg:** `half` is computed as `float`. No loops with a count known only at
+- **vcg:** `half` is computed as `float`, but for blurs. No loops with a count known only at
   run time, no textures in vertex shaders, and one color output. Shaders that
   need the GPU's `dual` instructions don't compile yet.
 - **vgx:** no PVRTC textures, and no float or tiled render targets. Scissor
