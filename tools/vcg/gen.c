@@ -3468,6 +3468,7 @@ static int is_temp_val(const val *v, unsigned m)
  * shaders do it in the secondary program, which the GPU runs once per draw
  * and which leaves its results next to the uniforms (Sony's compiler does the
  * same). Only while there is plenty of room there. */
+static int g_no_jumps; /* they make more values live at once */
 static int g_no_once; /* it didn't fit */
 static void once_per_draw(void)
 {
@@ -3889,6 +3890,136 @@ static int jump_block(int h, int side, int at, char *in, char *read, int *first,
 	return n;
 }
 
+/* how often base b is read */
+static int reads_of(int b)
+{
+	int n = 0;
+	for (int i = 0; i <= G.nops; i++)
+		for (int k = 0; k < (i < G.nops ? 3 : 1); k++) {
+			const val *v = i < G.nops ? &G.ops[i].s[k] : &G.roots[0];
+			for (int j = 0; j < v->n && j < 4 && (i == G.nops || G.ops[i].live) && v->ty != TY_BOOL; j++)
+				n += v->c[j].base == b;
+		}
+	for (int i = 0; i < G.ncn; i++)
+		n += G.cn[i].kind == C_LEAF && G.cn[i].d.base == b ? 100 : 0;
+	return n;
+}
+
+static void insert_op(int at, int op, int dst, unsigned mask, const val *v, int jump, vcg_loc loc)
+{
+	memmove(&G.ops[at + 1], &G.ops[at], sizeof(irop) * (size_t)(G.nops++ - at));
+	irop *o = &G.ops[at];
+	memset(o, 0, sizeof(*o));
+	o->op = op;
+	o->dst = dst;
+	o->mask = mask;
+	o->s[0] = *v;
+	o->live = 1;
+	o->jump = jump;
+	o->vout = -1;
+	o->loc = loc;
+}
+
+/* An O_SEL with a side in a block goes away: its result gets the other side's
+ * value before the jump, and the block writes over it (Sony's compiler does
+ * the same). With both sides in blocks, each writes it. */
+static void in_place(int *first, int *last)
+{
+	for (int at = 0; at < G.nops; at++) {
+		const irop o = G.ops[at];
+		if (!o.live || o.op != O_SEL || !o.form || o.jump || G.nops + 5 > G.maxops)
+			continue;
+		int h = one_cond(&o), block[2] = { 0, 0 }, end[2] = { 0, 0 }, start = at, ok = 1;
+		for (int k = 0; k < 2; k++)
+			for (int j = 0; j < G.njumps && (o.form >> k & 1); j++)
+				if (G.jumps[j].c == h && G.jumps[j].side == !k)
+					block[k] = j + 1;
+		for (int i = at; i >= 0; i--)
+			if (G.ops[i].jump && (G.ops[i].jump == block[0] || G.ops[i].jump == block[1]))
+				start = i;
+		for (int i = 0; i < G.nops; i++)
+			for (int k = 0; k < 2; k++)
+				if (block[k] && G.ops[i].jump == block[k])
+					end[k] = i + 1;
+		for (int b = 0; b < G.nb; b++)
+			first[b] = -1;
+		for (int i = 0; i < G.nops; i++)
+			if (G.ops[i].live && G.ops[i].dst >= 0) {
+				if (first[G.ops[i].dst] < 0)
+					first[G.ops[i].dst] = i;
+				last[G.ops[i].dst] = i;
+			}
+		for (int k = 0; k < 2; k++)
+			for (int l = 0; l < 4; l++) {
+				int b = o.mask >> l & 1 ? o.s[k].c[l].base : -1;
+				/* the default must be there before the jump, the other
+				 * value by the end of its block */
+				ok &= b < 0 || first[b] < 0 || last[b] < (block[k] ? end[k] : start);
+			}
+		if (!ok || (!block[0] && !block[1]))
+			continue;
+		G.ops[at].live = 0;
+		for (int k = 0; k < 2; k++) {
+			unsigned left = o.mask;
+			val v = o.s[k];
+			for (int l = 0; l < 4 && block[k]; l++) {
+				/* work it out in its place when nothing else reads it */
+				int b = left >> l & 1 ? v.c[l].base : -1, n = 0, same = 1, one = 0;
+				if (b < 0 || G.b[b].kind != B_TEMP)
+					continue;
+				unsigned m = 0;
+				for (int j = 0; j < 4; j++)
+					if ((o.mask >> j & 1) && v.c[j].base == b) {
+						n++;
+						m |= 1u << j;
+						same &= v.c[j].ch == j;
+					}
+				if (reads_of(b) || !n)
+					continue; /* (the O_SEL is not live any more) */
+				for (int i = 0; i < G.nops; i++) {
+					const irop *w = &G.ops[i];
+					if (w->live && w->dst == b) {
+						same &= w->jump == block[k] && (w->mask & ~m) == 0;
+						one = w->jump == block[k] && n == 1 && w->mask == 1 &&
+						      (w->op == O_MUL || w->op == O_ADD || w->op == O_MIN || w->op == O_MAX || w->op == O_MAD ||
+						       w->op == O_DP || w->op == O_FRC || w->op == O_RCP || w->op == O_RSQ || w->op == O_EXP ||
+						       w->op == O_LOG || w->op == O_LOGA) && first[b] == last[b];
+					}
+				}
+				if (!same && !one)
+					continue;
+				for (int i = 0; i < G.nops; i++) {
+					irop *w = &G.ops[i];
+					if (!w->live || w->dst != b)
+						continue;
+					w->dst = o.dst;
+					if (same)
+						continue;
+					w->mask = 1u << l;
+					for (int q = 0; q < 3 && w->op != O_DP; q++)
+						if (w->s[q].n) {
+							w->s[q].c[l] = w->s[q].c[0];
+							w->s[q].n = w->s[q].n <= l ? l + 1 : w->s[q].n;
+						}
+				}
+				left &= ~m;
+			}
+			if (!left)
+				continue;
+			int to = start;
+			if (block[k])
+				for (to = 0; to < G.nops; to++)
+					if (G.ops[to].jump == block[k] && (to + 1 == G.nops || G.ops[to + 1].jump != block[k])) {
+						to++;
+						break;
+					}
+			insert_op(to, O_MOV, o.dst, left, &v, block[k], o.loc);
+			at++;
+			start += !block[k];
+		}
+	}
+}
+
 static void find_jumps(void)
 {
 	int tried[64], nt = 0, sels = 0;
@@ -3897,7 +4028,7 @@ static void find_jumps(void)
 		if (G.ops[i].live && (G.ops[i].op == O_IDX || G.ops[i].op == O_LDR))
 			return;
 	}
-	if (!sels)
+	if (!sels || g_no_jumps)
 		return;
 	char *in = vcg_alloc((size_t)G.nops), *read = vcg_alloc(2 * (size_t)G.nb);
 	int *first = vcg_alloc(sizeof(int) * (size_t)G.nb), *last = vcg_alloc(sizeof(int) * (size_t)G.nb);
@@ -3924,6 +4055,8 @@ static void find_jumps(void)
 			}
 			i = G.nops; /* they moved */
 		}
+	if (G.njumps)
+		in_place(first, last);
 }
 
 static void fuse_mad(void)
@@ -7535,7 +7668,7 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 			if (G.ops[i].live)
 				last = i;
 		int op = last >= 0 ? G.ops[last].op : -1;
-		if (b >= 0 && G.b[b].kind == B_TEMP && last >= 0 && G.ops[last].dst == b && G.ops[last].mask == 0xf &&
+		if (b >= 0 && G.b[b].kind == B_TEMP && last >= 0 && G.ops[last].dst == b && G.ops[last].mask == 0xf && !G.ops[last].jump &&
 		    !G.ops[last].neg && (op == O_MUL || op == O_ADD || op == O_MIN || op == O_MAX) && uses_of(b) == 4) {
 			int ident = 1;
 			for (int i = 0; i < 4; i++)
@@ -7575,7 +7708,8 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 		pred_forget();
 		pnext = 0;
 		out = out0;
-		for (int i = 0, in = 0, before[2]; i < G.nops; i++)
+		int in = 0, before[2] = { -1, -1 };
+		for (int i = 0; i < G.nops; i++)
 			if (G.ops[i].live) {
 				if (G.ops[i].jump != in) {
 					if (in)
@@ -7586,6 +7720,8 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 				op_uniforms(i);
 				legal_top(&G.ops[i], i);
 			}
+		if (in)
+			emit_jump(0, before, floc);
 		val_uniforms(&out, G.killc, floc);
 		out_written = nF && F[nF - 1].dst == -1;
 		if (G.has_kill) {
@@ -7856,6 +7992,7 @@ static void try_generate(void *ctx)
 char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *opt)
 {
 	attempt a = { u, t, opt, 0, 0, NULL };
+	g_no_jumps = 0;
 	for (;;) {
 		g_why = WHY_ANY;
 		if (!vcg_try(try_generate, &a))
@@ -7864,6 +8001,8 @@ char *vcg_generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts *op
 		vcg_warn_mute(1);
 		if (g_why == WHY_SIZE && a.more < 2)
 			a.more++;
+		else if (g_why == WHY_REGS && !a.tight && a.more < 2 && !g_no_jumps)
+			g_no_jumps = 1;
 		else if (g_why == WHY_REGS && !a.tight && a.more < 2)
 			/* not for the very largest: it never helped one, and trying took
 			 * most of the 17 s the Vita spent on a shader that doesn't fit */

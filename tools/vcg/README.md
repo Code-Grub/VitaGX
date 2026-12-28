@@ -279,12 +279,14 @@ drops the fraction; `floor` first, and `(int)floor(f)` still does it.
 ### Control and maths (milestone 4)
 
 Most branches are decided at compile time or turned into straight-line code,
-as Sony's compiler does for small shaders. A pixel shader jumps in one case:
-when the condition of an `if` or `?:` depends on uniforms alone, so is the
-same for the whole draw, and one side has at least 6 operations that nothing
-else needs. Those go in a block with a jump over it (`!p0 br +22`). Texture
-reads stay outside, and shaders that discard, run short of registers or keep
-uniforms in memory have no jumps (hardware run 90).
+as Sony's compiler does for small shaders. A pixel shader jumps when one side
+of an `if` or `?:` has enough operations that nothing else needs: 6 when the
+condition depends on uniforms alone, so is the same for the whole draw, and
+18 or more when it differs from pixel to pixel. Those go in a block with a
+jump over it (`!p0 br +22`); of nested ifs the outer one jumps. Texture reads
+stay outside, and shaders that discard, run short of registers or keep
+uniforms in memory have no jumps. Hardware run 90 checked jumps on uniforms;
+those per pixel have not run on the Vita yet.
 
 - **Conditions.** A comparison of two values whose result is known only
   when the shader runs becomes a condition: a test of `a - b` with a sign
@@ -481,8 +483,7 @@ left out. Registers are used again as
 soon as they are free. A shader that only adds texture colors and
 scales them by constants, such as a blur, runs at half precision as with
 Sony's compiler, `float4` or not: about 0.001 off at most for colors up to 1.
-Not done yet: half precision elsewhere, and jumps on conditions that differ
-from pixel to pixel.
+Not done yet: half precision elsewhere.
 
 vcg's own choices, all confirmed by hardware run 6 (16 of 16 passed, every
 pixel within 1 step except test 12's streaks, which come from scheduling):

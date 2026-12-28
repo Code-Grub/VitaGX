@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- vcg: an `if` whose condition differs from pixel to pixel also jumps over
+  the side a pixel doesn't need, when that side is long enough.
+- vcg: fewer instructions after a jump.
+- `tools/vcg/tests/fuzz_ifs.py`: random shaders full of ifs, compared with
+  their source.
+
 ## 0.4.0
 
 - vcg: arrays of structs as uniforms, `instances[i].color`, up to 64 KB,
