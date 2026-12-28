@@ -8,9 +8,8 @@
 
 .primary
 	phas imm wait_cond=7
-	nop nosched
-	mul.f32 i0.x, uFade[0].yyyy, v.xxxx skipinv nosched
-	mad2.f32 i0.x, v.xxxx, uFade[0].xxxx, i0.xxxx skipinv nosched
+	mul.f32 r0.x, uFade[0].yyyy, v.xxxx skipinv nosched
+	mad2.f32 i0.x, v.xxxx, uFade[0].xxxx, r0.xxxx skipinv nosched
 	mad2.f32 i0.x, v.xxxx, uFade[2].xxxx, i0.xxxx skipinv nosched
 	mad2.f32 i0.x, v.xxxx, uFade[2].yyyy, i0.xxxx skipinv nosched
 	mad2.f32 i0.x, v.xxxx, uFade[4].xxxx, i0.xxxx skipinv nosched

@@ -191,7 +191,7 @@ Vita needed:
 
 | Suite | Tests | Checks |
 |---|---:|---|
-| `tools/vcg` | 481 | compiling, running shaders, comparing with Sony's output |
+| `tools/vcg` | 490 | compiling, running shaders, comparing with Sony's output |
 | `tools/gxptool` | 74 | assembling, disassembling and evaluating |
 | `tests/host` | 18 | drawing, batching and vgx2d on a stand-in GXM |
 

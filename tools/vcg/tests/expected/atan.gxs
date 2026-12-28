@@ -9,13 +9,12 @@
 
 .primary
 	phas imm wait_cond=7
-	nop nosched
-	max.f32 i0.xy, v.zwww, _k0.xxxx s1mod=2 skipinv nosched
-	mad2.f32 i1.x, i0.xxxx, c1.yyyy, v.xxxx s2mod=3 skipinv nosched
-	mad2.f32 i0.xy, i0.xyzw, c1.yyyy, v.xyzw s2mod=2 skipinv nosched
-	rcp.f32.f32 i2.x, i0.x skipinv nosched
-	rcp.f32.f32 i2.y, i0.y skipinv nosched
-	mul.f32 i0.x, i1.xxxx, i2.xxxx skipinv nosched
+	max.f32 r0.xy, v.zwww, _k0.xxxx s1mod=2 skipinv nosched
+	mad2.f32 i0.x, r0.xxxx, c1.yyyy, v.xxxx s2mod=3 skipinv nosched
+	mad2.f32 i1.xy, r0.xyzw, c1.yyyy, v.xyzw s2mod=2 skipinv nosched
+	rcp.f32.f32 i2.x, i1.x skipinv nosched
+	rcp.f32.f32 i2.y, i1.y skipinv nosched
+	mul.f32 i0.x, i0.xxxx, i2.xxxx skipinv nosched
 	mul.f32 i0.y, i0.xxxx, i0.xxxx skipinv nosched
 	mad2.f32 i0.z, i0.yyyy, _k0.yyyy, _k2.xxxx skipinv nosched
 	mad2.f32 i0.z, i0.zzzz, i0.yyyy, _k2.yyyy skipinv nosched
@@ -68,8 +67,7 @@
 	p0 mov.f32 i0.x, i0.yyyy skipinv nosched
 	pack.f32.f32 i1.xyzw, (v, v+2).xxxx skipinv nosched
 	dp4.f32 i0.y, i1.xyzw, v.xyzw rpt_mode=3 skipinv nosched
-	add.f32 i0.z, i0.xxxx, i0.yyyy skipinv nosched
-	mov.f32 r6.x, i0.zzzz skipinv nosched
+	add.f32 r4.x, i0.xxxx, i0.yyyy skipinv nosched
 	mad2.f32 i0.x, v+2.yyyy, v+2.yyyy, c1.yyyy s1mod=1 skipinv nosched
 	max.f32 i0.x, i0.xxxx, c0.xxxx skipinv nosched
 	max.f32 i0.y, _k8.yyyy, i0.xxxx skipinv nosched
@@ -93,9 +91,7 @@
 	add.f32 i1.x, i2.xxxx, c0.xxxx s1mod=1 skipinv nosched
 	cmov.f32 i0.x, i1.xxxx test_hi s0_n=60 s2_n=62 skipinv nosched
 	pack.f32.f32 i1.x, (r0, r0).xxxx skipinv nosched
-	mov.f32 r4.x, i1.xxxx skipinv nosched
 	pack.f32.f32 i1.y, (r2, r2).xxxx skipinv nosched
-	mov.f32 r4.y, i1.yyyy skipinv nosched
-	pack.f32.f32 i0.w, (i0, #0).xxxx skipinv nosched
-	mov.f32 r6.y, i0.wwww skipinv
-	pack.f16.f32 out.xyzw, (r4, r6).xyzw skipinv
+	pack.f32.f32 i1.z, (r4, r4).xxxx skipinv nosched
+	pack.f32.f32 i1.w, (i0, #0).xxxx skipinv
+	pack.f16.f32 out.xyzw, (i1, #0).xyzw skipinv

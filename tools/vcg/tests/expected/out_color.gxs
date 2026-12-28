@@ -6,13 +6,12 @@
 
 .primary
 	phas imm wait_cond=7
-	nop nosched
-	add.f32 i0.x, _k0.xxxx, _texel0+2.yyyy s1mod=1 skipinv nosched
+	add.f32 r0.x, _k0.xxxx, _texel0+2.yyyy s1mod=1 skipinv nosched
+	pack.f32.f32 i0.xyz, (_texel0, _texel0+2).xyzz skipinv nosched
+	mul.f32 i0.xyz, c.xyzz, i0.xyzw skipinv nosched
 	pack.f32.f32 i1.xyz, (_texel0, _texel0+2).xyzz skipinv nosched
-	mul.f32 i1.xyz, c.xyzz, i1.xyzw skipinv nosched
-	pack.f32.f32 i2.xyz, (_texel0, _texel0+2).xyzz skipinv nosched
-	tst.sub.f32 p0, i0, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 skipinv u54=1
-	p0 mov.f32 i2.xyz, i1.xyzw skipinv nosched
-	pack.f32.f32 i0.xyz, (i2, #0).xyzz skipinv nosched
+	tst.sub.f32 p0, r0, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 skipinv u54=1
+	p0 mov.f32 i1.xyz, i0.xyzw skipinv nosched
+	pack.f32.f32 i0.xyz, (i1, #0).xyzz skipinv nosched
 	pack.f32.f32 i0.w, (_texel0, _texel0+2).wwww skipinv
 	pack.f16.f32 out.xyzw, (i0, #0).xyzw skipinv

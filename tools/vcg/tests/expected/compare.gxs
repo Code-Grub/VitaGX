@@ -7,12 +7,11 @@
 
 .primary
 	phas imm wait_cond=7
-	nop nosched
-	add.f32 i0.x, b.xxxx, a.xxxx s1mod=1 skipinv nosched
-	pack.f32.f32 i1.x, (_k0, _k0).xxxx skipinv nosched
-	tst.sub.f32 p0, i0, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 skipinv u54=1
-	p0 mov.f32 i1.x, c1.yyyy skipinv nosched
-	mov.f32 r0.x, i1.xxxx skipinv nosched
+	add.f32 r0.x, b.xxxx, a.xxxx s1mod=1 skipinv nosched
+	pack.f32.f32 i0.x, (_k0, _k0).xxxx skipinv nosched
+	tst.sub.f32 p0, r0, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 skipinv u54=1
+	p0 mov.f32 i0.x, c1.yyyy skipinv nosched
+	mov.f32 r0.x, i0.xxxx skipinv nosched
 	add.f32 i0.x, a.yyyy, b.yyyy s1mod=1 skipinv nosched
 	pack.f32.f32 i1.x, (b, b+2).zzzz skipinv nosched
 	tst.sub.f32 p1, i0, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 skipinv u54=1

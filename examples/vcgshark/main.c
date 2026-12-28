@@ -545,6 +545,10 @@ static void own_shaders(void)
 	g_fail += !right;
 }
 
+#ifdef CODE_PAD
+__attribute__((used)) static const char code_pad[CODE_PAD] = { 1 };
+#endif
+
 int main(void)
 {
 	vgxTestBegin(TAG);

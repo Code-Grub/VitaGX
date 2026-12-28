@@ -18,6 +18,9 @@ add_executable(vgx_vcgshark main.c ../common/vgx_test.c)
 target_include_directories(vgx_vcgshark PRIVATE ../common ../../include ../../src)
 target_compile_definitions(vgx_vcgshark PRIVATE USE_VCG)
 target_compile_options(vgx_vcgshark PRIVATE -O2 -Wall -std=gnu11 -ffunction-sections)
+# 8 KB more code: without it the code ends just before a 64 KiB boundary, where
+# vita-elf-create crashes (docs/details.md)
+target_compile_definitions(vgx_vcgshark PRIVATE CODE_PAD=8192)
 target_link_libraries(vgx_vcgshark ${VCGSHARK_WRAP} vitaGL vcgshark vcg ${VCGSHARK_SYSTEM})
 vita_create_self(vgx_vcgshark.self vgx_vcgshark)
 vita_create_vpk(vgx_vcgshark.vpk VGXK00001 vgx_vcgshark.self

@@ -473,10 +473,12 @@ compiler writes:
 | Form | Used for |
 |---|---|
 | `mad2.f32`, three sources from anywhere (the first not from uniforms) | `a * b + c`, `x * 2 - 1`, `(x + k) * c` |
-| `dp3.f32`, `dp4.f32` | `dot`, `length`, `normalize`; two lanes as `iN.xy1` and `.xy00` |
+| `dp3.f32`, `dp4.f32` | `dot`, `length`, `normalize`, `v.x * a + v.y * b + v.z * c`; two lanes as `iN.xy1` and `.xy00` |
 | `s1mod=2` and `3`, `s0abs` | `abs(x)` and `-abs(x)` |
 | `c1.yyyy` (1.0) and `c4.xxxx` (2.0) as src2 | `1 - x`, `x * 2` |
 | `mad3.f32 d, i0.111, sa0.xyz, i0.xyz g1neg` | `b - a` on three lanes with `b` a uniform or input |
+| `mul.f16 out, i0.xxxw, i1.xyzw`, also `add`, `min`, `max` | the last operation, which writes the color itself; `(c.xyz, c.w * a)` is `c * (1, 1, 1, a)` |
+| `mad2.f32 r0.xy, r1.xyzw, sa0.xyzw, pa0.xyzw` with (-1, 1) | `uv + float2(-s.x, s.y)`, the places around a pixel |
 | `frc.f32 d, a, b`, which is `a - floor(b)` | `floor`, palette lookups |
 | `cmov.f32 ... test_hi`, up to four lanes | `step`, `x < y ? 1 : 0`, `a < b ? a : b` with both in internal registers |
 | Results written to `r` registers, two lanes at a time | texture coordinates, values kept across a texture read |
@@ -484,9 +486,11 @@ compiler writes:
 A repeated calculation is done once, looking back 128 operations. Maths on
 uniforms and constants alone goes into the secondary program, which runs once
 per draw, as with Sony's compiler (`_u0`, `_u1`, ... in the short form); not
-when the shader is large or keeps uniforms in memory. Single values that make
-up a vector are worked out in their lane of it, and lanes nothing reads are
-left out. Two single constants share a pair of registers. Registers are used again as
+when the shader is large or keeps uniforms in memory. Values that make
+up a vector are worked out in their lanes of it, by one instruction where the
+lanes need the same steps, and lanes nothing reads are left out. The first
+instruction writes an `r` register if that saves the `nop` it needs otherwise;
+the wait after a texture read needs none, as it has `nosched` itself. Two single constants share a pair of registers. Registers are used again as
 soon as they are free. A shader that only adds texture colors and
 scales them by constants, such as a blur, runs at half precision as with
 Sony's compiler, `float4` or not: about 0.001 off at most for colors up to 1.

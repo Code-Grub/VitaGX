@@ -34,9 +34,10 @@
 	dsx.f32 i2.x, r2.xxxx, r2.xxxx nosched
 	dsy.f32 i2.y, r0.xxxx, r0.xxxx nosched
 	add.f32 i2.x, i2.yyyy, i2.xxxx s1mod=1 nosched
-	add.f32 i1.z, _texel0.zzzz, i2.xxxx nosched
-	pack.f32.f32 i1.w, (_texel0, _texel0+2).wwww nosched
+	add.f32 i2.x, _texel0.zzzz, i2.xxxx nosched
 	pack.f32.f32 i0.xyzw, (i0, #0).zxyz nosched
+	pack.f32.f32 i1.z, (i2, #0).xxxx nosched
+	pack.f32.f32 i1.w, (_texel0, _texel0+2).wwww nosched
 	mad.f32 i0.xyzw, i0.xyzw, _k0.xxxx, i1.xyzw rpt_mode=3 nosched
 	mul.f32 i1.x, _k0.yyyy, at.xxxx nosched
 	frc.f32 i1.x, i1.xxxx, i1.xxxx nosched

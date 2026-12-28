@@ -1,0 +1,13 @@
+// The places around a pixel, as an outline looks at them: one instruction for
+// each, whatever the signs.
+uniform sampler2D uTex;
+float4 main(float2 uv : TEXCOORD0, float2 size : TEXCOORD1, float4 c : TEXCOORD2) : COLOR
+{
+	float2 s = size * 0.13;
+	float4 t = tex2D(uTex, uv + float2(-s.x, 0));
+	t += tex2D(uTex, uv + float2(0, -s.y));
+	t += tex2D(uTex, uv + float2(-s.x, s.y));
+	t += tex2D(uTex, float2(s.x, -s.y) + uv);
+	t += tex2D(uTex, uv + float2(-s.x, -s.y));
+	return t * 0.2 + c * float4(-s.x, s.y, 1.0, -s.y);
+}

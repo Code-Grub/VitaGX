@@ -15,12 +15,11 @@
 
 .primary
 	phas imm wait_cond=7
-	nop nosched
-	min.f32 i0.x, v.xxxx, c1.yyyy nosched
-	max.f32 r0.x, i0.xxxx, c0.xxxx nosched
-	mul.f32 r2.xy, v.xyyy, v.xyzw nosched
-	mul.f32 r4.xy, v.zwww, v+2.xyzw nosched
-	mul.f32 i0.x, _k0.xxxx, r0.xxxx nosched
+	min.f32 r0.x, v.xxxx, c1.yyyy nosched
+	max.f32 r2.x, r0.xxxx, c0.xxxx nosched
+	mul.f32 r4.xy, v.xyyy, v.xyzw nosched
+	mul.f32 r6.xy, v.zwww, v+2.xyzw nosched
+	mul.f32 i0.x, _k0.xxxx, r2.xxxx nosched
 	add.f32 i1.x, i0.xxxx, c0.xxxx s1mod=1 nosched
 	frc.f32 i1.x, i1.xxxx, i1.xxxx nosched
 	add.f32 i1.x, i0.xxxx, i1.xxxx nosched
@@ -32,19 +31,19 @@
 	pack.f32.f32 i2.xyzw, (v, v+2).xyzw nosched
 	tst.sub.f32 p0, i1, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 u54=1
 	p0 mov.f32 i2.xyzw, _k0.yyyy nosched
-	mov.f32 r6.xy, i2.xyzw nosched
-	mov.f32 r8.xy, i2.zwzw nosched
-	pack.f32.f32 i2.xyzw, (r2, r4).xyzw nosched
+	mov.f32 r8.xy, i2.xyzw nosched
+	mov.f32 r10.xy, i2.zwzw nosched
+	pack.f32.f32 i2.xyzw, (r4, r6).xyzw nosched
 	tst.sub.f32 p1, i1, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 u54=1
 	p1 tst.sub.f32 p1, i0, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 u54=1
 	p1 mov.f32 i2.xyzw, _k0.yyyy nosched
-	mov.f32 r2.xy, i2.xyzw nosched
-	mov.f32 r4.xy, i2.zwzw nosched
+	mov.f32 r4.xy, i2.xyzw nosched
+	mov.f32 r6.xy, i2.zwzw nosched
 	pack.f32.f32 i1.xyzw, (v, v+2).wzyx nosched
 	tst.sub.f32 p0, i0, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 u54=1
 	p0 mov.f32 i1.xyzw, _k0.yyyy nosched
-	mov.f32 r10.xy, i1.xyzw nosched
-	mov.f32 r12.xy, i1.zwzw nosched
+	mov.f32 r12.xy, i1.xyzw nosched
+	mov.f32 r14.xy, i1.zwzw nosched
 	min.f32 i0.x, v.yyyy, c1.yyyy nosched
 	max.f32 i0.x, i0.xxxx, c0.xxxx nosched
 	mul.f32 i0.x, _k0.xxxx, i0.xxxx nosched
@@ -54,19 +53,19 @@
 	frc.f32 i2.x, i0.xxxx, i0.xxxx nosched
 	add.f32 i2.x, i2.xxxx, i0.xxxx s1mod=1 nosched
 	cmov.f32 i0.x, i1.xxxx test_hi s0_n=60 s2_n=62 nosched
-	mov.f32 r14.x, i0.xxxx nosched
-	add.f32 i0.x, r14.1111, r14.xxxx s1mod=1 nosched
-	pack.f32.f32 i1.xyzw, (r6, r8).xyzw nosched
-	pack.f32.f32 i2.xyzw, (r2, r4).xyzw nosched
+	mov.f32 r0.x, i0.xxxx nosched
+	add.f32 i0.x, r0.1111, r0.xxxx s1mod=1 nosched
+	pack.f32.f32 i1.xyzw, (r8, r10).xyzw nosched
+	pack.f32.f32 i2.xyzw, (r4, r6).xyzw nosched
 	tst.sub.f32 p1, i0, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 u54=1
 	p1 mov.f32 i1.xyzw, i2.xyzw nosched
-	add.f32 i0.x, r14.2222, r14.xxxx s1mod=1 nosched
-	pack.f32.f32 i2.xyzw, (r10, r12).xyzw nosched
+	add.f32 i0.x, r0.2222, r0.xxxx s1mod=1 nosched
+	pack.f32.f32 i2.xyzw, (r12, r14).xyzw nosched
 	tst.sub.f32 p0, i0, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 u54=1
 	p0 mov.f32 i1.xyzw, i2.xyzw nosched
-	mov.f32 r2.xy, i1.xyzw nosched
-	mov.f32 r4.xy, i1.zwzw nosched
-	mul.f32 i0.x, _k2.xxxx, r0.xxxx nosched
+	mov.f32 r4.xy, i1.xyzw nosched
+	mov.f32 r6.xy, i1.zwzw nosched
+	mul.f32 i0.x, _k2.xxxx, r2.xxxx nosched
 	add.f32 i1.x, i0.xxxx, c0.xxxx s1mod=1 nosched
 	frc.f32 i1.x, i1.xxxx, i1.xxxx nosched
 	add.f32 i1.x, i0.xxxx, i1.xxxx nosched
@@ -87,16 +86,16 @@
 	pack.f32.f32 i1.x, (i2, #0).xxxx nosched
 	tst.sub.f32 p0, i0, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 u54=1
 	p0 mov.f32 i1.x, c12.xxxx nosched
-	add.f32 r6.xy, r2.xyyy, i1.xxxx nosched
-	add.f32 r8.xy, r2.zwww, i1.xxxx nosched
-	mul.f32 r2.x, _k8.yyyy, r0.xxxx nosched
-	add.f32 i0.x, r2.xxxx, c0.xxxx s1mod=1 nosched
+	add.f32 r8.xy, r4.xyyy, i1.xxxx nosched
+	add.f32 r10.xy, r4.zwww, i1.xxxx nosched
+	mul.f32 r0.x, _k8.yyyy, r2.xxxx nosched
+	add.f32 i0.x, r0.xxxx, c0.xxxx s1mod=1 nosched
 	frc.f32 i0.x, i0.xxxx, i0.xxxx nosched
-	add.f32 r4.x, r2.xxxx, i0.xxxx nosched
-	frc.f32 i0.x, r2.xxxx, r2.xxxx nosched
-	add.f32 r10.x, i0.xxxx, r2.xxxx s1mod=1 nosched
-	pack.f32.f32 i0.x, (r10, r10).xxxx nosched
-	tst.sub.f32 p1, r2, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 u54=1
+	add.f32 r4.x, r0.xxxx, i0.xxxx nosched
+	frc.f32 i0.x, r0.xxxx, r0.xxxx nosched
+	add.f32 r6.x, i0.xxxx, r0.xxxx s1mod=1 nosched
+	pack.f32.f32 i0.x, (r6, r6).xxxx nosched
+	tst.sub.f32 p1, r0, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 u54=1
 	p1 mov.f32 i0.x, r4.xxxx nosched
 	mov.f32 r12.x, i0.xxxx nosched
 	add.f32 i0.x, r12.1111, r12.xxxx s1mod=1 nosched
@@ -134,14 +133,14 @@
 	pack.f32.f32 i1.x, (i2, #0).xxxx nosched
 	tst.sub.f32 p1, i0, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 u54=1
 	p1 mov.f32 i1.x, v+2.yyyy nosched
-	mad2.f32 r16.xy, r12.xyzw, i1.xxxx, r6.xyzw nosched
-	mad2.f32 r18.xy, r14.xyzw, i1.xxxx, r8.xyzw nosched
-	pack.f32.f32 i0.x, (r10, r10).xxxx nosched
-	tst.sub.f32 p0, r2, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 u54=1
+	mad2.f32 r16.xy, r12.xyzw, i1.xxxx, r8.xyzw nosched
+	mad2.f32 r18.xy, r14.xyzw, i1.xxxx, r10.xyzw nosched
+	pack.f32.f32 i0.x, (r6, r6).xxxx nosched
+	tst.sub.f32 p0, r0, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 u54=1
 	p0 mov.f32 i0.x, r4.xxxx nosched
-	add.f32 r2.x, i0.1111, i0.xxxx s1mod=1 nosched
+	add.f32 r0.x, i0.1111, i0.xxxx s1mod=1 nosched
 	pack.f32.f32 i1.x, (r16, r18).xxxx nosched
-	tst.sub.f32 p1, r2, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 u54=1
+	tst.sub.f32 p1, r0, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 u54=1
 	p1 mov.f32 i1.x, r16.yyyy nosched
 	add.f32 r4.x, i0.2222, i0.xxxx s1mod=1 nosched
 	tst.sub.f32 p0, r4, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 u54=1
@@ -151,14 +150,14 @@
 	p1 mov.f32 i1.x, r18.yyyy nosched
 	add.f32 i1.x, i1.xxxx, c1.yyyy nosched
 	pack.f32.f32 i2.x, (r16, r18).xxxx nosched
-	tst.sub.f32 p0, r2, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 u54=1
+	tst.sub.f32 p0, r0, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 u54=1
 	p0 mov.f32 i2.x, i1.xxxx nosched
 	mov.f32 r6.x, i2.xxxx nosched
 	pack.f32.f32 i2.x, (r16, r18).yyyy nosched
-	tst.sub.f32 p1, r2, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 u54=1
+	tst.sub.f32 p1, r0, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 u54=1
 	p1 tst.sub.f32 p1, r4, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 u54=1
 	p1 mov.f32 i2.x, i1.xxxx nosched
-	mov.f32 r2.x, i2.xxxx nosched
+	mov.f32 r0.x, i2.xxxx nosched
 	pack.f32.f32 i2.x, (r16, r18).zzzz nosched
 	tst.sub.f32 p0, r4, c0 dest_ext sign_test=2 zero_test=1 dest_bank=1 u54=1
 	p0 tst.sub.f32 p0, i0, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 u54=1
@@ -177,13 +176,13 @@
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	pack.f32.f32 i0.xyzw, (r12, r14).xyzw nosched
 	pack.f32.f32 i1.x, (r6, r6).xxxx nosched
-	pack.f32.f32 i1.y, (r2, r2).xxxx nosched
+	pack.f32.f32 i1.y, (r0, r0).xxxx nosched
 	pack.f32.f32 i1.z, (r4, r4).xxxx nosched
 	pack.f32.f32 i1.w, (r8, r8).xxxx nosched
 	add.f32 i0.xyzw, i1.xyzw, i0.xyzw nosched
-	mov.f32 r2.xy, i0.xyzw nosched
-	mov.f32 r4.xy, i0.zwzw nosched
-	mul.f32 i0.x, _k10.yyyy, r0.xxxx nosched
+	mov.f32 r4.xy, i0.xyzw nosched
+	mov.f32 r6.xy, i0.zwzw nosched
+	mul.f32 i0.x, _k10.yyyy, r2.xxxx nosched
 	add.f32 i1.x, i0.xxxx, c0.xxxx s1mod=1 nosched
 	frc.f32 i1.x, i1.xxxx, i1.xxxx nosched
 	add.f32 i1.x, i0.xxxx, i1.xxxx nosched
@@ -194,11 +193,11 @@
 	max.f32 i0.x, i0.xxxx, c0.xxxx nosched
 	pack.u16.f32 r0.x, (i0, #0).xxxx nosched
 	imad.u16.u32 r0, r0, #16, _umem
-	load r6, uFar[0] 4 at r0
+	load r8, uFar[0] 4 at r0
 	spec u58_55=2 category=2 u51_0=0x80000000000
-	mul.f32 r0.xy, v.xyyy, r6.xyzw
-	smp2d.f32 r6, r0, uTex, #0
+	mul.f32 r0.xy, v.xyyy, r8.xyzw
+	smp2d.f32 r0, r0, uTex, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
-	pack.f32.f32 i0.xyzw, (r6, r8).xyzw skipinv nosched
-	pack.f32.f32 i1.xyzw, (r2, r4).xyzw skipinv
+	pack.f32.f32 i0.xyzw, (r0, r2).xyzw skipinv nosched
+	pack.f32.f32 i1.xyzw, (r4, r6).xyzw skipinv
 	add.f16 out.xyzw, i1.xyzw, i0.xyzw skipinv

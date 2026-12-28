@@ -1,0 +1,15 @@
+// Colors from a palette, as short as Sony's compiler makes them: the place in
+// the palette in one instruction for both lanes, no nop at the start or after
+// the texture read, a brightness as a dot product, lanes worked out in place,
+// and a color the last multiplication writes itself.
+uniform sampler2D uTex;
+uniform sampler2D uPalette;
+float4 main(float2 uv : TEXCOORD0, float4 tint : TEXCOORD1, float first : TEXCOORD2) : COLOR
+{
+	float4 t = tex2D(uTex, uv);
+	float i = floor(first + 0.5) + floor(t.x * 255.0 + 0.5);
+	float row = floor(i / 256.0);
+	float4 c = tex2D(uPalette, float2(i - 256.0 * row + 0.5, row + 90.5) / 256.0);
+	float grey = min((0.299 * c.x + 0.587 * c.y + 0.114 * c.z) * 1.5, 1.0);
+	return float4(grey, grey, grey, c.w * t.w) * tint;
+}

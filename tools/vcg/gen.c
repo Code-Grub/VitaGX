@@ -210,7 +210,7 @@ typedef struct {
 	const vcg_unit *u;
 	base *b;
 	int maxb, maxops, maxc; /* room in b, ops and cn */
-	int *tables[35];        /* see table() */
+	int *tables[36];        /* see table() */
 	int nb;
 	sampler smp[16];
 	int nsmp;
@@ -3817,6 +3817,121 @@ static void fold_floors(void)
 	}
 }
 
+/* (c.xyz, c.w * a): c * (1, 1, 1, a), one instruction that can write the
+ * color itself (Sony: mul.f16 pa0.xyzw, i0.111x, i1.xyzw) */
+static void fold_alpha(void)
+{
+	val *v = &G.roots[0];
+	int j = -1, c = -1, by = -1, uses = 0;
+	for (int l = 0; l < 4; l++)
+		if (v->c[l].base < 0)
+			return;
+		else if (v->c[l].base == v->c[(l + 1) & 3].base || v->c[l].base == v->c[(l + 2) & 3].base)
+			c = v->c[l].base;
+	for (int l = 0; l < 4; l++)
+		if (v->c[l].base != c)
+			j = j < 0 ? l : 4;
+		else if (v->c[l].ch != l)
+			return;
+	if (c < 0 || j < 0 || j > 3 || G.has_kill)
+		return;
+	int t = v->c[j].base;
+	if (G.b[t].kind != B_TEMP || G.b[t].n != 1 || uses_of(t) != 1)
+		return;
+	for (int i = 0; i < G.nops; i++)
+		if (G.ops[i].live && G.ops[i].dst == t) {
+			by = i;
+			uses++;
+		}
+	if (uses != 1 || G.ops[by].op != O_MUL || G.ops[by].neg || G.ops[by].abs[0] || G.ops[by].abs[1])
+		return;
+	for (int i = by; i < G.nops; i++)
+		if (G.ops[i].live && G.ops[i].dst == c)
+			return;
+	irop *o = &G.ops[by];
+	int q = o->s[0].c[0].base == c && o->s[0].c[0].ch == j ? 0 : o->s[1].c[0].base == c && o->s[1].c[0].ch == j ? 1 : -1;
+	if (q < 0)
+		return;
+	comp a = o->s[1 - q].c[0];
+	int d = new_base(B_TEMP, 4, NULL, o->loc);
+	G.b[d].used = 1;
+	o->dst = d;
+	o->mask = 0xf;
+	o->s[0] = vconst(1, 4);
+	o->s[0].c[j] = a;
+	o->s[1] = *v;
+	o->s[1].c[j] = (comp){ c, j, 0, 0 };
+	*v = vbase(d);
+}
+
+/* the one base v's lanes over m read besides constants; -1 none, -2 several */
+static int only_base(const val *v, unsigned m)
+{
+	int b = -1;
+	for (int l = 0; l < v->n; l++)
+		if ((m >> l & 1) && v->c[l].base >= 0) {
+			if (b >= 0 && v->c[l].base != b)
+				return -2;
+			b = v->c[l].base;
+		}
+	return b;
+}
+
+/* ops that define b, and in *at the last one */
+static int defs_of(int b, int *at)
+{
+	int n = 0;
+	for (int i = 0; i < G.nops; i++)
+		if (G.ops[i].live && G.ops[i].dst == b) {
+			n++;
+			*at = i;
+		}
+	return n;
+}
+
+/* p + (-a.x, a.y): p + a.xy * (-1, 1), and p + (-a.x, 0): p - (a.x, 0). The
+ * places around a pixel an outline looks at (Sony: mad2.f32 pa6.xy, r22.xyzw,
+ * sa18.xyzw, pa0.xyzw). */
+static void fold_signs(void)
+{
+	for (int i = 0; i < G.nops; i++)
+		for (int q = 0; q < 2; q++) {
+			irop *a = &G.ops[i];
+			if (!a->live || a->op != O_ADD || a->neg || a->abs[0] || a->s[q].n < 2)
+				continue;
+			val v = a->s[q], sign = vconst(1, a->s[q].n);
+			int minus = 0, plus = 0, zero = 0, n = v.n;
+			for (int j = 0; j < n; j++) {
+				int b = v.c[j].base, at = 0;
+				if (b < 0) {
+					zero += v.c[j].k == 0.0f;
+					plus += v.c[j].k != 0.0f;
+					continue;
+				}
+				const irop *d = G.b[b].kind == B_TEMP && defs_of(b, &at) == 1 ? &G.ops[at] : NULL;
+				if (d && d->op == O_ADD && d->neg && !d->abs[0] && d->s[1].c[v.c[j].ch].base < 0 && d->s[1].c[v.c[j].ch].k == 0.0f &&
+				    d->s[0].c[v.c[j].ch].base >= 0 && defs_of(d->s[0].c[v.c[j].ch].base, &at) <= 1) {
+					v.c[j] = d->s[0].c[v.c[j].ch];
+					sign.c[j].k = -1;
+					minus++;
+				} else
+					plus++;
+			}
+			if (!minus || (plus && (zero || only_base(&v, (1u << n) - 1) < 0)))
+				continue;
+			val other = a->s[1 - q];
+			a->s[0] = v;
+			a->s[1] = other;
+			if (!plus) {
+				a->neg = 1;
+				continue;
+			}
+			a->op = O_MAD;
+			a->s[1] = sign;
+			a->s[2] = other;
+		}
+}
+
 /* v.x * k + v.y * l + v.z * m written out, with uniforms or constants from one
  * place: a dot product. It needs v in an internal register, and with that is
  * one instruction less (Sony: a pack and a dp3 for a color's brightness). */
@@ -3920,6 +4035,89 @@ static int any_lane(int op, int one)
 	       (one && (op == O_DP || op == O_RCP || op == O_RSQ || op == O_EXP || op == O_LOG || op == O_LOGA));
 }
 
+/* which operand of a product is a constant, -1: none */
+static int factor(const irop *o)
+{
+	if (o->op != O_MUL && o->op != O_MAD)
+		return -1;
+	return o->s[0].c[0].base < 0 ? 0 : o->s[1].c[0].base < 0 ? 1 : -1;
+}
+
+/* A vector whose lanes come from the same op on different values, as (a * k +
+ * l, b * k + l): the op works on all of them at once. One operand may have to
+ * be put together, from values that gather() then works out in place. */
+static void pair_up(void)
+{
+	for (int i = G.nops - 1; i >= 0; i--)
+		for (int k = 0; k < 3; k++) {
+			val *v = &G.ops[i].s[k];
+			if (!G.ops[i].live || v->ty == TY_BOOL || v->n < 2 || G.ops[i].op == O_IDX || G.ops[i].op == O_MDP)
+				continue;
+			int at[4], n = v->n, ok = 1, last = 0;
+			for (int j = 0; j < n && ok; j++) {
+				int b = v->c[j].base;
+				ok = b >= 0 && G.b[b].kind == B_TEMP && G.b[b].n == 1 && uses_of(b) == 1 && defs_of(b, &at[j]) == 1;
+				if (!ok)
+					break;
+				const irop *o = &G.ops[at[j]], *f = &G.ops[at[0]];
+				ok = (o->op == O_MUL || o->op == O_ADD || o->op == O_MAD) && o->op == f->op && o->neg2 == f->neg2 &&
+				     (o->neg == f->neg || (factor(o) >= 0 && factor(o) == factor(f))) &&
+				     o->abs[0] == f->abs[0] && o->abs[1] == f->abs[1] && o->abs[2] == f->abs[2] && at[j] < i;
+				last = at[j] > last ? at[j] : last;
+			}
+			/* some of them negated: that goes into the constant they multiply by */
+			int apart = 0, mixed = 0;
+			for (int j = 1; j < n && ok; j++)
+				mixed |= G.ops[at[j]].neg != G.ops[at[0]].neg;
+			for (int j = 0; j < n && ok && mixed; j++)
+				ok = factor(&G.ops[at[j]]) >= 0;
+			for (int j = 0; j < n && ok && mixed; j++) {
+				irop *o = &G.ops[at[j]];
+				if (o->neg) {
+					comp *c = &o->s[factor(o)].c[0];
+					c->k = -c->k;
+					o->neg = 0;
+				}
+			}
+			for (int q = 0; q < 3 && ok; q++) {
+				if (!G.ops[at[0]].s[q].n)
+					continue;
+				int same = 1, near = 1, temps = 1, consts = 1;
+				for (int j = 0; j < n; j++) {
+					const comp *c = &G.ops[at[j]].s[q].c[0], *d = &G.ops[at[0]].s[q].c[0];
+					int def = 0;
+					consts &= c->base < 0;
+					same &= same_comp(c, d);
+					near &= c->base >= 0 && c->base == d->base && c->ch == d->ch + j && d->ch % 2 == 0;
+					temps &= c->base >= 0 && G.b[c->base].kind == B_TEMP && G.b[c->base].n == 1 && defs_of(c->base, &def) == 1 &&
+					         any_lane(G.ops[def].op, 1) && !G.ops[def].jump;
+				}
+				if (near && n > 2 && G.b[G.ops[at[0]].s[q].c[0].base].kind != B_TEMP)
+					near = 0; /* only pairs can be read from those */
+				ok = same || near || temps || consts;
+				apart += !same && !near && !consts;
+			}
+			if (!ok || apart > 1)
+				continue;
+			irop w = G.ops[at[0]];
+			w.dst = new_base(B_TEMP, n, NULL, w.loc);
+			G.b[w.dst].used = 1;
+			w.mask = (1u << n) - 1;
+			for (int q = 0; q < 3; q++)
+				if (w.s[q].n) {
+					w.s[q].n = n;
+					for (int j = 0; j < n; j++)
+						w.s[q].c[j] = G.ops[at[j]].s[q].c[0];
+				}
+			for (int j = 0; j < n; j++) {
+				G.ops[at[j]].live = 0;
+				v->c[j] = (comp){ w.dst, j, 0, 0 };
+			}
+			G.ops[last] = w;
+		}
+}
+
+#define GATHER_SPAN 4 /* operations a vector may wait for its last lane */
 /* Pixel shaders: a vector put together from several values. Those used only
  * there are worked out in their lanes of it, and only the others have to be
  * moved in (Sony: mov.f32 i1.w, pa6.yyyy; min.f32 i1.x, ...; then i1.xxxw). */
@@ -3964,7 +4162,13 @@ static void gather(void)
 						straight &= v->c[l].ch == l;
 					}
 				int one = b >= 0 && G.b[b].n == 1;
-				if (b < 0 || G.b[b].kind != B_TEMP || uses[b] != here || defs[b] != 1 || (!one && !straight) ||
+				/* read elsewhere too, but only before */
+				int more = one && uses[b] > here && uses[b] < here + 3 && i < G.nops;
+				for (int l = i; more && l < G.nops; l++)
+					for (int q = 0; q < 3; q++)
+						for (int e = 0; e < G.ops[l].s[q].n && G.ops[l].live && G.ops[l].s[q].ty != TY_BOOL; e++)
+							more &= G.ops[l].s[q].c[e].base != b || (l == i && q == k);
+				if (b < 0 || G.b[b].kind != B_TEMP || (uses[b] != here && !more) || defs[b] != 1 || (!one && !straight) ||
 				    !any_lane(G.ops[by[b] - 1].op, one) || G.ops[by[b] - 1].jump) {
 					others++;
 					hard += b >= 0 || !special_char(v->c[j].k); /* 0, 1, 2 and 0.5 fit in a swizzle */
@@ -3991,7 +4195,11 @@ static void gather(void)
 			int across = 0;
 			for (int j = first; j < (others ? i : last); j++)
 				across |= G.ops[j].live && G.ops[j].op == O_SMP;
-			if (across)
+			/* nor from far before: all four lanes would wait with it */
+			int span = 0;
+			for (int j = first; j < i; j++)
+				span += G.ops[j].live;
+			if (across || (span > GATHER_SPAN && (others || values < v->n)))
 				continue;
 			vcg_loc loc = i < G.nops ? G.ops[i].loc : G.ops[last].loc;
 			int t = new_base(B_TEMP, v->n, NULL, loc);
@@ -4006,6 +4214,11 @@ static void gather(void)
 				irop *o = &G.ops[by[b] - 1];
 				if (o->dst != t)
 					o->mask = 0;
+				for (int l = 0; l < i && one; l++)
+					for (int q = 0; q < 3; q++)
+						for (int e = 0; e < G.ops[l].s[q].n && G.ops[l].s[q].ty != TY_BOOL; e++)
+							if (G.ops[l].s[q].c[e].base == b)
+								G.ops[l].s[q].c[e] = (comp){ t, j, 0, 0 };
 				o->dst = t;
 				o->mask |= 1u << j;
 				for (int q = 0; q < 3 && one && o->op != O_DP; q++)
@@ -4752,19 +4965,6 @@ static int is_pa(const val *v, unsigned m)
 }
 
 static int out_candidate = -1; /* index into G.ops of the op that may write the output as f16 */
-
-/* the one base v's lanes over m read besides constants; -1 none, -2 several */
-static int only_base(const val *v, unsigned m)
-{
-	int b = -1;
-	for (int l = 0; l < v->n; l++)
-		if ((m >> l & 1) && v->c[l].base >= 0) {
-			if (b >= 0 && v->c[l].base != b)
-				return -2;
-			b = v->c[l].base;
-		}
-	return b;
-}
 
 /* an operand of the op that writes the output: in an internal register, or
  * moved there, which takes no more than writing the output on its own */
@@ -8022,9 +8222,12 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 	fold_ops();
 	dead_code();
 	fold_floors();
+	fold_signs();
 	dead_code();
 	fold_dots();
 	dead_code();
+	fold_alpha();
+	out = G.roots[0];
 
 	/* return tex2D(...) of the first fetch, nothing else: fetch as f16
 	 * straight into the output register (Sony: vita2d texture_f) */
@@ -8078,6 +8281,7 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 	for (int i = 0; i < G.nb; i++)
 		G.b[i].named = once && G.b[i].kind == B_LITERAL;
 	if (!G.tight && !G.has_kill) {
+		pair_up();
 		gather();
 		out = G.roots[0];
 		if (!G.far_mode)
@@ -8119,6 +8323,7 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 			spilled[b] = 1;
 	}
 	val out0 = out, outsrc = out;
+	int *kept = table(35), first_r = 0, shortest = 0;
 	for (int attempt = 0;; attempt++) {
 		G.nb = nb0;
 		memcpy(G.b, bsave, sizeof(base) * (size_t)nb0);
@@ -8190,19 +8395,38 @@ static char *generate(const vcg_unit *u, const vcg_tokens *t, const vcg_genopts 
 		}
 		assign_r(&out);
 		int *lane = table(19);
-		int bad = alloc_try(&out, 0, lane);
-		if (bad < 0)
-			break;
+		int bad = alloc_try(&out, 0, lane), packed = 0;
 		/* single values sharing the lanes of one register (as the vertex
 		 * pack's xbr fast test does on hardware) before r registers */
-		if (alloc_try(&out, 1, lane) < 0) {
+		if (bad >= 0 && (packed = alloc_try(&out, 1, lane) < 0) != 0)
 			lane_rewrite(lane);
-			break;
+		if (bad < 0 || packed) {
+			/* a first instruction that writes an internal register costs a nop
+			 * (see flush_segment). Sony's compiler puts that value elsewhere:
+			 * so do we if it doesn't take more moves then. */
+			int b = nF ? F[0].dst : -1;
+			if (first_r == 0 && b >= 0 && b < nb0 && G.b[b].kind == B_TEMP && G.b[b].n <= 2) {
+				first_r = 1;
+				shortest = nF + 1;
+				memcpy(kept, spilled, sizeof(int) * (size_t)nb0);
+				spilled[b] = 1;
+				continue;
+			}
+			if (first_r != 1 || nF + (b >= 0 && G.b[b].kind == B_TEMP) < shortest)
+				break;
+			first_r = 2;
+			memcpy(spilled, kept, sizeof(int) * (size_t)nb0);
+			continue;
 		}
 		bad = alloc_try(&out, 0, lane);
 		/* the victim: a temporary from the evaluated program (not one the
 		 * legaliser made) that is live across instruction bad */
 		int victim = pick_victim(nb0, bad, &out);
+		if (first_r == 1 && (victim < 0 || attempt > 200)) {
+			first_r = 2;
+			memcpy(spilled, kept, sizeof(int) * (size_t)nb0);
+			continue;
+		}
 		if (victim < 0 || attempt > 200) {
 			if (getenv("VCG_DEBUG"))
 				for (int j = 0; j < nF; j++)
