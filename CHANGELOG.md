@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- The profiler shows the real CPU, bus, GPU and crossbar clocks.
+  `vgxProfileExpectClocks` tells it what the game set, and the overlay warns
+  when a clock is lower, as an overclocking plugin can make it.
+- The profiler says when something outside the game seems to use the GPU at
+  every refresh of the screen (`gpuSharedMs`), in steady scenes.
+- Fixed: the profiler's GPU wait left out the display queue, where a game
+  that shows every frame waits, and counted that time as CPU time.
+- A vgx built with `VGX_PROFILE` needs `ScePower_stub`.
+
 ## 0.5.0
 
 - vcg: an `if` whose condition differs from pixel to pixel also jumps over

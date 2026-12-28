@@ -858,8 +858,14 @@ static void show_screen(void)
 
 	vgxDisplayData data;
 	data.address = t->colorData[back];
+#ifdef VGX_PROFILE
+	uint64_t before = vgxi_ProfNow();
+#endif
 	sceGxmDisplayQueueAddEntry(t->syncObject[s.frontIndex],
 	                           t->syncObject[back], &data);
+#ifdef VGX_PROFILE
+	vgxi_ProfQueueWait(before, vgxi_ProfNow());
+#endif
 
 	s.frontIndex = back;
 	s.backIndex = (back + 1) % t->bufferCount;

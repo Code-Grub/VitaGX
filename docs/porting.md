@@ -247,8 +247,9 @@ not compile yet. If your port needs one of these, please open an issue.
   Consecutive small triangle draws with nothing changed in between become
   one GPU draw.
 - **Measure:** build with `-DVGX_PROFILE=ON` (or link `vgx_prof`) and call
-  `vgxProfileShowOverlay(1)` for frame time, GPU wait, draw counts and
-  uploads on screen.
+  `vgxProfileShowOverlay(1)` for frame time, GPU wait, draw counts,
+  uploads and the real clocks on screen. A build with the profiler also
+  links `ScePower_stub`.
 - **Use vgx2d for 2D.** It batches sprites, shapes and text into few draws.
 
 **Check the clocks first.** Homebrew starts with the GPU at half speed or
@@ -267,7 +268,16 @@ Overclocking plugins can replace what a game asks for. VSH Menu 3.40
 (`vsh.suprx`) without saved settings gave 333 MHz CPU and 111 MHz GPU
 whatever the game set, and once more while it ran: Jazz² took 29.5 ms a frame
 instead of 18.5. Log the clocks next to every time you measure, and read them
-again now and then.
+again now and then. vgx's profiler does that for you: tell it what you set
+and the overlay warns when a clock is lower.
+
+```c
+vgxProfileExpectClocks(444, 222, 222, 166); /* cpu, bus, gpu, crossbar */
+```
+
+It also shows `GPU shared?` when something outside the game seems to take GPU
+time at every refresh of the screen. It can only tell in a steady scene, such
+as a menu, with vsync off and the GPU setting the pace.
 
 ## A worked example
 

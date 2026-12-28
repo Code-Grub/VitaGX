@@ -26,6 +26,9 @@ extern vgxiProfCounters vgxi_prof;
 
 /* vgx_core.c: around the wait in vgxFrameBegin (microseconds). */
 void vgxi_ProfFrameBegin(uint64_t beforeWait, uint64_t afterWait);
+/* vgx_core.c: around handing a frame to the display queue. It waits there
+ * while the queue is full, for the GPU to finish an older frame. */
+void vgxi_ProfQueueWait(uint64_t before, uint64_t after);
 /* vgx_core.c: in vgxFrameEnd before the open scene ends. onScreen is 1
  * when that scene is the screen's (the overlay is drawn there). */
 void vgxi_ProfFrameEnd(int onScreen, unsigned int frameMemBytes);

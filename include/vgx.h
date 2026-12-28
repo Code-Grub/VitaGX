@@ -681,14 +681,24 @@ void vgxSetUniformSkip(int enable);
  * draw path carries no profiling code at all.
  *
  * A frame runs from one vgxFrameBegin to the next. gpuWaitMs is the part
- * vgxFrameBegin spent waiting for the GPU to finish an older frame (with
- * vsync on, that includes waiting for the display): a high wait means the
+ * vgxFrameBegin and vgxFrameEnd spent waiting for the GPU to finish an
+ * older frame (with vsync on, that includes waiting for the display): a high wait means the
  * GPU or vsync sets the pace, a low one means the CPU does. Times are
- * averages over 30 frames; counts are the last finished frame's. */
+ * averages over 30 frames; counts are the last finished frame's.
+ *
+ * The clocks are the ones the system runs at, read every 30 frames. A
+ * plugin can change them while the scePowerSet... calls still return 0:
+ * tell vgxProfileExpectClocks what the game asked for and clocksLow says
+ * when it runs slower than that.
+ *
+ * gpuSharedMs is GPU time that something outside the game seems to take at
+ * every refresh of the screen, 0 when there is no sign of it. It is worked
+ * out from 120 frames, and only in a steady scene, with vsync off, whose
+ * pace the GPU sets: 0 is no proof that the game has the GPU to itself. */
 typedef struct {
 	float fps;
 	float frameMs;       /* vgxFrameBegin to vgxFrameBegin */
-	float gpuWaitMs;     /* waiting in vgxFrameBegin */
+	float gpuWaitMs;     /* waiting for the GPU */
 	float cpuMs;         /* frameMs - gpuWaitMs */
 	unsigned int drawCalls;      /* vgxDrawArrays / vgxDrawElements calls */
 	unsigned int gpuDraws;       /* GPU draws they made (after batching) */
@@ -697,10 +707,18 @@ typedef struct {
 	unsigned int uniformSkips;   /* uploads the uniform skip saved */
 	unsigned int frameMemBytes;  /* vgxFrameAlloc memory used */
 	unsigned int frames;         /* frames counted since vgxInit */
+	int cpuMHz, busMHz, gpuMHz, xbarMHz; /* the clocks now */
+	int clocksLow;       /* 1: a clock is below what the game asked for */
+	float gpuSharedMs;   /* taken by something else each screen refresh */
 } vgxProfileStats;
 
 /* Returns 0 and fills out, or -1 when vgx was built without VGX_PROFILE. */
 int vgxProfileGet(vgxProfileStats *out);
+
+/* The clocks the game set, in MHz, for clocksLow and a warning in the
+ * overlay; 0 leaves one unchecked. Call it after the scePowerSet... calls.
+ * It sets no clock itself. */
+void vgxProfileExpectClocks(int cpu, int bus, int gpu, int xbar);
 
 /* Show the numbers in a small panel at the top left of the screen. It is
  * drawn with vgx2d at vgxFrameEnd, when the scene open then is the

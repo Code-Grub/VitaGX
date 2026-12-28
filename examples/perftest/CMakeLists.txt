@@ -23,6 +23,7 @@ target_link_libraries(vgx_perftest
   SceGxm_stub
   SceDisplay_stub
   SceCtrl_stub
+  ScePower_stub
   m
 )
 
@@ -34,6 +35,7 @@ target_link_libraries(vgx_perftest_prof
   SceGxm_stub
   SceDisplay_stub
   SceCtrl_stub
+  ScePower_stub
   m
 )
 vita_create_self(vgx_perftest_prof.self vgx_perftest_prof)

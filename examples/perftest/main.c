@@ -39,6 +39,7 @@
 #include <string.h>
 #include <psp2/ctrl.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/power.h>
 #include <vgx.h>
 #include <vgx2d.h>
 #include <vgx_test.h>
@@ -461,6 +462,54 @@ static int run_overlay(void)
 	return bad;
 }
 
+/* The profiler's clocks: as the system reports them, a warning when one
+ * drops below what was asked for (as a plugin can do), none after. */
+static void clock_frames(vgxProfileStats *st, unsigned int n)
+{
+	for (unsigned int f = 0; f < n; f++) {
+		vgxFrameBegin();
+		vgxFrameDrawOn(vgxGetScreen());
+		draw_scene(&scenes[0], 5, 1);
+		vgxFrameEnd();
+		vgxTestFrame();
+	}
+	vgxProfileGet(st);
+	vgxTestLog("  MHz: cpu %d bus %d gpu %d xbar %d, low %d, shared %.1f ms, %.2f ms a frame, wait %.2f",
+	           st->cpuMHz, st->busMHz, st->gpuMHz, st->xbarMHz, st->clocksLow,
+	           (double)st->gpuSharedMs, (double)st->frameMs, (double)st->gpuWaitMs);
+}
+
+static int run_clocks(void)
+{
+	vgxProfileStats st;
+	int bad = 0;
+	scePowerSetArmClockFrequency(444);
+	scePowerSetBusClockFrequency(222);
+	scePowerSetGpuClockFrequency(222);
+	scePowerSetGpuXbarClockFrequency(166);
+	vgxProfileExpectClocks(444, 222, 222, 166);
+	vgxProfileShowOverlay(1);
+	clock_frames(&st, 260);
+	float wait = st.gpuWaitMs;
+	bad |= st.cpuMHz != scePowerGetArmClockFrequency() || st.gpuMHz != scePowerGetGpuClockFrequency();
+	if (st.clocksLow)
+		vgxTestLog("  the Vita runs below what was asked: is a clock plugin on?");
+	else {
+		scePowerSetGpuClockFrequency(111); /* what a plugin would do */
+		clock_frames(&st, 60);
+		bad |= !st.clocksLow || st.gpuMHz != 111;
+		bad |= st.gpuWaitMs < wait + 0.5f; /* the GPU sets the pace now */
+		vgxFinish();
+		vgxTestScreenshot("clocks_low");
+		scePowerSetGpuClockFrequency(222);
+		clock_frames(&st, 60);
+		bad |= st.clocksLow != 0;
+	}
+	vgxProfileShowOverlay(0);
+	vgxTestLog("scene %u CLOCKS: %s", (unsigned int)SCENE_COUNT + 2, bad ? "FAIL" : "pass");
+	return bad;
+}
+
 /* ------------------------------------------------------------------ setup */
 
 static int setup(void)
@@ -544,8 +593,8 @@ int main(void)
 	for (unsigned int i = 0; i < SCENE_COUNT; i++)
 		failed += run_scene(i);
 	if (g_prof)
-		failed += run_overlay();
-	vgxTestLog("%d of %u scenes failed", failed, (unsigned int)SCENE_COUNT + (g_prof ? 1 : 0));
+		failed += run_overlay() + run_clocks();
+	vgxTestLog("%d of %u scenes failed", failed, (unsigned int)SCENE_COUNT + (g_prof ? 2 : 0));
 
 	if (!relay) {
 		/* A normal launch: keep showing scene 1 with the overlay. */
