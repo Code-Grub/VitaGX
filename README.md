@@ -143,7 +143,7 @@ if (vcgCompile(source, NULL, &gxp, NULL, log, sizeof(log)) < 0)
 vcg covers most of the Cg that ports use. Of 281 shaders taken from public
 Vita ports and vitaGL's samples, 279 compile and give the same results as
 their source. A full game with its own shaders, Jazz² Resurrection, runs on it
-with frames 5 to 7% longer than with Sony's compiler. Anything vcg doesn't know
+with frames 3 to 6% longer than with Sony's compiler. Anything vcg doesn't know
 gives a clear error with a line number. See [the language it accepts](tools/vcg/README.md#the-language).
 
 ## Features
