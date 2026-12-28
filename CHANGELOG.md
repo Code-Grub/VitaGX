@@ -3,7 +3,7 @@
 ## Unreleased
 
 - vcg: an `if` whose condition differs from pixel to pixel also jumps over
-  the side a pixel doesn't need, when that side is long enough.
+  the side a pixel doesn't need, when that side is very long.
 - vcg: fewer instructions after a jump.
 - `tools/vcg/tests/fuzz_ifs.py`: random shaders full of ifs, compared with
   their source.

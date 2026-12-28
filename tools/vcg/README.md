@@ -282,11 +282,11 @@ Most branches are decided at compile time or turned into straight-line code,
 as Sony's compiler does for small shaders. A pixel shader jumps when one side
 of an `if` or `?:` has enough operations that nothing else needs: 6 when the
 condition depends on uniforms alone, so is the same for the whole draw, and
-18 or more when it differs from pixel to pixel. Those go in a block with a
+about 100 when it differs from pixel to pixel, since the pixels that don't
+skip take longer. Those go in a block with a
 jump over it (`!p0 br +22`); of nested ifs the outer one jumps. Texture reads
 stay outside, and shaders that discard, run short of registers or keep
-uniforms in memory have no jumps. Hardware run 90 checked jumps on uniforms;
-those per pixel have not run on the Vita yet.
+uniforms in memory have no jumps. Hardware runs 90 and 96 checked both.
 
 - **Conditions.** A comparison of two values whose result is known only
   when the shader runs becomes a condition: a test of `a - b` with a sign

@@ -3742,8 +3742,10 @@ static void gather(void)
  * over it (Sony's compiler: Jazz2's lighting without water). Whatever is left
  * in the registers of a block that was jumped over is never read. */
 #define JUMP_MIN 6 /* a jump and what it needs take about four */
-/* and when the condition differs from pixel to pixel: only some skip it */
-#define JUMP_MIN_PIXEL 16
+/* and when the condition differs from pixel to pixel: only some skip it, and
+ * the others take longer. Jazz2's shaders with 28 to 61 instructions to skip
+ * were 2% to 7% slower with the jump (hardware run 96). */
+#define JUMP_MIN_PIXEL 100
 
 /* every value the condition tests is a uniform or worked out from them */
 static int same_for_draw(int h)
