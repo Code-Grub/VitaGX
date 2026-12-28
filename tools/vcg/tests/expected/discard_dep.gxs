@@ -17,35 +17,27 @@
 .primary
 	phas imm wait_cond=1
 	nop nosched
-	pack.f32.f32 i0.xy, (uv, uv).xyyy nosched
-	pack.f32.f32 i1.x, (uShift, uShift).xxxx nosched
-	pack.f32.f32 i1.y, (_k0, _k0).xxxx nosched
-	add.f32 i0.xy, i1.xyyy, i0.xyzw nosched
-	frc.f32 i0.xy, i0.xyyy, i0.xyzw nosched
-	mov.f32 r14.xy, i0.xyzw
-	smp2d.f32 r0, r14, uTex, #0
+	pack.f32.f32 i0.x, (uShift, uShift).xxxx nosched
+	pack.f32.f32 i0.y, (_k0, _k0).xxxx nosched
+	add.f32 i0.xy, i0.xyyy, uv.xyzw nosched
+	frc.f32 r0.xy, i0.xyyy, i0.xyzw
+	smp2d.f32 r0, r0, uTex, #0
+	spec u58_55=2 category=2 u51_0=0x80000000000
+	add.f32 r4.x, uLimit.xxxx, r2.yyyy s1mod=1
+	smp2d.f32 r6, r0, uMask, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched
-	pack.f32.f32 i0.x, (r0, r2).wwww nosched
-	add.f32 i0.x, uLimit.xxxx, i0.xxxx s1mod=1 nosched
-	mov.f32 r4.x, i0.xxxx nosched
-	pack.f32.f32 i0.xyzw, (r0, r2).xyzw nosched
-	mul.f32 i0.xyzw, uTint.xyzw, i0.xyzw nosched
-	mov.f32 r6.xy, i0.xyzw nosched
-	mov.f32 r8.xy, i0.zwzw
-	smp2d.f32 r10, r0, uMask, #0
-	spec u58_55=2 category=2 u51_0=0x80000000000
-	nop nosched
-	pack.f32.f32 i0.xyzw, (r10, r12).xyzw skipinv nosched
+	pack.f32.f32 i0.xyzw, (r6, r8).xyzw skipinv nosched
 	mul.f32 i0.xyzw, _k1.xxxx, i0.xyzw skipinv nosched
-	add.f32 i0.xyzw, r6.xyzw, i0.xyzw skipinv nosched
+	pack.f32.f32 i1.xyzw, (r0, r2).xyzw skipinv nosched
+	mad.f32 i0.xyzw, i1.xyzw, uTint.xyzw, i0.xyzw rpt_mode=3 skipinv nosched
 	mov.f32 _keep.xy, i0.xyzw skipinv nosched
 	mov.f32 _keep+2.xy, i0.zwzw skipinv nosched
 	tst.sub.f32 p0, r4, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 skipinv u54=1
 	p0 tst.sub.f32 p0, h, c12 dest_ext sign_test=2 zero_test=2 crcomb_and dest_bank=1 skipinv u54=1
-	sop2m.add.add r16.y, _kmask+2, #0 mod1 skipinv nosched
-	!p0 or.u32 r16, _kmask+1, #0x0 skipinv nosched
-	tst.fpsub.u8 p1, r16, _kmask+1 dest_ext zero_test=1 crcomb_and dest_bank=1 skipinv u54=1
+	sop2m.add.add r0.y, _kmask+2, #0 mod1 skipinv nosched
+	!p0 or.u32 r0, _kmask+1, #0x0 skipinv nosched
+	tst.fpsub.u8 p1, r0, _kmask+1 dest_ext zero_test=1 crcomb_and dest_bank=1 skipinv u54=1
 	!p1 kill
 	nop u51_44=0x40
 	phas imm wait_cond=7

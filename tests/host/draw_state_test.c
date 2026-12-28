@@ -52,6 +52,12 @@ static const SceGxmProgramParameter texParams[] = {
 	{ SCE_GXM_PARAMETER_CATEGORY_SAMPLER, SCE_GXM_PARAMETER_TYPE_F32, 4, 1, 0, 0, "uTex" },
 };
 static const SceGxmProgram texF = { 0, 1, texParams };
+/* Two textures, the second on the last unit. */
+static const SceGxmProgramParameter tex2Params[] = {
+	{ SCE_GXM_PARAMETER_CATEGORY_SAMPLER, SCE_GXM_PARAMETER_TYPE_F32, 4, 1, 0, 0, "uTex" },
+	{ SCE_GXM_PARAMETER_CATEGORY_SAMPLER, SCE_GXM_PARAMETER_TYPE_F32, 4, 1, 15, 0, "uLast" },
+};
+static const SceGxmProgram tex2F = { 0, 2, tex2Params };
 
 static vgxRenderTarget g_target;
 
@@ -158,6 +164,36 @@ int main(void)
 	vgxDrawElements(SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, idx, 36);
 	CHECK(g.setFragmentProgram == 2 && g.fragment == plain);
 	CHECK(g.setVertexProgram == 0);
+
+	/* All 16 units work. A draw whose program samples a unit with nothing
+	 * bound fails before anything is written: it would crash the GPU. */
+	vgxProgram two2;
+	CHECK(vgxProgramInit(&two2, &meshV, &tex2F, &l) == 0);
+	vgxBindProgram(&two2);
+	reset_counts();
+	CHECK(vgxDrawArrays(SCE_GXM_PRIMITIVE_TRIANGLES, 0, 6) == -1);
+	CHECK(g.draw == 0 && g.setFragmentProgram == 0 && g.setFragmentTexture == 0);
+	vgxTexture last = tex;
+	last.gxm.generic.mag_filter = 0;
+	vgxBindTexture(15, &last);
+	CHECK(vgxDrawArrays(SCE_GXM_PRIMITIVE_TRIANGLES, 0, 6) == 0);
+	CHECK(g.draw == 1 && g.setFragmentTexture == 1 && g.tex[15].generic.mag_filter == 0);
+	vgxBindTexture(16, &last); /* no such unit: ignored */
+	vgxBindTexture(15, NULL);
+	vgxSetBatching(1);
+	CHECK(vgxDrawArrays(SCE_GXM_PRIMITIVE_TRIANGLES, 0, 6) == -1);
+	vgxi_FlushPending();
+	CHECK(g.draw == 1);
+	vgxSetBatching(0);
+	/* A program that samples no unit 15 doesn't need it. */
+	vgxBindProgram(&prog);
+	CHECK(vgxDrawArrays(SCE_GXM_PRIMITIVE_TRIANGLES, 0, 6) == 0);
+	/* A program that sets GXM's textures itself is trusted. */
+	vgxInvalidateState();
+	vgxBindProgram(&two2);
+	CHECK(vgxDrawArrays(SCE_GXM_PRIMITIVE_TRIANGLES, 0, 6) == 0);
+	vgxProgramFini(&two2);
+	vgxBindProgram(&prog);
 
 	/* vgxGetContext and vgxInvalidateState make the next draw send all. */
 	reset_counts();

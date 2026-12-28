@@ -14,7 +14,21 @@
 - 279 of 281 shaders from ports compile and match their source, up from 245.
   (Five of those are Max Payne's, which the survey now fills in as the game
   does.)
+- vcg: pixel shaders take about a third fewer instructions: one for a dot
+  product or for `a * b + c`, none for a minus, an `abs` or reading a uniform.
+  A full game with its own shaders, Jazz2, needed about half as much time again for
+  a frame than on Sony's compiler, and now 4 to 9% more.
+- vcg: an `if` on uniforms jumps over the side that isn't needed.
+- vcg: up to four comparisons in one instruction (`cmov`).
+- vcg: blurs run at half precision.
+- vcg: gives up on a shader that doesn't fit after 3 s on the Vita, not 17.
 - vcg: vertex shaders work out a repeated `int(i)` or `?:` once.
+- Pixel shaders can read 16 textures, up from 4. Before, `vgxBindTexture`
+  ignored units 4 and up, and drawing with a shader that read one crashed
+  the whole Vita.
+- A draw returns -1 when its shader reads a texture unit with nothing bound,
+  which crashed the Vita too. Programs that set textures with raw GXM calls,
+  after `vgxGetContext` or `vgxInvalidateState`, are not checked.
 - gxptool: `.structs` in the short form.
 - `examples/showcase`: four scenes with shadows, a mirrored floor, 2D and glow.
 - A shorter README with screenshots; the splash and vita-elf-create notes are

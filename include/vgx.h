@@ -531,7 +531,7 @@ vgxTexture *vgxRenderTargetGetTexture(const vgxRenderTarget *target);
 /* Render state and draws (stage 2)                                    */
 /* ------------------------------------------------------------------ */
 
-#define VGX_MAX_TEXTURE_UNITS 4
+#define VGX_MAX_TEXTURE_UNITS 16 /* all the GPU has for a pixel shader */
 
 typedef enum {
 	VGX_BLEND_NONE = 0,
@@ -560,7 +560,10 @@ void vgxBindVertexBuffer(unsigned int stream, const void *data);
 /* Texture for a fragment texture unit (see vgxProgramGetSampler). NULL
  * unbinds. The texture struct must stay valid while bound. A render
  * target's texture can be bound, but draws with a program that samples
- * that unit fail (-1) while the target's own scene is open. */
+ * that unit fail (-1) while the target's own scene is open. So do draws
+ * whose program samples a unit with no texture: they would crash the GPU.
+ * (Not after vgxGetContext or vgxInvalidateState, as the program may set
+ * textures with raw GXM calls.) */
 void vgxBindTexture(unsigned int unit, const vgxTexture *tex);
 
 void vgxSetBlendMode(vgxBlendMode mode);

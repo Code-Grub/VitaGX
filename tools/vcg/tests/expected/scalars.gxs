@@ -9,28 +9,14 @@
 .primary
 	phas imm wait_cond=7
 	nop nosched
-	pack.f32.f32 i0.x, (v, v+2).xxxx skipinv nosched
-	mul.f32 i0.x, uFade[0].xxxx, i0.xxxx skipinv nosched
-	pack.f32.f32 i1.x, (v, v+2).xxxx skipinv nosched
-	mul.f32 i1.x, uFade[0].yyyy, i1.xxxx skipinv nosched
-	add.f32 i0.x, i0.xxxx, i1.xxxx skipinv nosched
-	pack.f32.f32 i1.x, (v, v+2).xxxx skipinv nosched
-	mul.f32 i1.x, uFade[2].xxxx, i1.xxxx skipinv nosched
-	add.f32 i0.x, i0.xxxx, i1.xxxx skipinv nosched
-	pack.f32.f32 i1.x, (v, v+2).xxxx skipinv nosched
-	mul.f32 i1.x, uFade[2].yyyy, i1.xxxx skipinv nosched
-	add.f32 i0.x, i0.xxxx, i1.xxxx skipinv nosched
-	pack.f32.f32 i1.x, (v, v+2).xxxx skipinv nosched
-	mul.f32 i1.x, uFade[4].xxxx, i1.xxxx skipinv nosched
-	add.f32 i0.x, i0.xxxx, i1.xxxx skipinv nosched
-	pack.f32.f32 i1.x, (v, v+2).yyyy skipinv nosched
-	mul.f32 i1.x, uA.xxxx, i1.xxxx skipinv nosched
-	pack.f32.f32 i2.x, (v, v+2).zzzz skipinv nosched
-	mul.f32 i2.x, uB.xxxx, i2.xxxx skipinv nosched
-	add.f32 i1.x, i1.xxxx, i2.xxxx skipinv nosched
-	mul.f32 i1.x, uC.xxxx, i1.xxxx skipinv nosched
-	add.f32 i0.x, i0.xxxx, i1.xxxx s1mod=1 skipinv nosched
-	add.f32 i0.x, uB.xxxx, i0.xxxx skipinv nosched
-	add.f32 i1.yzw, i1.0001, c0.xxxx skipinv nosched
-	pack.f32.f32 i1.x, (i0, #0).xxxx skipinv
-	pack.f16.f32 out.xyzw, (i1, #0).xyzw skipinv
+	mul.f32 i0.x, uFade[0].yyyy, v.xxxx skipinv nosched
+	mad2.f32 i0.x, v.xxxx, uFade[0].xxxx, i0.xxxx skipinv nosched
+	mad2.f32 i0.x, v.xxxx, uFade[2].xxxx, i0.xxxx skipinv nosched
+	mad2.f32 i0.x, v.xxxx, uFade[2].yyyy, i0.xxxx skipinv nosched
+	mad2.f32 i0.x, v.xxxx, uFade[4].xxxx, i0.xxxx skipinv nosched
+	mul.f32 i1.x, uB.xxxx, v+2.xxxx skipinv nosched
+	mad2.f32 i1.x, v.yyyy, uA.xxxx, i1.xxxx skipinv nosched
+	mad2.f32 i0.x, i1.xxxx, uC.xxxx, i0.xxxx s2mod=1 skipinv nosched
+	add.f32 i0.x, i0.xxxx, uB.xxxx skipinv nosched
+	mul.f32 i0.xyzw, i0.x001, c1.yyyy skipinv
+	pack.f16.f32 out.xyzw, (i0, #0).xyzw skipinv

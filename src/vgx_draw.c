@@ -95,6 +95,7 @@ static struct {
 	SceGxmTexture sentTex[VGX_MAX_TEXTURE_UNITS];
 	unsigned int sentTexValid;   /* bit per unit */
 	unsigned int texMask;        /* bit per unit with a texture bound */
+	int rawTextures;             /* the program may set textures itself */
 
 	void (*pending)(void);       /* deferred work (vgx2d batch), or NULL */
 	unsigned int serial;         /* bumped by every public state call */
@@ -199,11 +200,22 @@ void vgxi_StateInvalidate(void)
 	d.uniformProg[0] = d.uniformProg[1] = NULL;
 }
 
-void vgxInvalidateState(void)
+void vgxi_StateReset(void)
 {
 	vgxi_FlushPending();
 	d.serial++;
 	vgxi_StateInvalidate();
+}
+
+void vgxi_StateRaw(void)
+{
+	vgxi_StateReset();
+	d.rawTextures = 1;
+}
+
+void vgxInvalidateState(void)
+{
+	vgxi_StateRaw();
 }
 
 /* Every fragment passes and the buffer is left alone. */
@@ -645,8 +657,13 @@ static int prepare_draw(SceGxmContext *ctx)
 		if (!d.streams[i])
 			return -1;
 
-	/* Sampling the texture the scene is drawing into is undefined. */
+	/* Sampling a unit that was never given a texture crashes the GPU, and
+	 * the whole Vita with it. */
 	unsigned int texMask = d.texMask;
+	if ((prog->samplerMask & ~texMask) && !d.rawTextures)
+		return -1;
+
+	/* Sampling the texture the scene is drawing into is undefined. */
 	if (d.target->texture && (texMask & prog->samplerMask)) {
 		const void *self = d.target->texture->data;
 		for (unsigned int i = 0; i < VGX_MAX_TEXTURE_UNITS; i++)

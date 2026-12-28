@@ -10,9 +10,9 @@
 
 .primary
 	phas imm wait_cond=1
-	load r0, uFar[1] 4
-	load r4, uFar[40] 4
-	load r8, uFar[69] 4
+	load r0, uFar[40] 4
+	load r4, uFar[69] 4
+	load r8, uFar[1] 4
 	load r12, uFar[33] 4
 	load r16, uFar[34] 4
 	load r20, uFar[50] 4
@@ -20,36 +20,29 @@
 	load r28, uFar[2] 4
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched
-	pack.f32.f32 i0.xyzw, (v, v+2).xyzw nosched
-	mul.f32 i0.xyzw, r0.xyzw, i0.xyzw nosched
-	pack.f32.f32 i1.xyzw, (r4, r6).xyzw nosched
-	mul.f32 i1.xyzw, r8.xyzw, i1.xyzw nosched
-	add.f32 i0.xyzw, i0.xyzw, i1.xyzw nosched
-	pack.f32.f32 i1.x, (r12, r14).yyyy nosched
-	add.f32 i1.x, v.xxxx, i1.xxxx s1mod=1 nosched
+	pack.f32.f32 i0.xyzw, (r0, r2).xyzw nosched
+	mul.f32 i0.xyzw, r4.xyzw, i0.xyzw nosched
+	pack.f32.f32 i1.xyzw, (v, v+2).xyzw nosched
+	mad.f32 i0.xyzw, i1.xyzw, r8.xyzw, i0.xyzw rpt_mode=3 nosched
+	add.f32 i1.x, r12.yyyy, v.xxxx s1mod=1 nosched
 	pack.f32.f32 i2.xyzw, (r16, r18).xyzw nosched
 	add.f32 i2.xyzw, i0.xyzw, i2.xyzw s1mod=1 nosched
-	tst.sub.f32 p0, i1, c0 dest_ext sign_test=2 zero_test=2 crcomb_and dest_bank=1 u54=1
-	p0 mov.f32 i0.xyzw, i2.xyzw nosched
+	pack.f32.f32 i1.xyzw, (i1, #0).xxxx nosched
+	cmov.f32 i0.xyzw, i2.xyzw test_hi s0_n=61 s2_n=60 nosched
 	mov.f32 r0.xy, i0.xyzw nosched
 	mov.f32 r2.xy, i0.zwzw nosched
-	pack.f32.f32 i0.xy, (v, v+2).xyyy nosched
-	mul.f32 i0.xy, r20.zwww, i0.xyzw nosched
-	add.f32 i0.xy, i0.xyyy, c12.xxxx nosched
-	mov.f32 r4.xy, i0.xyzw
-	smp2d.f32 r6, r4, uTex, #0
+	mad2.f32 r4.xy, v.xyzw, r22.xyzw, c12.xxxx
+	smp2d.f32 r4, r4, uTex, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched
-	pack.f32.f32 i0.xyzw, (r6, r8).xyzw skipinv nosched
-	mul.f32 i0.xyzw, r24.xyzw, i0.xyzw skipinv nosched
-	add.f32 i0.xyzw, r0.xyzw, i0.xyzw skipinv nosched
-	pack.f32.f32 i1.x, (v, v+2).wwww skipinv nosched
-	add.f32 i1.x, uLimit.xxxx, i1.xxxx skipinv nosched
-	mul.f32 i2.x, r28.wwww, c12.xxxx skipinv nosched
-	add.f32 i1.x, i1.xxxx, i2.xxxx s1mod=1 skipinv nosched
+	pack.f32.f32 i0.xyzw, (r4, r6).xyzw skipinv nosched
+	pack.f32.f32 i1.xyzw, (r0, r2).xyzw skipinv nosched
+	mad.f32 i0.xyzw, i0.xyzw, r24.xyzw, i1.xyzw rpt_mode=3 skipinv nosched
+	add.f32 i1.x, v.wwww, uLimit.xxxx skipinv nosched
+	mad2.f32 i1.x, r30.yyyy, c12.xxxx, i1.xxxx s1mod=1 skipinv nosched
 	mov.f32 _keep.xy, i0.xyzw skipinv nosched
 	mov.f32 _keep+2.xy, i0.zwzw skipinv nosched
-	tst.sub.f32 p0, i1, c0 dest_ext sign_test=2 zero_test=2 crcomb_and dest_bank=1 skipinv u54=1
+	tst.sub.f32 p0, i1, c0 dest_ext sign_test=1 zero_test=2 crcomb_and dest_bank=1 skipinv u54=1
 	sop2m.add.add r0.y, _kmask+2, #0 mod1 skipinv nosched
 	!p0 or.u32 r0, _kmask+1, #0x0 skipinv nosched
 	tst.fpsub.u8 p1, r0, _kmask+1 dest_ext zero_test=1 crcomb_and dest_bank=1 skipinv u54=1

@@ -1,0 +1,30 @@
+// Work that only one side of an if needs is jumped over when the condition is
+// the same for the whole draw (Sony's compiler: !p0 br +22): one side, both
+// sides, two variables, and a value that both the if and the rest use.
+uniform sampler2D uTex;
+uniform float uLevel;
+uniform float4 uA;
+uniform float4 uB;
+float3 waves(float2 p, float4 k)
+{
+	float4 v = frac(p.xyxy * k + 0.5) * 2.0 - 1.0;
+	float4 y = 4.0 * v * (1.0 - abs(v));
+	return (y * (0.775 + 0.225 * abs(y))).xyz * p.y + y.w;
+}
+float4 main(float4 p : TEXCOORD0, float4 q : TEXCOORD1) : COLOR
+{
+	float4 t = tex2D(uTex, p.xy);
+	float shared = dot(p, q) + t.w;
+	float dark = 1.0 - t.x;
+	float3 c = t.rgb;
+	if (uLevel < 0.4) {
+		float3 w = waves(p.xy + shared, uA);
+		dark = min(1.0, dark + clamp(0.5 - w.x * q.y, 0.0, 1.0) * (0.4 - uLevel));
+		c += w * 0.125;
+	}
+	if (uB.x > 0.5)
+		c = c * waves(q.zw, uB) + shared;
+	else
+		c = c + normalize(waves(q.xy * 0.5, uA.wzyx) + 2.0) * exp2(-abs(q.w));
+	return float4(c, dark + shared * 0.0625);
+}

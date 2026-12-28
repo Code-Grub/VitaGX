@@ -142,7 +142,8 @@ if (vcgCompile(source, NULL, &gxp, NULL, log, sizeof(log)) < 0)
 
 vcg covers most of the Cg that ports use. Of 281 shaders taken from public
 Vita ports and vitaGL's samples, 279 compile and give the same results as
-their source. Anything it doesn't know gives a clear error with a line
+their source. A full game with its own shaders, Jazz² Resurrection, runs on it
+with frames 4 to 9% longer than with Sony's compiler. Anything vcg doesn't know gives a clear error with a line
 number. See [the language it accepts](tools/vcg/README.md#the-language).
 
 ## Features
@@ -184,7 +185,7 @@ limit it is not faster, and was 1% to 3% slower. All the numbers are in
 
 ## Testing
 
-A feature counts as done when it passes on a real Vita. There have been 85
+A feature counts as done when it passes on a real Vita. There have been 86
 hardware runs so far, on firmware 3.65. These suites run on your PC, with no
 Vita needed:
 

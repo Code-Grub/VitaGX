@@ -31,7 +31,8 @@
  *   - an f32 src2 of mul/add/min/max that is not an internal register is one
  *     64-bit pair: .z and .w read 0 (run 1, test 5). Computed as 0, with a
  *     warning.
- *   - s1mod=1 negates src1 (run 6).
+ *   - s1mod=1 negates src1 (run 6), 2 takes its absolute value and 3 does
+ *     both, as in Sony's shaders.
  *   - min and max of a number and something that is not a number give the
  *     number, on either side (run 81).
  *   - internal registers are lost when the thread is descheduled, and
@@ -244,7 +245,7 @@ int ev_close(const float *a, const float *b, int n, float tol)
 
 enum { BK_PA, BK_SA, BK_R, BK_O, BK_I, BK_C, BK_IMM };
 enum { K_PHAS, K_NOP, K_NMAD, K_MAD, K_PACK, K_MOV, K_DP, K_RCP, K_MAD2, K_OR, K_SPEC, K_TST, K_KILL, K_SMP, K_LDR, K_U16, K_IMAD, K_SOP2M,
-       K_TSTU8 };
+       K_TSTU8, K_BR, K_CMOV };
 /* K_RCP covers the vcomp group: rcp, rsq, exp (2^x) and log (log2) */
 enum { VC_RCP, VC_RSQ, VC_EXP, VC_LOG };
 enum { OP_MUL, OP_ADD, OP_MIN, OP_MAX, OP_FRC, OP_DSX, OP_DSY };
@@ -536,6 +537,18 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 		ok_fields = " dest_ext dest_bank=1 s2vscomp sign_test=1 sign_test=2 zero_test=1 zero_test=2 crcomb_and "
 		            "chan_cc=1 chan_cc=2 chan_cc=3 s1neg u54=1 ";
 		want = 3;
+	} else if (!strcmp(mn, "br")) {
+		/* a jump of N instructions, forward only (Sony: !p0 br +22) */
+		char *end;
+		I->kind = K_BR;
+		I->op = (int)strtol(p, &end, 10);
+		if (end == p || I->op < 1)
+			return fail(err, errlen, "not modeled: %s (only jumps forward)", I->text);
+		p = end;
+		while (*p == ' ')
+			p++;
+		ok_fields = " ";
+		want = 0;
 	} else if (!strcmp(mn, "kill")) {
 		I->kind = K_KILL;
 		ok_fields = " ";
@@ -558,8 +571,9 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 		I->nch = mn[3] == '3' ? 3 : 4;
 		ok_fields = " rpt_mode=3 s1neg g1neg g0neg ";
 		want = 4;
-	} else if (!strcmp(mn, "mad2.f32")) {
+	} else if (!strcmp(mn, "mad2.f32") || !strcmp(mn, "mad2.f16")) {
 		I->kind = K_MAD2;
+		I->f16 = mn[6] == '1';
 		ok_fields = " s0abs s1mod=1 s1mod=2 s1mod=3 s2mod=1 s2mod=2 s2mod=3 ";
 		want = 4;
 	} else if (!strcmp(mn, "dp3.f32") || !strcmp(mn, "dp4.f32")) {
@@ -570,6 +584,17 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 	} else if (!strcmp(mn, "mov.f32")) {
 		I->kind = K_MOV;
 		ok_fields = " rpt=1 rpt=2 rpt=3 ";
+		want = 2;
+	} else if (!strcmp(mn, "cmov.f32")) {
+		/* cmov.f32 dest, src1 test_hi: each lane is src1 where that lane of
+		 * src0 is negative, src2 elsewhere. src2 is read with src1's
+		 * swizzle, src0 lane by lane (Sony: step() on a vector tests i1.xyzw
+		 * and takes c0.xxxx or c2.xxxx, two steps take sa30.x where sa31 is
+		 * another value). Modeled for src0 in i0-i3 and src2 a constant or
+		 * in i0-i3. */
+		I->kind = K_CMOV;
+		I->s[2].bank = BK_IMM; /* filled in below */
+		ok_fields = " test_hi s2_ext s2_bank=1 ";
 		want = 2;
 	} else if (!strcmp(mn, "rcp.f32.f32") || !strcmp(mn, "rsq.f32.f32") || !strcmp(mn, "exp.f32.f32") ||
 	           !strcmp(mn, "log.f32.f32")) {
@@ -623,7 +648,7 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 			return fail(err, errlen, "not modeled: %s", I->text);
 		I->kind = K_NMAD;
 		I->f16 = d[2] == '1';
-		ok_fields = " s1mod=1 ";
+		ok_fields = " s1mod=1 s1mod=2 s1mod=3 ";
 		want = 3;
 	}
 
@@ -669,6 +694,14 @@ static int decode(const char *line, inst *I, char *err, size_t errlen)
 			I->kctl = (int)(v & 0xff);
 			continue;
 		}
+		if (I->kind == K_CMOV && (!strncmp(f, "s0_n=", 5) || !strncmp(f, "s2_n=", 5))) {
+			I->smod[f[1] - '0'] = (int)strtol(f + 5, NULL, 0);
+			continue;
+		}
+		if (I->kind == K_CMOV && f[0] == 's' && f[1] == '2')
+			I->op++; /* s2_ext and s2_bank=1: a constant */
+		if (I->kind == K_CMOV && !strcmp(f, "test_hi"))
+			I->sign_test = 1;
 		snprintf(pat, sizeof(pat), " %s ", f);
 		if (!strstr(ok_fields, pat))
 			return fail(err, errlen, "not modeled: field %s in %s", f, I->text);
@@ -1196,6 +1229,8 @@ uniforms:;
 		if (e->in[k].kind == K_LDR && e->is_vertex && !strstr(e->in[k].text, " skipinv"))
 			BAD("%s needs skipinv: in a vertex program a load without it crashed the GPU (hardware run 70)",
 			    e->in[k].text);
+		if (e->in[k].kind == K_BR && k + e->in[k].op > e->ninst)
+			BAD("%s jumps past the end of the program", e->in[k].text);
 		if (e->in[k].kind == K_LDR && !e->hasmem)
 			BAD("%s: the program has no uniform buffer", e->in[k].text);
 		if (e->in[k].kind == K_SPEC && e->is_vertex && k != e->ninst - 1 && !strstr(e->in[k].text, "u58_55=2"))
@@ -1293,7 +1328,8 @@ static int rd_lane(run *R, int r, int c, float *v)
 	for (int g = R->m->iw[r][c]; g < R->j; g++) {
 		/* a texture read and a phase change deschedule the thread whatever
 		 * the flags say (Sony keeps nothing in i0-i3 across either) */
-		int certain = g > R->m->iw[r][c] && (code[g].kind == K_SMP || code[g].kind == K_LDR || code[g].kind == K_PHAS);
+		int certain = g > R->m->iw[r][c] && (code[g].kind == K_SMP || code[g].kind == K_LDR || code[g].kind == K_PHAS ||
+		                                                code[g].kind == K_BR);
 		if (!certain && g >= 1 && code[g - 1].nosched)
 			continue;
 		if (certain) {
@@ -1302,7 +1338,7 @@ static int rd_lane(run *R, int r, int c, float *v)
 			         "i%d is written by instruction %d (%s) and read by instruction %d (%s), across %s at "
 			         "instruction %d: internal registers don't survive it",
 			         r, R->m->iw[r][c], code[R->m->iw[r][c]].text, R->j, I->text,
-			         code[g].kind == K_SMP ? "a texture read" : code[g].kind == K_LDR ? "a load" : "a phase change", g);
+			         code[g].kind == K_SMP ? "a texture read" : code[g].kind == K_LDR ? "a load" : code[g].kind == K_BR ? "a jump" : "a phase change", g);
 			if (!(e->flags & EV_ALLOW_HAZARDS))
 				return fail(R->err, R->errlen, "%s", msg);
 			warn((ev_prog *)e, "%s: %s", e->label, msg);
@@ -1477,6 +1513,11 @@ static int step(run *R)
 	case K_NOP:
 	case K_SPEC:
 		return 0;
+	case K_BR:
+		/* the dry run looks at every instruction */
+		if (!R->e->dry)
+			R->j += I->op - 1;
+		return 0;
 	case K_IMAD: {
 		uint32_t w;
 		if (rd_word(R, BK_R, I->s[0].n, &w))
@@ -1626,8 +1667,7 @@ static int step(run *R)
 				return -1;
 			if (I->op < OP_FRC && rd_src(R, &I->s[1], I->s[1].swz[l], I->f16, 2, l, &b))
 				return -1;
-			if (I->s1neg)
-				a = -a;
+			a = I->smod[1] ? smod(a, I->smod[1]) : I->s1neg ? -a : a;
 			switch (I->op) {
 			case OP_MUL: res[l] = a * b; break;
 			case OP_ADD: res[l] = a + b; break;
@@ -1665,16 +1705,24 @@ static int step(run *R)
 		}
 		break;
 	case K_MAD2:
-		/* dest = src0 * src1 + src2, each source with its own modifier */
+		/* dest = src0 * src1 + src2, each source with its own modifier.
+		 * mad2.f16 pa0.xz writes all four halves: Sony ends a blur with it */
+		if (I->f16 && I->mask != 5)
+			return fail(R->err, R->errlen, "not modeled: the mask of %s", I->text);
 		for (int l = 0; l < 4; l++) {
-			if (!(I->mask >> l & 1))
+			if (!(I->mask >> l & 1) && !I->f16)
 				continue;
 			float v[3];
 			for (int k = 0; k < 3; k++)
-				if (rd_src(R, &I->s[k], I->s[k].swz[l], 0, 3, l, &v[k]))
+				if (rd_src(R, &I->s[k], I->s[k].swz[l], I->f16, 3, l, &v[k]))
 					return -1;
 			res[l] = smod(v[0], I->smod[0]) * smod(v[1], I->smod[1]) + smod(v[2], I->smod[2]);
 		}
+		for (int l = 0; l < 4 && I->f16; l++)
+			if (wr_dest(R, I, l, res[l], 1))
+				return -1;
+		if (I->f16)
+			return 0;
 		break;
 	case K_MOV:
 		for (int it = 0; it <= I->rpt; it++) {
@@ -1688,6 +1736,26 @@ static int step(run *R)
 					return -1;
 		}
 		return 0;
+	case K_CMOV:
+		if (!I->sign_test || I->smod[0] < 60 || (I->op == 0 ? I->smod[2] < 60 : I->op != 2 || I->smod[2] > 30))
+			return fail(R->err, R->errlen, "not modeled: %s", I->text);
+		for (int l = 0; l < 4; l++) {
+			float t, a, b;
+			if (!(I->mask >> l & 1))
+				continue;
+			int c;
+			if (I->s[0].swz[l] < 'w' || I->s[0].swz[l] > 'z')
+				return fail(R->err, R->errlen, "not modeled: swizzle in %s", I->text);
+			c = I->s[0].swz[l] == 'w' ? 3 : I->s[0].swz[l] - 'x';
+			if (rd_lane(R, I->smod[0] - 60, l, &t) || rd_src(R, &I->s[0], I->s[0].swz[l], 0, 3, l, &a))
+				return -1;
+			if (I->op)
+				b = wf(cnst32[I->smod[2] + c]);
+			else if (rd_lane(R, I->smod[2] - 60, c, &b))
+				return -1;
+			res[l] = t < 0 ? a : b;
+		}
+		break;
 	case K_DP:
 		for (int it = 0; it <= I->rpt; it++) {
 			/* one dot product per repeat: dest + 1 word, src1 + 4 words

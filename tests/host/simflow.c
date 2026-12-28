@@ -118,15 +118,20 @@ int vgxProgramSetUniformByName(vgxProgram *prog, vgxStage stage, const char *nam
 	return 0;
 }
 
+static int sampler_unit(const Prog *s, const char *name)
+{
+	for (uint32_t i = 0; i < s->gxp.hdr[H_PARAMETER_COUNT]; i++)
+		if (s->gxp.params[i].category == 2 && strcmp(s->gxp.params[i].name, name) == 0)
+			return (int)s->gxp.params[i].resource_index;
+	return -1;
+}
+
 int vgxProgramGetSampler(const vgxProgram *prog, const char *name)
 {
 	Prog *s = find_prog(prog);
 	if (!s)
 		return -1;
-	for (uint32_t i = 0; i < s->gxp.hdr[H_PARAMETER_COUNT]; i++)
-		if (strcmp(s->gxp.params[i].name, name) == 0)
-			return 0;
-	return -1;
+	return sampler_unit(s, name);
 }
 
 void vgxVertexLayoutInit(vgxVertexLayout *l) { memset(l, 0, sizeof(*l)); }
@@ -281,8 +286,8 @@ static float in_uniform(void *ctx, const char *name, int k)
 
 static void in_sample(void *ctx, const char *sampler, float u, float v, float out[4])
 {
-	(void)ctx; (void)sampler;
-	const vgxTexture *t = g_tex[0];
+	int unit = sampler_unit(((const Pixel *)ctx)->p, sampler);
+	const vgxTexture *t = unit >= 0 && unit < VGX_MAX_TEXTURE_UNITS ? g_tex[unit] : NULL;
 	if (!t) {
 		printf("simflow: no texture bound for sampler %s\n", sampler);
 		exit(100);
@@ -311,6 +316,10 @@ int vgxDrawArrays(SceGxmPrimitiveType prim, unsigned int first, unsigned int cou
 		printf("simflow: only a bound program drawing one 4-vertex strip quad is modelled\n");
 		exit(100);
 	}
+	/* like vgx: nothing is drawn while a texture is missing */
+	for (uint32_t i = 0; i < p->gxp.hdr[H_PARAMETER_COUNT]; i++)
+		if (p->gxp.params[i].category == 2 && !g_tex[p->gxp.params[i].resource_index % VGX_MAX_TEXTURE_UNITS])
+			return -1;
 	const float *v0 = g_stream, *v3 = g_stream + 27;
 	float x0 = (v0[0] + 1.0f) * FB_W / 2, x1 = (v3[0] + 1.0f) * FB_W / 2;
 	float y0 = (1.0f - v0[1]) * FB_H / 2, y1 = (1.0f - v3[1]) * FB_H / 2;

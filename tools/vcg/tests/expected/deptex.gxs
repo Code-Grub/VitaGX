@@ -7,22 +7,16 @@
 
 .primary
 	phas imm wait_cond=7
-	nop nosched
-	pack.f32.f32 i0.xy, (uv, uv).xyyy nosched
-	add.f32 i0.xy, off.xyyy, i0.xyzw nosched
-	mov.f32 r8.xy, i0.xyzw
-	smp2d.f32 r0, r8, tex, #0
+	add.f32 r0.xy, uv.xyyy, off.xyzw
+	smp2d.f32 r0, r0, tex, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
-	nop nosched
-	mul.f32 i0.xy, uv.xyyy, c12.xxxx nosched
-	mov.f32 r10.xy, i0.xyzw
-	smp2d.f32 r4, r10, tex, #0
+	mul.f32 r4.xy, uv.xyyy, c12.xxxx
+	smp2d.f32 r4, r4, tex, #0
 	spec u58_55=2 category=2 u51_0=0x80000000000
 	nop nosched
 	pack.f32.f32 i0.xyzw, (r0, r2).xyzw skipinv nosched
 	add.f32 i0.xyzw, r4.xyzw, i0.xyzw skipinv nosched
 	mul.f32 i0.xyzw, i0.xyzw, c12.xxxx skipinv nosched
-	pack.f32.f32 i1.xyzw, (_texel0, _texel0+2).xyzw skipinv nosched
-	mul.f32 i1.xyzw, off.zzzz, i1.xyzw skipinv nosched
+	mul.f32 i1.xyzw, _texel0.xyzw, off+2.xxxx skipinv nosched
 	mad.f32 i0.xyzw, i0.xyzw, c.xyzw, i1.xyzw rpt_mode=3 skipinv
 	pack.f16.f32 out.xyzw, (i0, #0).xyzw skipinv

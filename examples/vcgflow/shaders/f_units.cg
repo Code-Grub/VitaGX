@@ -1,0 +1,25 @@
+// 16 textures at once, all the GPU has: each fades in over its own part of the
+// tile, so every pixel shows which two were read.
+uniform sampler2D t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15;
+
+float4 main(float4 vColor : COLOR0, float2 vTexcoord : TEXCOORD0) : COLOR
+{
+	float x = vTexcoord.x * 16.0 - 0.5;
+	float4 c = tex2D(t0, vTexcoord) * saturate(1.0 - abs(x));
+	c += tex2D(t1, vTexcoord) * saturate(1.0 - abs(x - 1.0));
+	c += tex2D(t2, vTexcoord) * saturate(1.0 - abs(x - 2.0));
+	c += tex2D(t3, vTexcoord) * saturate(1.0 - abs(x - 3.0));
+	c += tex2D(t4, vTexcoord) * saturate(1.0 - abs(x - 4.0));
+	c += tex2D(t5, vTexcoord) * saturate(1.0 - abs(x - 5.0));
+	c += tex2D(t6, vTexcoord) * saturate(1.0 - abs(x - 6.0));
+	c += tex2D(t7, vTexcoord) * saturate(1.0 - abs(x - 7.0));
+	c += tex2D(t8, vTexcoord) * saturate(1.0 - abs(x - 8.0));
+	c += tex2D(t9, vTexcoord) * saturate(1.0 - abs(x - 9.0));
+	c += tex2D(t10, vTexcoord) * saturate(1.0 - abs(x - 10.0));
+	c += tex2D(t11, vTexcoord) * saturate(1.0 - abs(x - 11.0));
+	c += tex2D(t12, vTexcoord) * saturate(1.0 - abs(x - 12.0));
+	c += tex2D(t13, vTexcoord) * saturate(1.0 - abs(x - 13.0));
+	c += tex2D(t14, vTexcoord) * saturate(1.0 - abs(x - 14.0));
+	c += tex2D(t15, vTexcoord) * saturate(1.0 - abs(x - 15.0));
+	return c * vColor;
+}

@@ -767,8 +767,10 @@ static int do_layout(decl *d, layout *L, char *err, size_t errlen)
 		int is = t ? load_line(d, t + 1, &reg, &off, &n, err, errlen, line) : 0;
 		if (is < 0)
 			return -1;
+		if (!is)
+			continue;
 		off = (off - L->size_u) * 4;
-		if (!is || off <= 4 * LOADNEAR)
+		if (off <= 4 * LOADNEAR)
 			continue;
 		while (k < L->nfar && L->far[k] != off)
 			k++;

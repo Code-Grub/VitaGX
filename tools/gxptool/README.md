@@ -459,6 +459,9 @@ Nothing it doesn't model is guessed.
 | `kill` (`!p1 kill`) | the fragment is discarded (`killed` in the output). The predicate must come from `tst.fpsub.u8`, and the kill's control register must hold 0x0000e000, as in every Sony shader: `sa0`, or `sa4` named by `u27_0=0x204` (other values refused: `0x202`, `0x206` and `0x208` failed in hardware runs 21 and 22). vcg kills without that word lost kept pixels in runs 18 to 20 | Hardware run 1, test 16 |
 | `sop2m.add.add rX.y, sa, #0 mod1`, `tst.fpsub.u8 pN, A, sa zero_test=1 crcomb_and` | Sony's alpha test: sop2m leaves rX not zero (modelled as byte 1 = the source's low byte), `!p0 or.u32 rX, zero, #0x0` clears it where the pixel stays, the u8 test sets pN where all four bytes are equal | ClassiCube alpha shaders; hardware run 1, test 16 |
 | Two phases | the second `phas` starts phase 2; `nop u51_44=0x40` ends phase 1; i registers don't survive the phase change (a hazard) | Sony's ClassiCube alpha shaders |
+| `mad2.f16 dest.xz` | writes four halves; sources outside `i0`-`i3` are halves too | the end of Jazz2's blur on Sony's compiler |
+| `cmov.f32 dest, src1 test_hi` | each lane is src1 where that lane of src0 is negative, else src2; src2 is read with src1's swizzle. Only src0 in `i0`-`i3`, and src2 a constant or in `i0`-`i3` | `step` on vectors in Jazz2 on Sony's compiler |
+| `br +N`, with or without a guard | jumps N instructions ahead; i registers don't survive it (a hazard); backwards is refused | Jazz2's combat_f on Sony's compiler |
 | `smp2d.f32`/`.f16 rD, rC, sampler, #0` | a dependent texture read at the two f32 words of `rC`, 4 f32 words or 4 halves into `rD`; i registers don't survive it (a hazard) | Sony's sharp_bilinear_simple_f |
 
 **Errors it reports instead of computing a result**

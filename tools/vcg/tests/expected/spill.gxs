@@ -9,23 +9,14 @@
 
 .primary
 	phas imm wait_cond=7
-	nop nosched
-	pack.f32.f32 i0.xyzw, (c, c+2).xyzw skipinv nosched
-	mul.f32 i0.xyzw, u.xyzw, i0.xyzw skipinv nosched
-	mov.f32 r0.xy, i0.xyzw skipinv nosched
-	mov.f32 r2.xy, i0.zwzw skipinv nosched
-	pack.f32.f32 i0.xyzw, (t0, t0+2).xyzw skipinv nosched
-	mul.f32 i0.xyzw, u.xyzw, i0.xyzw skipinv nosched
-	mov.f32 r4.xy, i0.xyzw skipinv nosched
-	mov.f32 r6.xy, i0.zwzw skipinv nosched
-	pack.f32.f32 i0.xyzw, (t1, t1+2).xyzw skipinv nosched
-	mul.f32 i0.xyzw, u.xyzw, i0.xyzw skipinv nosched
-	mov.f32 r8.xy, i0.xyzw skipinv nosched
-	mov.f32 r10.xy, i0.zwzw skipinv nosched
-	pack.f32.f32 i0.xyzw, (t2, t2+2).xyzw skipinv nosched
-	mul.f32 i0.xyzw, u.xyzw, i0.xyzw skipinv nosched
-	mov.f32 r12.xy, i0.xyzw skipinv nosched
-	mov.f32 r14.xy, i0.zwzw skipinv nosched
+	mul.f32 r0.xy, c.xyyy, u.xyzw skipinv nosched
+	mul.f32 r2.xy, c.zwww, u+2.xyzw skipinv nosched
+	mul.f32 r4.xy, t0.xyyy, u.xyzw skipinv nosched
+	mul.f32 r6.xy, t0.zwww, u+2.xyzw skipinv nosched
+	mul.f32 r8.xy, t1.xyyy, u.xyzw skipinv nosched
+	mul.f32 r10.xy, t1.zwww, u+2.xyzw skipinv nosched
+	mul.f32 r12.xy, t2.xyyy, u.xyzw skipinv nosched
+	mul.f32 r14.xy, t2.zwww, u+2.xyzw skipinv nosched
 	pack.f32.f32 i0.xyzw, (t3, t3+2).xyzw skipinv nosched
 	mul.f32 i0.xyzw, u.xyzw, i0.xyzw skipinv nosched
 	pack.f32.f32 i1.xyzw, (r0, r2).xyzw skipinv nosched

@@ -118,7 +118,9 @@ hwcases cases.bin 24 mine_v.cg mine_f.cg
 
 and copy `cases.bin` to `ux0:data/vgx/VGXQ00001/`. It passes over shaders
 with more than four textures or six texture coordinates, and inputs whose
-answer hangs on rounding.
+answer hangs on rounding. Leave out shaders that read cube maps or write clip
+distances, which the app has no way to check (`cube.cg`, `clip_v.cg`): the
+vitaGL app draws both.
 
 - **Run 51** failed 27 of 45, all the app's doing: the GPU clamps color
   inputs from 0 to 1, and points need GXM's point mode, which vgx now sets.
@@ -412,7 +414,10 @@ versions passed the same checks in run 23 and gave the same bits as NEON,
 so this needs no rerun; the rebuilt pack's DISPATCH note now reads
 `PUBLIC = neon, c for mul_vec4 and quat_mul`.
 
-## vcg M4 test pack (VGXF00001): passed 20 of 20 in hardware run 41
+## vcg M4 test pack (VGXF00001): passed 21 of 21 in hardware run 88
+
+Run 88 (Dec 27) added 16 TEXTURES: one shader reads 16 textures, after a draw
+with one of them missing, which vgx must refuse.
 
 Run 41 (Dec 26) added two tests after the probes: SIN COS TAN draws `sin`
 and `cos` from -10 to 10 radians and `tan` from -0.7 to 0.7, and TRIG ERROR
