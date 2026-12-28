@@ -3741,6 +3741,8 @@ static void gather(void)
  * over it (Sony's compiler: Jazz2's lighting without water). Whatever is left
  * in the registers of a block that was jumped over is never read. */
 #define JUMP_MIN 6 /* a jump and what it needs take about four */
+/* and when the condition differs from pixel to pixel: only some skip it */
+#define JUMP_MIN_PIXEL 16
 
 /* every value the condition tests is a uniform or worked out from them */
 static int same_for_draw(int h)
@@ -3856,7 +3858,7 @@ static int jump_block(int h, int side, int at, char *in, char *read, int *first,
 			n += ok;
 		}
 	}
-	if (n < JUMP_MIN)
+	if (n < (same_for_draw(h) ? JUMP_MIN : JUMP_MIN_PIXEL))
 		return 0;
 	int w = 0;
 	for (int i = 0; i < at; i++)
@@ -3896,7 +3898,7 @@ static void find_jumps(void)
 	for (int i = 0; i < G.nops; i++) {
 		const irop *o = &G.ops[i];
 		int h = o->live && o->op == O_SEL && !o->jump ? one_cond(o) : -1, seen = 0;
-		if (h < 0 || !same_for_draw(h))
+		if (h < 0)
 			continue;
 		for (int k = 0; k < nt; k++)
 			seen |= tried[k] == h;
