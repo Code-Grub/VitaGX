@@ -1,0 +1,11 @@
+// The picture times a color, with a band of light that moves across it.
+float4 main(float2 vTexcoord : TEXCOORD0,
+            float4 vColor : COLOR,
+            uniform sampler2D uPicture,
+            uniform float uShine) : COLOR
+{
+	float4 c = tex2D(uPicture, vTexcoord) * vColor;
+	float d = abs(vTexcoord.x + vTexcoord.y - uShine);
+	c.rgb += smoothstep(0.25, 0.0, d) * 0.5;
+	return c;
+}

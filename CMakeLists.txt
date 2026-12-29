@@ -103,6 +103,7 @@ install(TARGETS vgx vcg vcgshark ARCHIVE DESTINATION lib)
 install(FILES include/vgx.h include/vgx2d.h include/vgx_math.h include/vgx_splash.h tools/vcg/libvcg.h tools/vcg/vcgshark.h DESTINATION include)
 
 if(VGX_BUILD_EXAMPLES)
+  add_subdirectory(examples/starter)
   add_subdirectory(examples/showcase)
   add_subdirectory(examples/cube)
   add_subdirectory(examples/shadertest)
