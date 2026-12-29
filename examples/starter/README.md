@@ -18,6 +18,7 @@ You need [VitaSDK](https://vitasdk.org), with `VITASDK` set and
 
 - **From a [release](https://github.com/Code-Grub/VitaGX/releases/latest):**
   unpack `vgx-….zip` and say where it is. On Windows this also finds `vcg`.
+  In `examples/starter` of the unpacked release you can leave `VGX_DIR` out.
 
   ```sh
   cmake -S . -B build -DVGX_DIR=path/to/vgx-0.6.0
@@ -50,7 +51,7 @@ doesn't find it.
 With `SHOW_SPLASH` at 1 the logo is there in place of a black screen, for as
 long as loading takes and at least 1.5 seconds. That is longer than this small
 program needs: it loads in 0.3 seconds without the logo. A game that loads for
-a few seconds takes about half a second more with it. It needs vgx 0.6.0 or
+a few seconds takes 0.5 to 0.8 seconds more with it. It needs vgx 0.6.0 or
 newer; with 0 the starter builds with older ones too.
 
 `load_behind_splash` in `main.c` shows how: files are read on a thread of their

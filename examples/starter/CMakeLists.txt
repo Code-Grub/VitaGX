@@ -28,7 +28,12 @@ target_compile_options(${PROJECT_NAME} PRIVATE -O2 -Wall)
 
 # vgx: from VitaSDK if it is installed there, or from an unpacked release:
 #   cmake -S . -B build -DVGX_DIR=path/to/vgx-0.6.0
-set(VGX_DIR "" CACHE PATH "An unpacked vgx release; empty: vgx is in VitaSDK")
+# In its place in such a release it finds that by itself.
+get_filename_component(HERE ${CMAKE_CURRENT_SOURCE_DIR}/../.. ABSOLUTE)
+if(NOT EXISTS ${HERE}/lib/libvgx.a OR NOT EXISTS ${HERE}/include/vgx.h)
+  set(HERE "")
+endif()
+set(VGX_DIR "${HERE}" CACHE PATH "An unpacked vgx release; empty: vgx is in VitaSDK")
 if(VGX_DIR)
   target_include_directories(${PROJECT_NAME} PRIVATE ${VGX_DIR}/include)
   target_link_directories(${PROJECT_NAME} PRIVATE ${VGX_DIR}/lib)
