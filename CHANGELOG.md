@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - `vgxSplashLoad` shows the splash while the game loads, in place of a black
   screen: the game's load function runs on a thread of its own, and what

@@ -54,8 +54,9 @@ shader in it is compiled with vcg.
 You need [VitaSDK](https://vitasdk.org), with `VITASDK` set and
 `$VITASDK/bin` on your `PATH`.
 
-The quickest start is [`examples/starter`](examples/starter): copy the folder,
-build it, and change it into your game.
+The quickest start is [`examples/starter`](examples/starter), which is in each
+[release](https://github.com/Code-Grub/VitaGX/releases/latest) too: copy the
+folder, build it, and change it into your game.
 
 To add vgx to a project you have, put its source in it, for example in
 `external/vgx`, and add it to your `CMakeLists.txt`:
@@ -188,7 +189,7 @@ limit it is not faster, and was 1% to 3% slower. All the numbers are in
 
 ## Testing
 
-A feature counts as done when it passes on a real Vita. There have been 116
+A feature counts as done when it passes on a real Vita. There have been 119
 hardware runs so far, on firmware 3.65. These suites run on your PC, with no
 Vita needed:
 

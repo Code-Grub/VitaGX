@@ -493,8 +493,9 @@ int err = vgxSplashLoad(NULL, load_game, &game);
   skip buttons only end what is left of it once the load is done.
 - The load function has 256 KiB of stack.
 
-On a real Vita a load of 2.5 seconds took 3.0 with the logo, fade included,
-and no frame of it took longer than 16.8 ms.
+On a real Vita a load of 2.5 to 2.8 seconds took 0.5 to 0.8 more with the
+logo, fade included, and the logo kept 60 frames a second. In one run of
+seven, where something else seemed to use the GPU as well, it dropped to 40.
 
 ## Minimal use
 
