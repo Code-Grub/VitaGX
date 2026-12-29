@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `vgxSplashLoad` shows the splash while the game loads, in place of a black
+  screen: the game's load function runs on a thread of its own, and what
+  needs vgx goes through `vgxSplashCall`. Only for games that call it.
+
 ## 0.5.1
 
 - The profiler shows the real CPU, bus, GPU and crossbar clocks.

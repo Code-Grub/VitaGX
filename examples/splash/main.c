@@ -3,7 +3,8 @@
  * Copyright (c) 2026 the vgx contributors. zlib license, see LICENSE.
  *
  * Normal launch: plays the splash (default, spin style), then a dark grey screen.
- * X plays the settle style again, O the spin style, START quits. X, O and
+ * X plays the settle style again, O the spin style, SQUARE a splash over a
+ * load of about 10 seconds (then green: loaded right, red: not), START quits. X, O and
  * START also skip a splash that is playing.
  *
  * Relay run (vgx_test.h), three cases:
@@ -13,14 +14,21 @@
  *    ends on the background colour by design), checks the logo's white and
  *    blue parts are on screen and centred, and that it lasted 181 frames;
  *  - realtime: spin on the clock, no screenshots, checks it ends after 3 s
- *    and logs the average and slowest frame (60 fps is 16.7 ms).
+ *    and logs the average and slowest frame (60 fps is 16.7 ms);
+ *  - loading: a made-up load (sums, file reads, 64 textures) without a
+ *    splash, then the same with vgxSplashLoad: the logo keeps moving, the
+ *    textures arrive, and it takes little longer; then a quick load that
+ *    fails, shown for the least time.
  * Status 0 only if all passed.
  */
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <psp2/ctrl.h>
+#include <psp2/io/fcntl.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
 #include <vgx.h>
 #include <vgx_splash.h>
 #include <vgx_test.h>
@@ -146,6 +154,165 @@ static int run_relay_case(const char *prefix, vgxSplashStyle style, float second
 	return failed;
 }
 
+/* ---- a load --------------------------------------------------------------- */
+
+#define PICTURES 64
+#define SIDE     256
+
+typedef struct {
+	vgxTexture tex[PICTURES];
+	uint32_t *texels;     /* the one being made */
+	int made, elsewhere;  /* textures; calls that ran on another thread */
+	int home;
+	uint32_t sum;         /* of what was read and worked out */
+	size_t read;
+} Stuff;
+
+static int make_picture(void *arg)
+{
+	Stuff *s = arg;
+	s->elsewhere += sceKernelGetThreadId() != s->home;
+	vgxTexture *t = &s->tex[s->made];
+	int err = vgxTextureInit(t, SIDE, SIDE, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, VGX_TEX_LINEAR, VGX_MEM_RAM);
+	if (err < 0)
+		return err;
+	s->made++;
+	return vgxTextureUpload(t, s->texels, 0);
+}
+
+static int load_stuff(void *arg)
+{
+	Stuff *s = arg;
+	static uint8_t buf[0x8000];
+	for (int i = 0; i < PICTURES; i++) {
+		SceUID f = sceIoOpen("app0:eboot.bin", SCE_O_RDONLY, 0);
+		if (f < 0)
+			return f;
+		int n;
+		while ((n = sceIoRead(f, buf, sizeof(buf))) > 0) {
+			s->read += (size_t)n;
+			for (int k = 0; k < n; k += 64)
+				s->sum += buf[k];
+		}
+		sceIoClose(f);
+		uint32_t x = (uint32_t)i * 7919u + 1u;
+		for (int turn = 0; turn < 12; turn++)
+			for (int k = 0; k < SIDE * SIDE; k++) {
+				x = x * 1664525u + 1013904223u;
+				s->texels[k] = x | 0xFF000000u;
+			}
+		s->sum += x;
+		int err = vgxSplashCall(make_picture, s);
+		if (err < 0)
+			return err;
+	}
+	return 1234;
+}
+
+static int drop_pictures(void *arg)
+{
+	Stuff *s = arg;
+	vgxFinish();
+	while (s->made > 0)
+		vgxTextureFree(&s->tex[--s->made]);
+	return 0;
+}
+
+static int load_fails(void *arg)
+{
+	(void)arg;
+	return -77;
+}
+
+static int stuff_begin(Stuff *s)
+{
+	memset(s, 0, sizeof(*s));
+	s->home = sceKernelGetThreadId();
+	s->texels = malloc(SIDE * SIDE * 4);
+	return s->texels ? 0 : -1;
+}
+
+/* the last texel of each picture as load_stuff leaves it, then free them */
+static int stuff_end(Stuff *s)
+{
+	int wrong = 0;
+	vgxFinish();
+	for (int i = 0; i < s->made; i++) {
+		uint32_t x = (uint32_t)i * 7919u + 1u;
+		for (int k = 0; k < 12 * SIDE * SIDE; k++)
+			x = x * 1664525u + 1013904223u;
+		wrong += ((const uint32_t *)s->tex[i].data)[SIDE * SIDE - 1] != (x | 0xFF000000u);
+		vgxTextureFree(&s->tex[i]);
+	}
+	free(s->texels);
+	return wrong;
+}
+
+static int run_loading(void)
+{
+	static Stuff s;
+	int failed = 0;
+	if (stuff_begin(&s) < 0)
+		return 1;
+	SceUInt64 t0 = sceKernelGetProcessTimeWide();
+	int ret = load_stuff(&s);
+	float plain = (float)(sceKernelGetProcessTimeWide() - t0) * 1e-6f;
+	uint32_t sum = s.sum;
+	int wrong = stuff_end(&s), ok = ret == 1234 && !wrong && s.made == PICTURES && !s.elsewhere;
+	vgxTestLog("load, no splash: returned %d after %.2f s, %d textures, %d wrong: %s", ret, plain, s.made, wrong,
+	           ok ? "PASS" : "FAIL");
+	failed += !ok;
+
+	Watch wt;
+	memset(&wt, 0, sizeof(wt));
+	wt.shotMid = wt.shotEnd = -1.0f;
+	vgxSplashParams sp;
+	vgxSplashParamsDefault(&sp);
+	sp.style = VGX_SPLASH_SETTLE;
+	sp.seconds = 1.5f;
+	sp.skipButtons = 0;
+	sp.onFrame = on_frame;
+	sp.user = &wt;
+	if (stuff_begin(&s) < 0)
+		return failed + 1;
+	t0 = sceKernelGetProcessTimeWide();
+	ret = vgxSplashLoad(&sp, load_stuff, &s);
+	float took = (float)(sceKernelGetProcessTimeWide() - t0) * 1e-6f;
+	int same = s.sum == sum;
+	wrong = stuff_end(&s);
+	ok = ret == 1234 && same && !wrong && s.made == PICTURES && !s.elsewhere && took < plain * 1.25f + 0.5f &&
+	     wt.frames > took * 50.0f && wt.slowest < 50000;
+	vgxTestLog("load with splash: returned %d after %.2f s, %d textures, %d wrong, %d frames, average %.1f ms, "
+	           "slowest %.1f ms: %s", ret, took, s.made, wrong, wt.frames, took * 1000.0f / (wt.frames ? wt.frames : 1),
+	           (float)wt.slowest / 1000.0f, ok ? "PASS" : "FAIL");
+	failed += !ok;
+
+	memset(&wt, 0, sizeof(wt));
+	wt.prefix = "loading";
+	wt.shotMid = -1.0f;
+	wt.shotEnd = 1.1f;
+	t0 = sceKernelGetProcessTimeWide();
+	ret = vgxSplashLoad(&sp, load_fails, NULL);
+	took = (float)(sceKernelGetProcessTimeWide() - t0) * 1e-6f;
+	ok = ret == -77 && took >= 1.45f && wt.tookEnd && !wt.checksFailed;
+	vgxTestLog("quick load that fails: returned %d after %.2f s: %s", ret, took, ok ? "PASS" : "FAIL");
+	return failed + !ok;
+}
+
+/* the made-up load four times over, for trying it by hand */
+static int load_long(void *arg)
+{
+	Stuff *s = arg;
+	for (int i = 0; i < 4; i++) {
+		int r = load_stuff(s);
+		if (r < 0)
+			return r;
+		if (i < 3)
+			vgxSplashCall(drop_pictures, s);
+	}
+	return 0;
+}
+
 int main(void)
 {
 	int relay = vgxTestBegin("VGXL00001") > 0;
@@ -165,6 +332,7 @@ int main(void)
 		failed += run_relay_case("settle", VGX_SPLASH_SETTLE, 3.0f, step, 0.7f, 2.2f);
 		failed += run_relay_case("spin", VGX_SPLASH_SPIN, 3.0f, step, 1.0f, 2.5f);
 		failed += run_relay_case("realtime", VGX_SPLASH_SPIN, 3.0f, 0.0f, -1.0f, -1.0f);
+		failed += run_loading();
 		vgxTestLog("splash tests: %s (%d failed)", failed ? "FAIL" : "PASS", failed);
 		vgxFini();
 		vgxTestEnd(failed ? 1 : 0);
@@ -177,7 +345,7 @@ int main(void)
 	vgxSplashRun(&sp);
 
 	vgxRenderTarget *screen = vgxGetScreen();
-	uint32_t prev = 0xFFFFFFFFu;
+	uint32_t prev = 0xFFFFFFFFu, clear = 0x202020FF;
 	for (;;) {
 		SceCtrlData pad;
 		memset(&pad, 0, sizeof(pad));
@@ -192,7 +360,15 @@ int main(void)
 			prev = 0xFFFFFFFFu;
 			continue;
 		}
-		vgxRenderTargetSetClear(screen, VGX_CLEAR_ALL, 0x202020FF, 1.0f);
+		if (pressed & SCE_CTRL_SQUARE) {
+			static Stuff s;
+			int ok = stuff_begin(&s) == 0 && vgxSplashLoad(NULL, load_long, &s) == 0 && s.made == PICTURES;
+			ok &= stuff_end(&s) == 0;
+			clear = ok ? 0x106010FF : 0x801010FF;
+			prev = 0xFFFFFFFFu;
+			continue;
+		}
+		vgxRenderTargetSetClear(screen, VGX_CLEAR_ALL, clear, 1.0f);
 		vgxFrameBegin();
 		vgxFrameDrawOn(screen);
 		vgxFrameEnd();

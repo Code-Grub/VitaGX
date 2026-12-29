@@ -142,3 +142,16 @@ int vgxSplashPose(float t, float seconds, vgxSplashStyle style, float skippedAt,
 	mat_mul(mvp, proj, tmp);
 	return over;
 }
+
+int vgxSplashPoseLoading(float t, vgxSplashStyle style, float endAt,
+                         float mvp[16], float modelView[16], float *fade)
+{
+	/* the movement of a 3 second splash, which only slows down or turns on
+	 * after its end; the fades are this one's own */
+	vgxSplashPose(t, 3.0f, style, -1.0f, mvp, modelView, fade);
+	*fade = smooth(t / FADE_IN);
+	if (endAt < 0.0f)
+		return 0;
+	*fade = smooth(endAt / FADE_IN) * (1.0f - clamp01((t - endAt) / FADE_SKIP));
+	return t >= endAt + FADE_SKIP;
+}
