@@ -4,6 +4,10 @@ A small program to begin a game or a port with. It loads a picture and two
 shaders from files and draws the picture where the left stick moves it. START
 quits.
 
+**It shows the Vita GX logo while it loads.** To leave the logo out, set
+`SHOW_SPLASH` to 0 at the top of `main.c`. vgx itself never shows it unless a
+game asks for it.
+
 Copy this folder anywhere without a space in the path (VitaSDK can't make a
 `.vpk` there); it needs nothing else from the repository.
 
@@ -43,9 +47,14 @@ doesn't find it.
 
 ## The logo while loading
 
-Off. A black screen shows while the game loads, as in any program. To show the
-Vita GX logo instead, set `SHOW_SPLASH` to 1 at the top of `main.c`. It needs
-vgx 0.6.0 or newer.
+With `SHOW_SPLASH` at 1 the logo is there in place of a black screen, for as
+long as loading takes and at least 1.5 seconds. That is longer than this small
+program needs: it loads in 0.3 seconds without the logo. A game that loads for
+a few seconds takes about half a second more with it. It needs vgx 0.6.0 or
+newer; with 0 the starter builds with older ones too.
+
+`load_behind_splash` in `main.c` shows how: files are read on a thread of their
+own, and what calls vgx goes through `vgxSplashCall`.
 
 ## License
 

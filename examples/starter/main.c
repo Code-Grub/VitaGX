@@ -15,9 +15,10 @@
 #include <psp2/kernel/processmgr.h>
 #include <vgx.h>
 
-/* 1 shows the Vita GX logo while the game loads. Off: nothing of it is in
- * your game. Needs vgx 0.6.0 or newer. */
-#define SHOW_SPLASH 0
+/* 1 shows the Vita GX logo while the game loads, for 1.5 seconds or more.
+ * 0 leaves it out: a black screen while loading, and nothing of the logo is
+ * in your game. 1 needs vgx 0.6.0 or newer. */
+#define SHOW_SPLASH 1
 #if SHOW_SPLASH
 #include <vgx_splash.h>
 #endif

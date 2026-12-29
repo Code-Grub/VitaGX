@@ -7,6 +7,7 @@
   needs vgx goes through `vgxSplashCall`. Only for games that call it.
 - `examples/starter`: a small program to copy and make a game or port from,
   with a picture, its own shaders and a build file that needs nothing else.
+  It shows the splash while it loads; one line turns that off.
 
 ## 0.5.1
 
