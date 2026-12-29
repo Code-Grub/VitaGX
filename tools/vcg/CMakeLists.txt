@@ -216,6 +216,12 @@ foreach(src ${PPACK_SRC})
   add_test(NAME ports_${stem} COMMAND vcg ${src} --check ${PPACK}/${stem}.gxp)
 endforeach()
 
+# The starter's shaders, used as they are where vcg isn't installed.
+foreach(stem sprite_v sprite_f)
+  add_test(NAME starter_${stem} COMMAND vcg ${ROOT}/examples/starter/shaders/${stem}.cg --check ${ROOT}/examples/starter/shaders/${stem}.gxp)
+  add_test(NAME starter_eval_${stem} COMMAND vcg ${ROOT}/examples/starter/shaders/${stem}.cg --eval)
+endforeach()
+
 # The stage 3 bench (examples/bench/shaders): committed as .gxp files.
 set(BPACK ${ROOT}/examples/bench/shaders)
 file(GLOB BPACK_SRC ${BPACK}/*.cg)

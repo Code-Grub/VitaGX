@@ -54,8 +54,11 @@ shader in it is compiled with vcg.
 You need [VitaSDK](https://vitasdk.org), with `VITASDK` set and
 `$VITASDK/bin` on your `PATH`.
 
-Put the source in your project, for example in `external/vgx`, and add it to
-your `CMakeLists.txt`:
+The quickest start is [`examples/starter`](examples/starter): copy the folder,
+build it, and change it into your game.
+
+To add vgx to a project you have, put its source in it, for example in
+`external/vgx`, and add it to your `CMakeLists.txt`:
 
 ```cmake
 set(VGX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -191,7 +194,7 @@ Vita needed:
 
 | Suite | Tests | Checks |
 |---|---:|---|
-| `tools/vcg` | 504 | compiling, running shaders, comparing with Sony's output |
+| `tools/vcg` | 514 | compiling, running shaders, comparing with Sony's output |
 | `tools/gxptool` | 76 | assembling, disassembling and evaluating |
 | `tests/host` | 20 | drawing, batching and vgx2d on a stand-in GXM |
 

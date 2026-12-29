@@ -1,0 +1,11 @@
+// Moves a corner from pixels to the screen, and hands on the rest.
+void main(float2 aPosition, float2 aTexcoord, float4 aColor,
+          uniform float4x4 uScreen,
+          out float4 oPosition : POSITION,
+          out float2 oTexcoord : TEXCOORD0,
+          out float4 oColor : COLOR)
+{
+	oPosition = mul(float4(aPosition, 0.0, 1.0), uScreen);
+	oTexcoord = aTexcoord;
+	oColor = aColor;
+}

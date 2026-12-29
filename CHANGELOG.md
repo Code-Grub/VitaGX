@@ -5,6 +5,9 @@
 - `vgxSplashLoad` shows the splash while the game loads, in place of a black
   screen: the game's load function runs on a thread of its own, and what
   needs vgx goes through `vgxSplashCall`. Only for games that call it.
+- `examples/starter`: a small program to copy and make a game or port from,
+  with a picture, its own shaders and a build file that needs nothing else.
+  It shows the splash while it loads; one line turns that off.
 
 ## 0.5.1
 
